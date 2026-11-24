@@ -1,0 +1,76 @@
+# Operating systems
+
+Configures, updates and opens the operating systems of machines, and manages who can sign in to them.
+
+## Scope
+
+**First version:** Debian and Ubuntu LTS; configuration, updates, users, SSH keys, the terminal. It works the same on physical machines, virtual machines and system containers.
+
+**Later:** other distributions, scheduled updates.
+
+## Configuration
+
+Configuration is a fixed list of named settings:
+
+| Setting       | What Lanvoy manages                                                              |
+| ------------- | -------------------------------------------------------------------------------- |
+| Name          | The machine's host name                                                          |
+| Time          | Time zone and time servers                                                       |
+| DNS resolvers | Taken from the machine's subnet in the address plan                              |
+| Network       | As the network feature describes                                                 |
+| Packages      | Installing and removing them, from the distribution's official repositories only |
+| Console       | Sending the console to serial, so the text console works                         |
+
+Lanvoy does not edit arbitrary files, templates or scripts. Engineers who need them use the terminal, and the record catches what changes. The list grows one setting at a time, each by decision.
+
+## Users and SSH keys
+
+- Lanvoy creates an account for each engineer on every machine their scopes cover at the whole or guests level, with administrator rights, and locks it when the scope goes.
+- The account's SSH keys come from the engineer's Lanvoy profile, so engineers can also sign in directly, without Lanvoy, when they need to.
+- Disabling a person in Lanvoy locks their accounts on every machine at once.
+- Lanvoy's own account serves Lanvoy's steps only; no one's terminal uses it.
+- Other local users, such as service accounts, can be created and removed through Lanvoy. Users that already exist on adopted machines are shown, not changed.
+
+## Terminal
+
+The terminal signs in as the engineer's own account on the machine, so the machine's own logs show who did what. Who may open one, and what is recorded, is in the [security concept](../concepts/security.md).
+
+## Updates
+
+- Lanvoy reads pending updates on every machine and marks the security ones. A machine with security updates waiting is flagged.
+- Applying updates is a change on the machines the engineer chooses: security updates only, or all of them.
+- When an update needs a restart, the preview says so. Restarting is a separate step the engineer includes or leaves for later.
+- Updating the members of a cluster one at a time is an action of the virtual machines feature.
+- Lanvoy never updates a machine on its own. A machine that updates itself is recorded as an outside change.
+
+## Actions
+
+| Action              | Steps                                                          | Effects                                                                       |
+| ------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Change a setting    | Write the setting, apply it, read it back                      | A new name changes the DNS records the machine needs, which the preview lists |
+| Install a package   | Install it from the official repository, check it is installed | Services it replaces restart                                                  |
+| Remove a package    | Check what depends on it, remove it, check it is gone          | Stops the services that need it                                               |
+| Apply updates       | Install the chosen updates, check the new versions             | Services restart as their packages require; a needed restart is shown         |
+| Restart             | Restart cleanly, wait until the machine answers                | Stops what runs on it, briefly                                                |
+| Create a local user | Create the account and its keys, check it can sign in          | None                                                                          |
+| Remove a local user | Lock the account, then remove it and its files                 | Destroys the user's files; cannot be undone                                   |
+
+## What Lanvoy reads
+
+- The distribution, its version, the kernel and the time since the last start.
+- Every setting in the list above.
+- Installed packages and pending updates, with security updates marked, and whether a restart is needed.
+- Local users and their SSH keys.
+
+## What it needs
+
+- Debian or Ubuntu LTS, in a version the catalog supports.
+- Lanvoy's own account, with administrator rights: the machine is adopted or built.
+- A path from the machine to the official repositories, directly or through the company's proxy or mirror.
+
+## Failures
+
+- A package outside the official repositories is not offered.
+- An update that fails halfway stops the change, with the package manager's output in the report. Retrying repairs the package state before it continues.
+- A machine that does not answer after a restart fails the step; the engineer reaches it through its console.
+

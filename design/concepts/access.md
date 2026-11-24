@@ -32,6 +32,7 @@ Admins manage accounts and scopes for the whole company: they create and disable
 - The last admin cannot be disabled or made an engineer.
 - The first admin is created when the Lanvoy machine is set up.
 - Every access change enters the history.
+- Disabling a person locks their accounts on every machine Lanvoy manages, at once.
 
 ## Sign-in
 
