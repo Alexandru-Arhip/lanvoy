@@ -16,8 +16,8 @@ The more layers, the more of this routine, and the more room for error.
 
 Lanvoy covers every layer of an on-premises infrastructure, each running on the ones below it:
 
-- **Bare metal:** physical servers.
-- **Operating systems:** on servers and virtual machines.
+- **Bare metal:** physical machines that act as servers, whatever their form: rack-mounted systems, appliances, small computers.
+- **Operating systems:** on physical and virtual machines.
 - **Virtual machines:** guests of a virtualization platform.
 - **Containers:** run by a container platform.
 - **Services:** the workloads people use.
@@ -56,4 +56,3 @@ Each platform joins through a connector of its own. A new platform adds a connec
 
 - **On-premises only.** Public clouds are not managed.
 - **No network services of its own.** The company's DHCP and DNS stay in place.
-- Which areas stay with dedicated tools, such as network equipment or monitoring, is not decided yet ([#3](https://github.com/Alexandru-Arhip/lanvoy/issues/3)).
