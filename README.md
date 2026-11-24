@@ -45,6 +45,8 @@ Made for on-premises infrastructure in all its layers: **bare metal, operating s
 <td><b>Documentation</b><br>Generated from the live model · diagrams · engineers' notes · always current · export</td></tr>
 </table>
 
+**First version:** operates bare metal, operating systems, virtual machines, the network, storage and backups; containers and services are observed, and operating them follows. The full scope is in the [First version milestone](https://github.com/Alexandru-Arhip/lanvoy/milestone/1).
+
 ## Install
 
 **Not available yet:** Lanvoy is in design.
