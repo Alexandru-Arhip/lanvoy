@@ -57,21 +57,20 @@ It will need a **dedicated machine** on the company network, outside the infrast
 
 ## Architecture
 
-| Component      | Choice                                                                                                                   |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Lanvoy machine | Debian stable image; Lanvoy runs as a system service. One per company                                                    |
-| Updates        | Signed packages from Lanvoy's own repository, for the system and Lanvoy together; security updates install automatically |
-| Core           | Go: one service holding the model, the step engine, the connectors                                                       |
-| Step engine    | Part of the core; every step is stored, so a restart never loses where a change stopped                                  |
-| Record         | PostgreSQL, on the Lanvoy machine                                                                                        |
-| Connectors     | Agentless: Redfish, IPMI, SSH; the Proxmox VE, Proxmox Backup Server and Kubernetes APIs                                 |
-| Interface      | TypeScript and React, served by the core                                                                                 |
-| API            | REST, described in OpenAPI; WebSockets for live state and terminals                                                      |
-| Sign-in        | Local accounts with a required second factor: security key or authenticator app                                          |
-| Secrets        | Encrypted in the database, with the key sealed to the machine's TPM                                                      |
-| Certificates   | The company's own, or one Lanvoy generates at setup                                                                      |
-| Network        | No DHCP or DNS of its own; reached from outside only through the company's VPN                                           |
-| Backups        | Daily, encrypted with a recovery key the company keeps offline, to a location it chooses; restored onto a fresh image    |
+| Component      | Choice                                                           |
+| -------------- | ---------------------------------------------------------------- |
+| Lanvoy machine | Debian stable image, one per company                             |
+| Core           | Go: the model, the step engine and the connectors in one service |
+| Record         | PostgreSQL                                                       |
+| Connectors     | Agentless: Redfish, IPMI, SSH and the platforms' APIs            |
+| Interface      | TypeScript and React                                             |
+| API            | REST, described in OpenAPI; WebSockets                           |
+| Sign-in        | Local accounts with a required second factor                     |
+| Secrets        | Encrypted, with the key sealed to the TPM                        |
+| Updates        | Signed packages from Lanvoy's own repository                     |
+| Backups        | Daily, encrypted with a recovery key kept offline                |
+
+Reasons and details: [design/architecture.md](design/architecture.md).
 
 ## Contributing
 
