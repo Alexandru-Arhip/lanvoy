@@ -46,9 +46,9 @@ A session ends after 30 minutes without activity, and after 12 hours in any case
 
 - The record lives in PostgreSQL on the Lanvoy machine: live state, entered facts, history, the steps of every change, and accounts.
 - History tables accept only new rows; the core's own database account cannot edit or delete them.
-- History refers to people by an internal identifier, with their names kept apart. That is how a name can be replaced where the law requires it without editing a single history row.
+- History refers to people by an internal identifier, with their names kept apart, including the user names platforms report for outside changes. That is how a name can be replaced where the law requires it without editing a single history row.
 - Secrets are encrypted with a data key. The data key is sealed to the TPM, and a copy is encrypted with the recovery key.
-- Nothing leaves the Lanvoy machine except backups.
+- Data leaves the Lanvoy machine only as backups, documentation exports and flag emails, each to a destination the company chooses.
 
 ## Updates and backups
 

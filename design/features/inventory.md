@@ -29,8 +29,8 @@ Every physical machine has an asset; an asset can also exist without a machine, 
 
 ## Keeping the inventory
 
-- A physical machine creates its own asset when it enters Lanvoy, discovered, added or built, with its maker, model, serial number and hardware filled in. The engineer adds the purchase, warranty, location and owner.
-- Other assets are entered by hand or imported from a spreadsheet. An import is previewed: each row is shown as new, as an update or as a conflict, such as a serial number that already exists, and nothing is written until the engineer confirms.
+- A physical machine creates its own asset when it enters Lanvoy, discovered, added or created, with its maker, model, serial number and hardware filled in. The engineer adds the purchase, warranty, location and owner.
+- Other assets are entered by hand or imported from a spreadsheet. An import is shown in full before anything is written: each row is shown as new, as an update or as a conflict, such as a serial number that already exists, and nothing is written until the engineer confirms.
 - Any set of assets can be exported to a spreadsheet.
 - Any engineer can edit assets, and every edit enters the history.
 - An asset whose serial number matches a machine Lanvoy reads is linked to it. If their details disagree, the asset is flagged as a disagreement.
@@ -38,7 +38,7 @@ Every physical machine has an asset; an asset can also exist without a machine, 
 
 ## Actions
 
-Inventory edits change entered facts, not the infrastructure, so they need no steps and have no effects to preview, except an import, which is previewed before it is written.
+Inventory edits change entered facts, not the infrastructure, so they need no steps and have no effects to preview, except an import, which is shown in full before it is written.
 
 - Add, edit or delete an asset.
 - Change an asset's state: in use, spare, in repair or retired.

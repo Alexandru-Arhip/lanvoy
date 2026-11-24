@@ -16,6 +16,7 @@ Installs, powers, watches and wipes physical machines.
 - **Over Redfish:** Lanvoy attaches an installation image it serves itself as virtual media and boots the machine from it. Some vendors sell virtual media as a license, so Lanvoy checks that the machine offers it before offering this way.
 - **From a USB stick:** on a machine without usable virtual media, the engineer downloads a stick image from Lanvoy, valid for one installation and for a limited time, and boots the machine from it once. Lanvoy carries out the rest and identifies the machine by its hardware when the stick starts.
 - **IPMI** serves power, the console and health only; it installs nothing.
+- The stick image and the wipe image are Lanvoy's own, built from official sources and shipped in its signed packages.
 
 ## An installation
 
@@ -32,14 +33,14 @@ Installing erases the chosen disk, so it counts as destroying data and needs app
 
 ## Actions
 
-| Action    | Steps                                                                                                     | Effects                                                              |
-| --------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Install   | Attach the image or start from the stick, write the unattended installation, boot, wait, sign in to check | Destroys the chosen disk's data unless it is empty; cannot be undone |
-| Power on  | Power on through the management interface, wait until the machine answers                                 | None                                                                 |
-| Shut down | Ask the operating system to shut down, confirm the power is off                                           | Stops what runs on it                                                |
-| Force off | Cut the power through the management interface; never a shutdown that escalates on its own                | Stops what runs on it; unsaved data may be lost                      |
-| Restart   | Restart cleanly through the operating system                                                              | Stops what runs on it, briefly                                       |
-| Wipe      | Boot the wipe image, erase every disk, report the method used per disk                                    | Destroys all data; cannot be undone                                  |
+| Action    | Steps                                                                                                     | Effects                                                                |
+| --------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Install   | Attach the image or start from the stick, write the unattended installation, boot, wait, sign in to check | On a disk that is not empty, destroys its data, which cannot be undone |
+| Power on  | Power on through the management interface, wait until the machine answers                                 | None                                                                   |
+| Shut down | Ask the operating system to shut down, confirm the power is off                                           | Stops what runs on it                                                  |
+| Force off | Cut the power through the management interface; never a shutdown that escalates on its own                | Stops what runs on it; unsaved data may be lost                        |
+| Restart   | Restart cleanly through the operating system                                                              | Stops what runs on it, briefly                                         |
+| Wipe      | Boot the wipe image, erase every disk, report the method used per disk                                    | Destroys all data; cannot be undone                                    |
 
 ## Console
 

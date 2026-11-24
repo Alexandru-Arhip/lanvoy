@@ -1,6 +1,6 @@
 # Overview
 
-Lanvoy on one page: the problem, the layers it covers, the properties that hold across all of them, and where it stops. Platforms, protocols and components are named in the README and the architecture, not here.
+Lanvoy on one page: the problem, the layers it covers, the properties that hold across all of them, and where it stops. Platforms, products and components are named in the README and the architecture, not here.
 
 ## The problem
 

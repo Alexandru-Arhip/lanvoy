@@ -19,7 +19,7 @@ Lanvoy shows the processors, memory and storage in use against what each cluster
 | What                         | Attention                                                          | Act now  |
 | ---------------------------- | ------------------------------------------------------------------ | -------- |
 | A pool or backup datastore   | 80% full, where ZFS starts to slow down                            | 90% full |
-| A subnet in the address plan | 90% of its addresses used                                          | Full     |
+| A subnet in the address plan | 90% of its addresses used                                          | None     |
 | A cluster                    | Its other members could not hold every guest of its largest member | None     |
 
 The cluster flag uses the same calculation that lets maintenance refuse to start, as a warning before anyone needs it.
