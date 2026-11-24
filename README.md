@@ -26,7 +26,7 @@ Made for on-premises infrastructure in all its layers: **bare metal, operating s
 <tr><td align="center"><img src="assets/icons/catalog.svg" width="40" alt=""></td>
 <td><b>Catalog</b><br>What can be installed · supported versions · official sources only</td></tr>
 <tr><td align="center"><img src="assets/icons/bare-metal.svg" width="40" alt=""></td>
-<td><b>Bare metal</b><br>Install over Redfish, IPMI or USB stick · power · console · hardware health · firmware versions · wipe</td></tr>
+<td><b>Bare metal</b><br>Install over Redfish or USB stick · power · console · hardware health · firmware versions · wipe</td></tr>
 <tr><td align="center"><img src="assets/icons/operating-systems.svg" width="40" alt=""></td>
 <td><b>Operating systems</b><br>Debian · Ubuntu LTS · configuration · updates · users · SSH keys · terminal in the browser</td></tr>
 <tr><td align="center"><img src="assets/icons/virtual-machines.svg" width="40" alt=""></td>

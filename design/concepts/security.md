@@ -16,6 +16,7 @@ Lanvoy holds the keys to every machine, cluster and management interface it mana
 - Lanvoy uses its own account on every target, never a person's or a shared root account. Its actions are identifiable on the target, and removing Lanvoy means removing one account per target. Installing and updating systems needs full administrator rights, so this account brings traceability, not less power.
 - Its credentials are never shown to anyone, admins included, and never enter the history or an export. Engineers act through Lanvoy, terminal sessions included.
 - The company keeps its own emergency access to every target, outside Lanvoy, and Lanvoy never removes it.
+- The company registers its emergency SSH public keys in Lanvoy once. Every machine Lanvoy installs or creates gets them in an emergency account, so the company keeps access to what Lanvoy builds as well.
 
 ## Reaching Lanvoy
 
