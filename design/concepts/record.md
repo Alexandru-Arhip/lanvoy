@@ -37,7 +37,7 @@ A difference between two observations that no Lanvoy change explains is an outsi
 ## History
 
 - History is kept for as long as Lanvoy is installed; nothing deletes it automatically.
-- No one edits or deletes it, admins included. Whether a person's name can be erased where the law requires it is not decided yet ([#16](https://github.com/Alexandru-Arhip/lanvoy/issues/16)).
+- No one edits or deletes it, admins included. The one exception is a person's name, which an admin can replace with a neutral label where the law requires it, as the [security concept](security.md) describes.
 - Secrets never enter it: a changed password or key is recorded as changed, never with its value.
 - An account that leaves is disabled, never deleted, so the history keeps naming who did what.
 - Measurements, such as usage over time, are live state, not history.
