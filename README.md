@@ -19,8 +19,8 @@ Made for on-premises infrastructure in all its layers: **bare metal, operating s
 <table>
 <tr><td width="56" align="center"><img src="assets/icons/changes.svg" width="40" alt=""></td>
 <td><b>Safe changes</b><br>Effects previewed · each step checked · clean stop on failure · report of what was done</td></tr>
-<tr><td align="center"><img src="assets/icons/overview.svg" width="40" alt=""></td>
-<td><b>Overview</b><br>Live state of every layer · health · usage · capacity · alerts · outside changes detected · full history</td></tr>
+<tr><td align="center"><img src="assets/icons/dashboard.svg" width="40" alt=""></td>
+<td><b>Dashboard</b><br>Live state of every layer · health · usage · capacity · flags · outside changes detected · full history</td></tr>
 <tr><td align="center"><img src="assets/icons/access.svg" width="40" alt=""></td>
 <td><b>Access</b><br>Admins and engineers · scoped access · admin approval for risky actions · API</td></tr>
 <tr><td align="center"><img src="assets/icons/catalog.svg" width="40" alt=""></td>
