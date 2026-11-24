@@ -49,7 +49,7 @@ Made for on-premises infrastructure in all its layers: **bare metal, operating s
 
 **Not available yet:** Lanvoy is in design.
 
-It will need a **dedicated machine** with a fixed address on the company network, outside the infrastructure it manages, with outbound internet access. A virtual machine is enough for evaluation.
+It will need a **dedicated machine** on the company network, outside the infrastructure it manages, with a TPM 2.0, a fixed address and outbound internet access. A virtual machine with a virtual TPM is enough for evaluation.
 
 ## Documentation
 
@@ -57,21 +57,21 @@ It will need a **dedicated machine** with a fixed address on the company network
 
 ## Architecture
 
-| Component      | Choice                                                                                   |
-| -------------- | ---------------------------------------------------------------------------------------- |
-| Lanvoy machine | Debian stable image; Lanvoy runs as a system service. One per company                    |
-| Updates        | Signed packages from Lanvoy's own repository; the system and Lanvoy are updated together |
-| Core           | Go: one service holding the model, the step engine, the connectors                       |
-| Step engine    | Part of the core; every step is stored, so a change in progress survives a restart       |
-| Record         | PostgreSQL, on the Lanvoy machine                                                        |
-| Connectors     | Agentless: Redfish, IPMI, SSH; the Proxmox VE, Proxmox Backup Server and Kubernetes APIs |
-| Interface      | TypeScript and React, served by the core                                                 |
-| API            | REST, described in OpenAPI; WebSockets for live state and terminals                      |
-| Sign-in        | Local accounts with a required second factor: security key or authenticator app          |
-| Secrets        | Encrypted in the database, with the key sealed to the machine's TPM                      |
-| Certificates   | The company's own, or one Lanvoy generates at setup                                      |
-| Network        | No DHCP or DNS of its own; reached from outside only through the company's VPN           |
-| Backups        | Encrypted, to a location the company chooses; restored onto a fresh image                |
+| Component      | Choice                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Lanvoy machine | Debian stable image; Lanvoy runs as a system service. One per company                                                    |
+| Updates        | Signed packages from Lanvoy's own repository, for the system and Lanvoy together; security updates install automatically |
+| Core           | Go: one service holding the model, the step engine, the connectors                                                       |
+| Step engine    | Part of the core; every step is stored, so a restart never loses where a change stopped                                  |
+| Record         | PostgreSQL, on the Lanvoy machine                                                                                        |
+| Connectors     | Agentless: Redfish, IPMI, SSH; the Proxmox VE, Proxmox Backup Server and Kubernetes APIs                                 |
+| Interface      | TypeScript and React, served by the core                                                                                 |
+| API            | REST, described in OpenAPI; WebSockets for live state and terminals                                                      |
+| Sign-in        | Local accounts with a required second factor: security key or authenticator app                                          |
+| Secrets        | Encrypted in the database, with the key sealed to the machine's TPM                                                      |
+| Certificates   | The company's own, or one Lanvoy generates at setup                                                                      |
+| Network        | No DHCP or DNS of its own; reached from outside only through the company's VPN                                           |
+| Backups        | Daily, encrypted with a recovery key the company keeps offline, to a location it chooses; restored onto a fresh image    |
 
 ## Contributing
 

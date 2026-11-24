@@ -1,0 +1,64 @@
+# Security
+
+Lanvoy holds the keys to every machine, cluster and management interface it manages, so breaking into Lanvoy means breaking into the infrastructure. This concept states what Lanvoy protects and how.
+
+## What Lanvoy protects
+
+| Asset                              | Why it matters                                          |
+| ---------------------------------- | ------------------------------------------------------- |
+| Credentials to the infrastructure  | They open every target Lanvoy manages                   |
+| Accounts                           | They decide who can change what                         |
+| The record                         | Its history is only worth something while it stays true |
+| The Lanvoy machine and its backups | They hold all of the above                              |
+
+## Credentials to the infrastructure
+
+- Lanvoy uses its own account on every target, never a person's or a shared root account. Its actions are identifiable on the target, and removing Lanvoy means removing one account per target. Installing and updating systems needs full administrator rights, so this account brings traceability, not less power.
+- Its credentials are never shown to anyone, admins included, and never enter the history or an export. Engineers act through Lanvoy, terminal sessions included.
+- The company keeps its own emergency access to every target, outside Lanvoy, and Lanvoy never removes it.
+
+## Reaching Lanvoy
+
+- Only the web interface and the API listen, over HTTPS only. From outside the company network, Lanvoy is reached only through the VPN.
+- Failed sign-ins are slowed down, then the account is locked for a while. Every lock enters the history.
+- A session ends after a period of inactivity.
+- The second factor is asked again at the moment of approving a change or changing access.
+
+## Terminal sessions
+
+The terminal in the browser is the one way to change the infrastructure through Lanvoy without a preview or checks.
+
+- A terminal opens only on a machine that the engineer's scopes cover at the whole or guests level.
+- In a scope that requires approval for every change, opening a terminal needs approval too.
+- The history keeps who opened a terminal, on which machine, when and for how long. What is typed is not recorded.
+- A change detected during a session is recorded as an outside change made during that engineer's terminal session, since Lanvoy cannot prove the session made it.
+
+## The Lanvoy machine
+
+- The Lanvoy machine needs a TPM 2.0, built into its hardware or firmware, or virtual for evaluation. Lanvoy does not run without one.
+- The key that encrypts Lanvoy's secrets is sealed to the TPM, so a copied disk reveals nothing.
+- At setup, Lanvoy creates a recovery key and shows it once; the company keeps it offline. It decrypts the backups and the secrets on a fresh Lanvoy machine. Without it, a lost machine means lost secrets and history.
+
+## Updates and backups
+
+- Lanvoy installs only packages signed by its own repository.
+- Security updates install automatically, in a window the admins choose and never while a change runs. Feature updates wait for an admin to apply them. Every update enters the history.
+- Backups run daily and before every update, encrypted with the recovery key, to a location the company chooses. The company decides how long they are kept.
+- Each backup is checked for readability after it is written; a failed or unreadable backup is flagged to the admins.
+
+## Recovery
+
+- A person who loses their second factor is reset by another admin, as an access change, and registers a new factor at their next sign-in.
+- Each person can register two second factors, so losing one is not an emergency.
+- When the only admin loses access, recovery happens at the Lanvoy machine's own console, with the recovery key. It enters the history and is shown to everyone at their next sign-in.
+- No one outside the company can get into an installation, Lanvoy's maker included.
+
+## Personal data
+
+The history names the person behind every change. Where the law requires a company to erase a person:
+
+- an admin can replace that person's name throughout the history with a neutral label, such as "former engineer 7"; every entry stays, and only the name goes;
+- no link from the label back to the name is kept;
+- the replacement is approved like an access change, and enters the history without the old name.
+
+Lanvoy never does this on its own; whether a request must be honored is the company's decision.
