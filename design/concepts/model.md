@@ -1,0 +1,71 @@
+# Model
+
+What Lanvoy knows about an infrastructure, and how those things depend on each other. Changes, history and people are described in their own concepts.
+
+## Kinds
+
+| Kind     | What it is                                                                                                        |
+| -------- | ----------------------------------------------------------------------------------------------------------------- |
+| Machine  | Anything that can act as a server and that Lanvoy can reach: a physical or virtual machine, or a system container |
+| Cluster  | One platform installed across one or more machines                                                                |
+| Workload | What runs on a machine or a cluster to serve people                                                               |
+| Network  | Subnets, VLANs, addresses                                                                                         |
+| Storage  | Disks, pools, shares, backup targets                                                                              |
+| Asset    | The inventory record of something the company owns: purchase, warranty, location, owner                           |
+
+## Machines and workloads
+
+The line between them is drawn by how a thing is managed, not by what it is:
+
+- A **machine** is managed like a computer, with its own users, packages and updates. Physical servers, virtual machines and system containers (LXC, for example) are machines.
+- A **workload** is deployed as an application, and replaced rather than updated. Application containers (Docker, for example), Kubernetes applications and system services are workloads.
+
+Every feature of the operating systems layer works the same on every machine, whatever its kind.
+
+## Clusters
+
+A cluster is an installation of a platform that can span several machines, even while it has only one member. A lone virtualization host is a cluster of one, and growing it means adding members, with no change to how it is managed.
+
+A machine running a platform that cannot span machines, such as Docker alone, is not a cluster: its workloads run on the machine itself.
+
+## Relations
+
+| Relation    | Between                                                                                                  | Meaning                                                           |
+| ----------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Runs on     | A workload and its machine or cluster; a cluster and its members; a virtual machine and its current host | If the lower one stops, the upper one stops                       |
+| Uses        | A machine or workload and the storage or network it relies on: its disks, a share, an address, a VLAN    | If the storage or network fails, what uses it fails or degrades   |
+| Recorded as | A physical machine and its asset                                                                         | No effect at runtime; links live hardware to its inventory record |
+
+- A virtual machine or system container runs on its cluster through the member that hosts it now. When it moves, the relation follows, so tracing to hardware always shows where it is now.
+- Previews follow **runs on** and **uses**, so turning off a storage machine shows the virtual machines whose disks it holds. **Recorded as** never appears in a preview.
+- Every physical machine is recorded as an asset, but an asset can exist without a machine: a switch, a spare disk, a laptop.
+
+## Identity
+
+Each kind is identified by something the infrastructure guarantees. Names and addresses are labels, so a rename or a new address never splits a history.
+
+| Kind                                | Identified by                                             | Unchanged by                              |
+| ----------------------------------- | --------------------------------------------------------- | ----------------------------------------- |
+| Physical machine                    | Its hardware: system UUID and serial number               | Reinstall, rename, new address, disk swap |
+| Virtual machine or system container | Its cluster and the platform's ID within it               | Rename, moving to another member          |
+| Cluster                             | The platform's cluster ID                                 | Rename, members joining or leaving        |
+| Workload                            | The platform's name for it, within its machine or cluster | Restarts, scaling                         |
+
+- A replaced motherboard changes a physical machine's identity. Lanvoy asks the engineer whether it is the same machine, so its history and asset carry over.
+- A virtual machine deleted and created again is a new machine, even under the same name; its history starts anew.
+
+## Entering and leaving
+
+Things enter the model in three ways:
+
+- **Discovered:** connecting Lanvoy to a cluster reads in its members, virtual machines and workloads.
+- **Added:** an engineer adds a machine through its management interface or its operating system.
+- **Created:** Lanvoy creates a virtual machine, or installs a physical machine from nothing.
+
+They leave in two ways, and their history stays in both:
+
+- **Removed:** Lanvoy stops managing a machine that still exists.
+- **Gone:** a virtual machine is deleted, or a physical machine is wiped. A physical machine's asset stays in the inventory, marked as spare or retired.
+
+Something that disappears outside Lanvoy is recorded as an outside change.
+
