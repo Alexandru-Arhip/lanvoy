@@ -40,7 +40,7 @@ A guest is a virtual machine or an LXC container.
 | Action                    | Steps                                                                               | Effects                                                                           |
 | ------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Form a cluster            | Install the members, create the cluster on the first, join the others one at a time | Destroys the data on the members' chosen disks unless they are empty              |
-| Add a member              | Install it, join it, check the cluster agrees                                       | None                                                                              |
+| Add a member              | Install it, join it, check the cluster agrees                                       | Destroys the data on its chosen disks unless they are empty                       |
 | Remove a member           | Check it holds no guests, take it out of the cluster, check the cluster agrees      | None; refused while it holds guests                                               |
 | Create a guest            | Create it from its image or template, start it, sign in to check                    | None                                                                              |
 | Start, shut down, restart | Ask the guest, wait, check its state                                                | Shutting down or restarting stops what runs on it                                 |
@@ -59,7 +59,7 @@ A guest is a virtual machine or an LXC container.
 ## What Lanvoy reads
 
 - The cluster: its members, whether it holds a majority, and each member's processors, memory and storage in use.
-- Every guest: its state, resources, current host, disks, snapshots and addresses.
+- Every guest: its state, resources, current host, disks, snapshots, addresses and system UUID.
 
 ## What it needs
 

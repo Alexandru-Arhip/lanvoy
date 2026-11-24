@@ -13,8 +13,9 @@ Lanvoy holds the keys to every machine, cluster and management interface it mana
 
 ## Credentials to the infrastructure
 
-- Lanvoy uses its own account on every target, never a person's or a shared root account. Its actions are identifiable on the target, and removing Lanvoy means removing one account per target. Installing and updating systems needs full administrator rights, so this account brings traceability, not less power.
-- Its credentials are never shown to anyone, admins included, and never enter the history or an export. Engineers act through Lanvoy, terminal sessions included.
+- For its own steps, Lanvoy uses its own account on every target, never a person's or a shared root account. Its actions are identifiable on the target, and removing Lanvoy means removing one account per target. Installing and updating systems needs full administrator rights, so this account brings traceability, not less power.
+- Its credentials are never shown to anyone, admins included, and never enter the history or an export.
+- Engineers have accounts of their own on the machines their scopes cover, created and locked by Lanvoy, with SSH keys from their Lanvoy profile. The terminal signs in with these accounts, and engineers can also use them to sign in directly, without Lanvoy; what they change then reaches the record as an outside change.
 - The company keeps its own emergency access to every target, outside Lanvoy, and Lanvoy never removes it.
 - The company registers its emergency SSH public keys in Lanvoy once. Every machine Lanvoy installs or creates gets them in an emergency account, so the company keeps access to what Lanvoy builds as well.
 
@@ -45,7 +46,7 @@ The terminal in the browser is the one way to change the infrastructure through 
 - Lanvoy installs only packages signed by its own repository.
 - Security updates install automatically, in a window the admins choose and never while a change runs. Feature updates wait for an admin to apply them. Every update enters the history.
 - Backups run daily and before every update, encrypted with the recovery key, to a location the company chooses. The company decides how long they are kept.
-- Each backup is checked for readability after it is written; a failed or unreadable backup is flagged to the admins.
+- Each backup is checked against its checksum after it is written, without being decrypted; a backup that fails the check is flagged.
 
 ## Recovery
 

@@ -73,14 +73,18 @@ Something that disappears outside Lanvoy is recorded as an outside change.
 
 Lanvoy works on existing infrastructure as well as on what it builds. Every machine is in one of three states:
 
-| State    | How a machine gets there                                                                         | What Lanvoy does                                |
-| -------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| Observed | Lanvoy can read it                                                                               | Shows, traces and records it; offers no actions |
-| Adopted  | An existing machine that meets Lanvoy's requirements, brought to its baseline by an adopt change | Everything a built machine allows               |
-| Built    | Installed or created by Lanvoy                                                                   | Everything, from the start                      |
+| State    | How a machine gets there                                                                        | What Lanvoy does                                       |
+| -------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Observed | Lanvoy can read it                                                                              | Shows, traces and records it; acts on it only as below |
+| Adopted  | An existing machine that meets Lanvoy's requirement, brought to its baseline by an adopt change | Everything a built machine allows                      |
+| Built    | Installed or created by Lanvoy                                                                  | Everything, from the start                             |
 
-- Connecting a machine or a cluster creates Lanvoy's own account there and changes nothing else.
-- Adopting is a change the engineer chooses, previewed like any other. It checks the requirements and adds the company's emergency keys, and rewrites nothing else.
-- The requirements are what Lanvoy supports: an operating system from the catalog, and settings written with the tools Lanvoy handles. A machine that fails them stays observed, with the reason shown, until it is reinstalled through Lanvoy.
-- A cluster can be operated once all its members are adopted or built.
-
+- Connecting a machine or a cluster creates Lanvoy's own account there and changes nothing else. Connecting is an access change: any engineer can start it, and it is approved like one.
+- Adopting is a change the engineer chooses, previewed like any other. It checks the requirement, adds the company's emergency keys, and rewrites nothing else.
+- The requirement for adopting is an operating system from the catalog. A machine that fails it stays observed, with the reason shown, until it is reinstalled through Lanvoy.
+- On an adopted machine, a setting written with a tool Lanvoy does not handle, such as LVM or another network tool, stays observed while the rest is operated.
+- What an action needs depends on the way it reaches its target:
+  - **through a management interface,** such as power, the console, installing and wiping: any physical machine Lanvoy reaches;
+  - **through a platform's own API,** such as restarting a Kubernetes workload: the platform connected through Lanvoy's own account;
+  - **through the operating system:** a machine adopted or built.
+- An action on a cluster that acts on its members' operating systems needs all its members adopted or built.

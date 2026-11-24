@@ -4,7 +4,7 @@ Configures, updates and opens the operating systems of machines, and manages who
 
 ## Scope
 
-**First version:** Debian and Ubuntu LTS; configuration, updates, users, SSH keys, the terminal. It works the same on physical machines, virtual machines and system containers.
+**First version:** Debian and Ubuntu LTS; configuration, updates, users, SSH keys, the terminal. It works the same on physical machines, virtual machines and system containers, and on Proxmox VE and Proxmox Backup Server machines, which run Debian underneath and take their packages from Proxmox's official repositories as well.
 
 **Later:** other distributions, scheduled updates.
 
@@ -64,7 +64,7 @@ The terminal signs in as the engineer's own account on the machine, so the machi
 
 ## What it needs
 
-- Debian or Ubuntu LTS, in a version the catalog supports.
+- Debian, Ubuntu LTS, Proxmox VE or Proxmox Backup Server, in a version the catalog supports.
 - Lanvoy's own account, with administrator rights: the machine is adopted or built.
 - A path from the machine to the official repositories, directly or through the company's proxy or mirror.
 

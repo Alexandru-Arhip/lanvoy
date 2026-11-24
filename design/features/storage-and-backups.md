@@ -12,7 +12,7 @@ Creates and watches the storage of clusters, and backs up their guests with Prox
 
 - Every pool Lanvoy creates is ZFS. Members Lanvoy installs get ZFS on their system disk as well, mirrored when two disks are chosen.
 - For pools that hold the disks of guests, Lanvoy suggests mirrors, which serve random access quickly and rebuild fast after a failure. RAIDZ stays available for backup and bulk storage. The reason is shown next to the suggestion.
-- Lanvoy reads each pool's health, disk errors, the result of its last integrity check and the space used. A degraded pool is flagged, and its preview lists the guests that use it.
+- Lanvoy reads each pool's health, disk errors, the result of its last integrity check and the space used. A degraded pool is flagged, and its flag lists the guests that use it.
 - Other local storage that already exists, such as LVM on adopted members, is observed and not operated.
 
 ## Shared storage
@@ -21,8 +21,8 @@ NFS and Ceph are observed: their health, their space and the guests that use the
 
 ## Backups
 
-- The backup server runs on its own physical machine, outside the cluster it protects. Lanvoy installs it from the catalog through the bare metal feature, or adopts an existing one. A backup server that is a guest of the cluster it backs up is flagged, since the backups would go down with the cluster.
-- Lanvoy connects the backup server to a cluster as a storage.
+- The backup server belongs on a physical machine of its own, outside the cluster it protects. Lanvoy installs it from the catalog through the bare metal feature, or adopts an existing one. A backup server running as a guest of the cluster it backs up is allowed but flagged, since its backups would go down with the cluster.
+- Lanvoy attaches the backup server to a cluster as a storage.
 - A backup job has a schedule, the guests it covers (all, chosen ones, or every guest on a member) and its retention: how many daily, weekly and monthly backups to keep. Lanvoy suggests 7, 4 and 6.
 - Setting up a job is a change, previewed like any other. Its scheduled runs are the backup server's own work, and Lanvoy reads their results. A backup alters nothing in the guest, so this is not a change Lanvoy makes on its own.
 - The backup server rereads stored backups on a schedule to prove they can be restored. Lanvoy switches this on for every datastore it sets up, and flags failures.
@@ -42,7 +42,7 @@ NFS and Ceph are observed: their health, their space and the guests that use the
 | Add a pool to the cluster     | Register it as storage, check it can be used                                            | None                                                                                   |
 | Replace a disk                | Swap the failed disk for the new one, wait for the rebuild, check the pool's health     | The pool is slower during the rebuild; destroys the new disk's data unless it is empty |
 | Destroy a pool                | Check no guest uses it, remove it from the cluster, destroy it                          | Destroys its data; refused while a guest uses it                                       |
-| Connect a backup server       | Create a datastore with verification and encryption, add it to the cluster as a storage | None                                                                                   |
+| Attach a backup server        | Create a datastore with verification and encryption, add it to the cluster as a storage | None                                                                                   |
 | Set up or change a backup job | Write the schedule, the guests and the retention                                        | None                                                                                   |
 | Back up now                   | Run a job's backup at once                                                              | None                                                                                   |
 | Restore as a new guest        | Restore the backup under a new name and address                                         | None                                                                                   |
@@ -58,7 +58,7 @@ NFS and Ceph are observed: their health, their space and the guests that use the
 ## What it needs
 
 - For a pool: disks that are empty, or whose loss the engineer approves.
-- For backups: Proxmox Backup Server in a version the catalog supports, on its own machine, reachable from every member of the cluster, with Lanvoy's own account on it.
+- For backups: Proxmox Backup Server in a version the catalog supports, reachable from every member of the cluster, with Lanvoy's own account on it.
 
 ## Failures
 

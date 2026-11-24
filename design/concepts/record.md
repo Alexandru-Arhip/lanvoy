@@ -31,7 +31,7 @@ When live state and an entered fact disagree, Lanvoy flags the conflict and chan
 A difference between two observations that no Lanvoy change explains is an outside change.
 
 - Every outside change enters the history. When the platform reports who made it, the record keeps that name; otherwise it says "outside Lanvoy".
-- An outside change is flagged for review when something stopped or data was destroyed, the same test as for risky changes. One that contradicts an entered fact is flagged as a disagreement.
+- An outside change is flagged when something stopped or data was destroyed. One that contradicts an entered fact is flagged as a disagreement.
 - An engineer can add a note to explain an outside change.
 
 ## History
@@ -46,9 +46,13 @@ A difference between two observations that no Lanvoy change explains is an outsi
 
 A flag shows something an engineer should act on. Flags come from every part of Lanvoy, so they follow one set of rules:
 
-- Every flag has one of two levels, fixed by Lanvoy for each kind of flag:
-  - **Act now:** something has stopped or data is at risk, such as a degraded pool, a failed backup or an unreachable member.
-  - **Attention:** something will become a problem, such as a warranty ending or security updates waiting.
+Every flag has one of two levels, fixed by Lanvoy for each kind of flag:
+
+| Level     | Meaning                                   | Kinds                                                                                                                                                                                                                                                                                                                                                         |
+| --------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Act now   | Something has stopped, or data is at risk | A source that cannot be reached; a cluster without a majority; a degraded pool; failing hardware; a failed backup run, a backup that fails verification or its checksum, a guest whose backup is stale; an outside change that stopped something or destroyed data; an image whose signature does not match                                                   |
+| Attention | Something will become a problem           | A disagreement; an address that answers its probe; a two-member cluster; a backup server running as a guest of its cluster; hardware in a warning state; a warranty ending or ended; security updates waiting; a version at the end of its support; capacity, at the thresholds the dashboard sets; an email or a documentation export that could not be sent |
+
 - A flag clears itself when its condition ends.
 - An engineer can acknowledge a flag with a note. It stays visible until it clears, but no longer counts as new.
 - Act-now flags can also be sent by email through the company's own mail server, once an admin sets it up.

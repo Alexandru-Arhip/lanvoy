@@ -10,7 +10,7 @@ Observes Kubernetes clusters and Docker containers, and traces them down to thei
 
 ## Connecting
 
-- **Kubernetes:** an admin gives Lanvoy the cluster's credentials once. Lanvoy creates its own service account with them, able to read everything and to restart workloads, then forgets the credentials it was given.
+- **Kubernetes:** connecting the cluster gives Lanvoy its credentials once. Lanvoy creates its own service account with them, able to read everything and to restart workloads, then forgets the credentials it was given.
 - **Docker:** Lanvoy reads it over SSH on the machine, with its own account. Compose stacks are recognized from the labels Compose puts on its containers. Nothing is installed.
 
 ## Tracing
@@ -27,7 +27,7 @@ Observes Kubernetes clusters and Docker containers, and traces them down to thei
 ## What it needs
 
 - **Kubernetes:** its API, reachable from the Lanvoy machine, and credentials allowed to create a service account, given once.
-- **Docker:** Lanvoy's own account on the machine, allowed to read Docker.
+- **Docker:** Lanvoy's own account on the machine, allowed to read Docker and to restart containers.
 
 ## Failures
 
