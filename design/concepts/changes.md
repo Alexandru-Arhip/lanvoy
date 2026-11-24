@@ -27,7 +27,7 @@ Every preview shows:
 
 ## Approval
 
-A change is risky when its preview shows something stopping, data being destroyed, or a step that cannot be undone. Risk comes from the effect, not from the kind of action: turning off an empty machine needs no approval, while turning off one that hosts virtual machines does.
+A change is risky when its preview shows something other than its target stopping, data being destroyed, or a step that cannot be undone. Risk comes from the effect, not from the kind of action: turning off an empty machine needs no approval, while turning off one that hosts virtual machines does.
 
 - Any other admin whose scope covers a risky change can approve it.
 - An admin may approve their own risky change only by giving a reason and confirming with their second factor. Every self-approval is marked in the record and shown to the other admins.
