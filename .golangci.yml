@@ -1,0 +1,29 @@
+version: "2"
+
+linters:
+  # errcheck, govet, ineffassign, staticcheck and unused.
+  default: standard
+  enable:
+    - bodyclose # HTTP response bodies are closed.
+    - errorlint # Errors are wrapped and compared correctly.
+    - exhaustive # A switch over an enum handles every value.
+    - gosec # Common security mistakes.
+    - misspell # American spelling in comments and strings.
+    - noctx # Network calls carry a context.
+    - nolintlint # Every exception names its linter and gives a reason.
+    - rowserrcheck # Database row errors are checked.
+    - sqlclosecheck # Database rows and statements are closed.
+  settings:
+    misspell:
+      locale: US
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+formatters:
+  enable:
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/Alexandru-Arhip/lanvoy
