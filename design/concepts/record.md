@@ -41,3 +41,15 @@ A difference between two observations that no Lanvoy change explains is an outsi
 - Secrets never enter it: a changed password or key is recorded as changed, never with its value.
 - An account that leaves is disabled, never deleted, so the history keeps naming who did what.
 - Measurements, such as usage over time, are live state, not history.
+
+## Flags
+
+A flag shows something an engineer should act on. Flags come from every part of Lanvoy, so they follow one set of rules:
+
+- Every flag has one of two levels, fixed by Lanvoy for each kind of flag:
+  - **Act now:** something has stopped or data is at risk, such as a degraded pool, a failed backup or an unreachable member.
+  - **Attention:** something will become a problem, such as a warranty ending or security updates waiting.
+- A flag clears itself when its condition ends.
+- An engineer can acknowledge a flag with a note. It stays visible until it clears, but no longer counts as new.
+- Act-now flags can also be sent by email through the company's own mail server, once an admin sets it up.
+
