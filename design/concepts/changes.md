@@ -47,6 +47,8 @@ Lanvoy stops at the failed step and reports what was done. Nothing is undone aut
 - **Retry** from the failed step, once the cause is fixed, by hand if needed. A step whose work is already done finds it so and moves on.
 - **Undo** the completed steps that can be undone, as a new change previewed like any other.
 
+The one exception is a step that changes a machine's network. If Lanvoy cannot reach the machine on its new settings within a set time, the machine restores its previous settings on its own, because an unreachable machine leaves the engineer nothing to decide. Every preview marks such a step.
+
 ## Reports
 
 Every change ends with a report: each step with its result and, for a stopped change, the step that failed, why, and the steps not run. The change, its approval and its report enter the record.
