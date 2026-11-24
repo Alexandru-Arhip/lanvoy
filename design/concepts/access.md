@@ -21,6 +21,7 @@ A scope is a cluster or a machine, at one of three levels, read downward along *
 
 - A person can hold several scopes.
 - Everyone sees everything; a scope limits only what a person can change.
+- Logs are the exception: reading a workload's logs needs a scope that covers it, at any level, because logs carry data, not only the shape of the infrastructure.
 - A change whose preview reaches outside the person's scopes needs approval from an admin whose scopes cover what is affected.
 - A scope can require approval for every change made in it, not only for risky ones.
 
