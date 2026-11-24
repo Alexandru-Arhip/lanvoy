@@ -1,0 +1,62 @@
+# Architecture
+
+How Lanvoy is built. Each choice comes with its reason and the main alternative rejected. The README summarizes these choices; where the two differ, this document is right.
+
+## Components
+
+| Component      | Choice                                                                               | Why                                                                                                                    | Rather than                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Lanvoy machine | A Debian stable image, with Lanvoy as a system service; one per company              | Long support and predictable releases; the company installs one image, and the system and Lanvoy are updated together  | A package for any Linux the company picks, which multiplies what must be supported and secured                   |
+| Core           | Go: one service holding the model, the step engine and the connectors                | A single binary, strong support for many connections at once, and the libraries of the platforms Lanvoy manages        | Several services, which add ways to fail on a single machine; Rust or Python, with fewer of the libraries needed |
+| Step engine    | Part of the core, with every step stored in the record                               | Locks, reservations and interruptions stay consistent in one process and one database                                  | An external workflow engine, another service to run, secure and back up                                          |
+| Record         | PostgreSQL, on the Lanvoy machine                                                    | Transactions for locks and reservations, history that the database itself keeps from being edited, mature backup tools | SQLite, weaker when observation and changes write at once; an external database, another machine to secure       |
+| Interface      | TypeScript and React, served by the core                                             | The richest tools for an interface that updates live; nothing extra to install                                         | Pages rendered on the server, which cannot keep live state and terminals responsive                              |
+| API            | REST, described in OpenAPI; WebSockets for live state and terminals                  | What scripts and tools expect, with documentation and clients generated from one description                           | GraphQL, harder to limit by scope and to document for scripts                                                    |
+| Sign-in        | Local accounts with a required second factor: a security key or an authenticator app | No dependency on a directory for the first version                                                                     | Passwords alone                                                                                                  |
+| Secrets        | Encrypted in the database, with the key sealed to the TPM                            | A copied disk reveals nothing                                                                                          | An external secret store, another service to protect                                                             |
+| Certificates   | The company's own, or one Lanvoy generates at setup                                  | Works with or without a company certificate authority                                                                  | Plain HTTP, never acceptable for a tool holding these keys                                                       |
+
+## Connectors
+
+A connector reaches one platform or interface. Every connector provides the same five things, and nothing more:
+
+1. **Identity:** what it reaches, identified by the model's rules.
+2. **Observation:** live state, through events or regular reads, and the moment its source cannot be reached.
+3. **Relations:** the **runs on** and **uses** links it knows.
+4. **Steps:** each checking the state before acting and the result after.
+5. **Effects:** for each step, what stops, what data is destroyed, and whether it can be undone.
+
+Previews, risk, approvals, locks, reservations and history belong to the core alone. Adding a platform adds a connector and changes none of them.
+
+Connectors are built into Lanvoy, not loaded as plugins: outside code would run next to the keys to the infrastructure, and every plugin would be one more version to keep compatible.
+
+The connectors: Redfish and IPMI for management interfaces; SSH for operating systems and the containers they run; the APIs of Proxmox VE, Proxmox Backup Server and Kubernetes.
+
+## Observation
+
+- Fast-changing state, such as power, running guests and workloads, is followed through events wherever the platform offers them, and otherwise read every 30 seconds.
+- Slow facts, such as hardware and firmware versions, are read every hour, and right after a change that touches them.
+- A source counts as unreachable after 3 missed reads in a row, about 90 seconds.
+
+## Sessions
+
+A session ends after 30 minutes without activity, and after 12 hours in any case.
+
+## Data
+
+- The record lives in PostgreSQL on the Lanvoy machine: live state, entered facts, history, the steps of every change, and accounts.
+- History tables accept only new rows; the core's own database account cannot edit or delete them.
+- History refers to people by an internal identifier, with their names kept apart. That is how a name can be replaced where the law requires it without editing a single history row.
+- Secrets are encrypted with a data key. The data key is sealed to the TPM, and a copy is encrypted with the recovery key.
+- Nothing leaves the Lanvoy machine except backups.
+
+## Updates and backups
+
+- Updates come from Lanvoy's own package repository, signed, for the system and Lanvoy together. The system refuses any package without a valid signature.
+- Security updates install in the window the admins choose, skipping it while a change runs. Feature updates wait for an admin.
+- A backup holds the database and Lanvoy's settings, encrypted with the public half of the recovery key. The Lanvoy machine can write backups but cannot read them; only the recovery key, kept offline, can.
+- Restoring onto a fresh Lanvoy machine uses the recovery key to read the backup and to seal the data key to the new machine's TPM.
+
+## Requirements
+
+The Lanvoy machine needs a TPM 2.0, a fixed address and outbound internet access to official sources. The processor, memory and disk it needs are not decided yet; they will be measured on a working build ([#9](https://github.com/Alexandru-Arhip/lanvoy/issues/9)).

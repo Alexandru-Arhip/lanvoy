@@ -12,12 +12,12 @@ From the big picture to the detail:
 
 ## Contents
 
-| Path              | Holds                                                | Lifetime                |
-| ----------------- | ---------------------------------------------------- | ----------------------- |
-| `overview.md`     | The problem, the layers, the properties, the borders | Permanent               |
-| `concepts/`       | The ideas every feature relies on, and a glossary    | Permanent               |
-| `architecture.md` | Components, connectors, data, updates, backups       | Permanent               |
-| `features/`       | One document per feature listed in the README        | Until the feature ships |
+| Path              | Holds                                                   | Lifetime                |
+| ----------------- | ------------------------------------------------------- | ----------------------- |
+| `overview.md`     | The problem, the layers, the properties, the borders    | Permanent               |
+| `concepts/`       | The ideas every feature relies on, and a glossary       | Permanent               |
+| `architecture.md` | Components, connectors, observation, data, requirements | Permanent               |
+| `features/`       | One document per feature listed in the README           | Until the feature ships |
 
 A file or folder is added with its first written document; there are no empty placeholders.
 
