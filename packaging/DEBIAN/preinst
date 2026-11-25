@@ -1,0 +1,10 @@
+#!/bin/sh
+# Refuses to install Lanvoy on a machine without a TPM 2.0, before anything is
+# unpacked: Lanvoy seals the key to its secrets to the TPM, and does not run
+# without one.
+set -eu
+
+if [ "$1" = install ] && [ "$(cat /sys/class/tpm/tpm0/tpm_version_major 2>/dev/null)" != 2 ]; then
+	echo "Lanvoy needs a TPM 2.0, built into the machine or its firmware, or virtual; this machine has none." >&2
+	exit 1
+fi

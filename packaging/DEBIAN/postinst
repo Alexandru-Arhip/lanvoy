@@ -14,10 +14,12 @@ chgrp lanvoy /etc/lanvoy/lanvoy.env
 chmod 0640 /etc/lanvoy/lanvoy.env
 install -d -o lanvoy -g lanvoy -m 0700 /etc/lanvoy/tls /var/lib/lanvoy
 
-# A development build's data key, made once and kept across upgrades.
-if [ ! -e /var/lib/lanvoy/data.key ]; then
-	(umask 077 && od -An -tx1 -N32 /dev/urandom | tr -d ' \n' >/var/lib/lanvoy/data.key)
-	chown lanvoy:lanvoy /var/lib/lanvoy/data.key
+# The data key, sealed to this machine's TPM alone and to no boot state
+# (design/concepts/security.md), made once and kept across upgrades. Only
+# systemd unseals it, for the service.
+if [ ! -e /var/lib/lanvoy/data-key.cred ]; then
+	(umask 077 && head -c 32 /dev/urandom |
+		systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs= --name=data-key - /var/lib/lanvoy/data-key.cred)
 fi
 
 # The record: PostgreSQL's administrator creates the database once, then

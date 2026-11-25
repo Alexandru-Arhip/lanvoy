@@ -5,8 +5,8 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 TOOLS := go tool -modfile=tools/go.mod
 NPM   := npm --prefix web
 
-# Step 1 builds carry the dev tag: they read their data key from a file.
-# Step 2 keeps the key in the TPM and drops the tag.
+# Development builds and tests carry the dev tag: they read their data key
+# from a file. Release builds, which make package makes, take it from the TPM.
 TAGS := dev
 
 # The development database, in the PostgreSQL that compose.yaml runs.
@@ -20,6 +20,7 @@ DEV_TLS_KEY       := .dev/tls/key.pem
 # upgrades an older one, until Lanvoy has releases.
 DEB_VERSION ?= 0.1.0~dev.$(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).$(shell git rev-parse --short HEAD)
 PACKAGE     := bin/lanvoy_$(DEB_VERSION)_amd64.deb
+RELEASE     := bin/release/lanvoy
 
 # The end-to-end test's own database, made anew each run.
 E2E_DATABASE_URL  := postgres://lanvoy@127.0.0.1:5432/lanvoy_e2e?sslmode=disable
@@ -49,8 +50,9 @@ test: go-test web-test ## Run the tests
 build: web-build ## Build the interface and bin/lanvoy with it built in
 	go build -trimpath -tags $(TAGS),webui -ldflags "-X main.version=$(VERSION)" -o bin/lanvoy ./cmd/lanvoy
 
-package: build ## Build the Debian package of bin/lanvoy, as bin/lanvoy_VERSION_amd64.deb
-	packaging/build.sh '$(DEB_VERSION)' $(PACKAGE)
+package: web-build ## Build a release of Lanvoy and its Debian package, as bin/lanvoy_VERSION_amd64.deb
+	go build -trimpath -tags webui -ldflags "-X main.version=$(VERSION)" -o $(RELEASE) ./cmd/lanvoy
+	packaging/build.sh '$(DEB_VERSION)' $(RELEASE) $(PACKAGE)
 
 check: go-check web-check shell-lint ## Do what GitHub Actions verifies on each pull request
 
@@ -103,7 +105,7 @@ lab-e2e: db-up build ## Walk the done condition in a browser on the lab; run mak
 shell-lint:
 	$(TOOLS) shfmt -d lab packaging
 	docker run --rm --volume "$(CURDIR):/mnt:ro" --workdir /mnt $(SHELLCHECK) \
-		lab/lab.sh packaging/build.sh packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
+		lab/lab.sh packaging/build.sh packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
 
 # A random data key, readable by its owner only.
 $(DEV_KEY_FILE):
@@ -116,6 +118,8 @@ go-lint:
 	go mod tidy -diff
 	cd tools && go mod tidy -diff
 	$(TOOLS) golangci-lint run
+	@# A release build's own files, which the dev tag leaves out.
+	$(TOOLS) golangci-lint run --build-tags lab ./cmd/...
 	go vet ./...
 	@# oapi-codegen writes where its settings say, so a copy points elsewhere.
 	@dir=$$(mktemp -d) && sed "s|^output:.*|output: $$dir/api.gen.go|" api/oapi-codegen.yaml > $$dir/settings.yaml && \
@@ -126,6 +130,7 @@ go-lint:
 
 go-test: db-up
 	go test -race -shuffle=on -tags $(TAGS) ./...
+	go test -race -shuffle=on ./cmd/lanvoy/
 
 go-build:
 	go build -trimpath -tags $(TAGS) -ldflags "-X main.version=$(VERSION)" -o bin/lanvoy ./cmd/lanvoy

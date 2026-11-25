@@ -42,6 +42,7 @@ exists() { virsh "$1" "${@:2}" >/dev/null 2>&1; }
 up() {
 	command -v virsh >/dev/null || die "virsh is missing; install libvirt"
 	command -v genisoimage >/dev/null || die "genisoimage is missing; install it"
+	command -v swtpm >/dev/null || die "swtpm is missing; install swtpm and swtpm-tools"
 	local name mac address
 	while read -r name mac address; do
 		if exists dominfo "lanvoy-$name"; then
@@ -157,7 +158,7 @@ down() {
 			if [[ $(virsh domstate "$domain") == running ]]; then
 				virsh -q destroy "$domain" >/dev/null
 			fi
-			virsh -q undefine --nvram "$domain" >/dev/null
+			virsh -q undefine --nvram --tpm "$domain" >/dev/null
 			say "destroyed $domain"
 		fi
 		for volume in "$domain.qcow2" "$domain-seed.iso"; do
