@@ -1,0 +1,234 @@
+// Package machines holds the machines Lanvoy manages and the SSH connector's
+// work on them, as design/concepts/model.md and
+// design/features/operating-systems.md describe.
+//
+// The connector provides the five parts design/architecture.md lists:
+// identity, the system UUID; observation, what read returns; relations, none
+// for a lone machine; steps; and their effects.
+package machines
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
+	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
+)
+
+const (
+	// AccountName is Lanvoy's own account on every machine, which serves
+	// Lanvoy's steps only.
+	AccountName = "lanvoy"
+
+	// CredentialsLifetime is how long given credentials wait for the change
+	// that connects a machine with them.
+	CredentialsLifetime = 24 * time.Hour
+)
+
+var (
+	// ErrCredentialsGone means the credentials given to connect a machine
+	// were used up or waited too long.
+	ErrCredentialsGone = errors.New("the credentials given to connect the machine are gone; preview the connection again")
+
+	// ErrNoMachine means no machine has the given id.
+	ErrNoMachine = errors.New("no such machine")
+)
+
+// Service holds the machines and does the SSH connector's work on them.
+type Service struct {
+	db     *pgxpool.Pool
+	box    *secrets.Box
+	dialer sshconn.Dialer
+	now    func() time.Time
+}
+
+// New returns a Service that keeps its record in db, connected as the core's
+// role, encrypts secrets with box, and reaches machines through dialer.
+func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
+	return &Service{db: db, box: box, dialer: dialer, now: time.Now}
+}
+
+// Kinds returns the actions this package provides, for the change engine.
+func (s *Service) Kinds() map[string]changes.Kind {
+	return map[string]changes.Kind{ConnectKind: s.connectAction}
+}
+
+// Credentials are what a person gives Lanvoy to connect a machine: an
+// account that is root or may use sudo without a password, with its password
+// or private key.
+type Credentials struct {
+	Username   string `json:"username"`
+	Password   string `json:"password,omitempty"`
+	PrivateKey []byte `json:"private_key,omitempty"`
+}
+
+func (c Credentials) auth() sshconn.Auth {
+	return sshconn.Auth{Password: c.Password, PrivateKey: c.PrivateKey}
+}
+
+// GiveCredentials keeps credentials, encrypted, for the change that connects
+// a machine with them, and returns the handle that change names. They never
+// enter the change itself, which is history.
+func (s *Service) GiveCredentials(ctx context.Context, c Credentials) (string, error) {
+	if c.Username == "" || (c.Password == "" && len(c.PrivateKey) == 0) {
+		return "", errors.New("credentials need a user name and a password or a private key")
+	}
+	if len(c.PrivateKey) > 0 {
+		if _, err := ssh.ParsePrivateKey(c.PrivateKey); err != nil {
+			return "", fmt.Errorf("read the private key: %w", err)
+		}
+	}
+	plain, err := json.Marshal(c) //nolint:gosec // Sealed at once; never kept in plain text.
+	if err != nil {
+		return "", err
+	}
+	handle := newHandle()
+	_, err = s.db.Exec(ctx,
+		"INSERT INTO engine.given_credentials (handle, secret, given_at) VALUES ($1, $2, $3)",
+		handle, s.box.Seal(plain, credentialsPlace(handle)), s.now())
+	if err != nil {
+		return "", fmt.Errorf("keep the credentials: %w", err)
+	}
+	return handle, nil
+}
+
+// credentials returns the credentials kept under handle, unless they are gone.
+func (s *Service) credentials(ctx context.Context, handle string) (Credentials, bool, error) {
+	var sealed []byte
+	var givenAt time.Time
+	err := s.db.QueryRow(ctx,
+		"SELECT secret, given_at FROM engine.given_credentials WHERE handle = $1", handle).Scan(&sealed, &givenAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Credentials{}, false, nil
+	}
+	if err != nil {
+		return Credentials{}, false, fmt.Errorf("read the given credentials: %w", err)
+	}
+	if s.now().Sub(givenAt) >= CredentialsLifetime {
+		return Credentials{}, false, s.forget(ctx, handle)
+	}
+	plain, err := s.box.Open(sealed, credentialsPlace(handle))
+	if err != nil {
+		return Credentials{}, false, fmt.Errorf("the given credentials: %w", err)
+	}
+	var c Credentials
+	if err := json.Unmarshal(plain, &c); err != nil {
+		return Credentials{}, false, fmt.Errorf("read the given credentials: %w", err)
+	}
+	return c, true, nil
+}
+
+// forget deletes the credentials kept under handle.
+func (s *Service) forget(ctx context.Context, handle string) error {
+	if _, err := s.db.Exec(ctx, "DELETE FROM engine.given_credentials WHERE handle = $1", handle); err != nil {
+		return fmt.Errorf("forget the given credentials: %w", err)
+	}
+	return nil
+}
+
+// ForgetExpiredCredentials deletes the credentials that waited longer than
+// CredentialsLifetime.
+func (s *Service) ForgetExpiredCredentials(ctx context.Context) error {
+	_, err := s.db.Exec(ctx, "DELETE FROM engine.given_credentials WHERE given_at <= $1", s.now().Add(-CredentialsLifetime))
+	return err
+}
+
+// State is how far Lanvoy may act on a machine.
+type State string
+
+// The machine states of design/concepts/model.md.
+const (
+	Observed State = "observed"
+	Adopted  State = "adopted"
+	Built    State = "built"
+)
+
+// Machine is a machine as the record holds it.
+type Machine struct {
+	ID          int64
+	Address     string
+	State       State
+	ConnectedAt time.Time
+	ReadAt      time.Time
+	Facts
+}
+
+// Machine returns the machine with the given id.
+func (s *Service) Machine(ctx context.Context, id int64) (Machine, error) {
+	return s.machineWhere(ctx, "id = $1", id)
+}
+
+// machineByUUID returns the machine with the given system UUID.
+func (s *Service) machineByUUID(ctx context.Context, systemUUID string) (Machine, error) {
+	return s.machineWhere(ctx, "system_uuid = $1", systemUUID)
+}
+
+// machineAt returns the machine most recently connected at address.
+func (s *Service) machineAt(ctx context.Context, address string) (Machine, error) {
+	return s.machineWhere(ctx, "address = $1 ORDER BY connected_at DESC LIMIT 1", address)
+}
+
+func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Machine, error) {
+	var m Machine
+	err := s.db.QueryRow(ctx, `
+		SELECT id, system_uuid::text, address, state, connected_at, read_at,
+		       host_name, distribution, version, kernel, started_at, time_zone
+		FROM live.machines WHERE `+where, arg).Scan(
+		&m.ID, &m.SystemUUID, &m.Address, &m.State, &m.ConnectedAt, &m.ReadAt,
+		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Machine{}, ErrNoMachine
+	}
+	if err != nil {
+		return Machine{}, fmt.Errorf("read the machine: %w", err)
+	}
+	return m, nil
+}
+
+// dialAsLanvoy signs in to a machine with Lanvoy's own account, and refuses a
+// machine whose host key changed since it was connected.
+func (s *Service) dialAsLanvoy(ctx context.Context, m Machine) (sshconn.Machine, error) {
+	var username, hostKeyText string
+	var sealed []byte
+	err := s.db.QueryRow(ctx,
+		"SELECT username, private_key, host_key FROM live.machine_access WHERE machine_id = $1", m.ID).Scan(
+		&username, &sealed, &hostKeyText)
+	if err != nil {
+		return nil, fmt.Errorf("read Lanvoy's access to machine %d: %w", m.ID, err)
+	}
+	key, err := s.box.Open(sealed, keyPlace(m.ID))
+	if err != nil {
+		return nil, fmt.Errorf("the key Lanvoy keeps for machine %d: %w", m.ID, err)
+	}
+	hostKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(hostKeyText))
+	if err != nil {
+		return nil, fmt.Errorf("read the host key of machine %d: %w", m.ID, err)
+	}
+	return s.dialer.Dial(ctx, m.Address, username, sshconn.Auth{PrivateKey: key}, hostKey)
+}
+
+func credentialsPlace(handle string) string {
+	return "credentials given to connect a machine, " + handle
+}
+
+func keyPlace(machineID int64) string {
+	return fmt.Sprintf("Lanvoy's SSH key for machine %d", machineID)
+}
+
+// newHandle returns a random version 4 UUID.
+func newHandle() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails.
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}

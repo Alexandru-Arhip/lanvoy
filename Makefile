@@ -19,7 +19,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build check clean db-up db-down create-admin lab-up lab-down \
+.PHONY: help fmt lint test build check clean db-up db-down create-admin lab-up lab-down lab-test \
 	go-check go-lint go-test go-build lab-lint \
 	web-check web-lint web-test web-build
 
@@ -60,6 +60,9 @@ lab-up: ## Create the two lab machines in libvirt
 
 lab-down: ## Destroy the lab machines; the verified image stays
 	lab/lab.sh down
+
+lab-test: db-up ## Prove the connector on the lab machines; run make lab-up first
+	go test -tags '$(TAGS) lab' -count=1 -v -run '^TestLab' ./internal/machines/
 
 lab-lint:
 	$(TOOLS) shfmt -d lab

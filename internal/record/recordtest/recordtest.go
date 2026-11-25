@@ -49,6 +49,9 @@ func New(t testing.TB) *DB {
 	config.ConnConfig.Database = conn.Config().Database
 	config.ConnConfig.User = record.CoreRole
 	config.ConnConfig.Password = ""
+	// Enough for a test that runs changes side by side, few enough for many
+	// tests at once.
+	config.MaxConns = 4
 	core, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		t.Fatalf("connect as %s: %v", record.CoreRole, err)
@@ -89,16 +92,23 @@ func Empty(t testing.TB) *pgx.Conn {
 
 	name := "lanvoy_test_" + strings.ToLower(rand.Text())
 	quoted := pgx.Identifier{name}.Sanitize()
-	if _, err := server.Exec(ctx, "CREATE DATABASE "+quoted); err != nil {
-		_ = server.Close(ctx)
+	_, err = server.Exec(ctx, "CREATE DATABASE "+quoted)
+	// The connection to the server is released while the test runs, since
+	// parallel tests would otherwise use up the server's connections.
+	_ = server.Close(ctx)
+	if err != nil {
 		t.Fatalf("create the test database: %v", err)
 	}
 	t.Cleanup(func() {
 		// The test's own context has ended by now.
 		ctx := context.Background()
-		_, err := server.Exec(ctx, "DROP DATABASE "+quoted+" WITH (FORCE)")
-		_ = server.Close(ctx)
+		server, err := pgx.ConnectConfig(ctx, config)
 		if err != nil {
+			t.Errorf("reach the server to drop the test database %s: %v", name, err)
+			return
+		}
+		defer func() { _ = server.Close(ctx) }()
+		if _, err := server.Exec(ctx, "DROP DATABASE "+quoted+" WITH (FORCE)"); err != nil {
 			t.Errorf("drop the test database %s: %v", name, err)
 		}
 	})
