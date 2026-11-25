@@ -1,0 +1,131 @@
+openapi: 3.0.3
+info:
+  title: Lanvoy
+  version: 0.1.0
+  description: |
+    The API of Lanvoy's core, which its interface uses and scripts may use,
+    as design/architecture.md and design/concepts/access.md describe. It is
+    reached over HTTPS only. Signing in sets a session cookie; requests that
+    change anything send JSON from the same origin.
+servers:
+  - url: /api/v1
+security:
+  - session: []
+paths:
+  /session:
+    post:
+      operationId: signIn
+      summary: Sign in
+      description: |
+        Checks the user name, password and code together, and starts a
+        session when all three are right. A refusal never says which was
+        wrong. Failed sign-ins in a row are slowed, then locked.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignIn"
+      responses:
+        "204":
+          description: Signed in; the cookie carries the session.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+    get:
+      operationId: getSession
+      summary: The current session
+      responses:
+        "200":
+          description: The session, which counts as activity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    delete:
+      operationId: signOut
+      summary: Sign out
+      responses:
+        "204":
+          description: Signed out; the cookie is cleared.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: lanvoy_session
+  responses:
+    BadRequest:
+      description: The request is malformed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: No session, or one that has ended; or a refused sign-in.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooManyAttempts:
+      description: Too many failed sign-ins; try again after the time given.
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    SignIn:
+      type: object
+      additionalProperties: false
+      required: [username, password, code]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+        code:
+          type: string
+          description: Six digits from the authenticator app.
+    Session:
+      type: object
+      required: [person, name, role, startedAt]
+      properties:
+        person:
+          type: integer
+          format: int64
+        name:
+          type: string
+        role:
+          type: string
+          enum: [engineer, admin]
+        startedAt:
+          type: string
+          format: date-time
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string

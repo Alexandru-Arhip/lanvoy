@@ -31,7 +31,9 @@ const (
 const usage = `usage:
   lanvoy version        print the version
   lanvoy migrate        bring the database up to date (` + migrationURLVariable + `)
-  lanvoy create-admin   create the first admin (` + databaseURLVariable + `)`
+  lanvoy create-admin   create the first admin (` + databaseURLVariable + `)
+  lanvoy serve          serve Lanvoy over HTTPS (` + databaseURLVariable + `, ` + certVariable + `,
+                        ` + tlsKeyVariable + `, ` + listenVariable + `)`
 
 var errUsage = errors.New(usage)
 
@@ -62,6 +64,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, t *term
 		return migrateCommand(ctx, getenv, t)
 	case "create-admin":
 		return createAdminCommand(ctx, getenv, t)
+	case "serve":
+		return serveCommand(ctx, getenv, t)
 	}
 	return errUsage
 }

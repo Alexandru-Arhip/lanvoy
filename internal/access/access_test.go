@@ -18,8 +18,8 @@ func TestTheFirstAdminSignsIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("session: %v", err)
 	}
-	if session.Role != Admin {
-		t.Errorf("the session's role is %q, want %q", session.Role, Admin)
+	if session.Role != Admin || session.Name != testName {
+		t.Errorf("the session is %q's, with the role %q; want %q's, an admin", session.Name, session.Role, testName)
 	}
 
 	if n := f.count(t, `

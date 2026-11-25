@@ -5,6 +5,7 @@ package recordtest
 import (
 	"context"
 	"crypto/rand"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -30,6 +31,10 @@ type DB struct {
 
 	// Core is connected as record.CoreRole, as the core will be.
 	Core *pgxpool.Pool
+
+	// CoreURL reaches the database as record.CoreRole, for a core that
+	// connects by itself.
+	CoreURL string
 }
 
 // New creates a database, applies every migration to it, and drops it when
@@ -60,7 +65,13 @@ func New(t testing.TB) *DB {
 	if err := core.Ping(ctx); err != nil {
 		t.Fatalf("connect as %s: %v", record.CoreRole, err)
 	}
-	return &DB{Superuser: conn, Core: core}
+	coreURL, err := url.Parse(serverURL())
+	if err != nil {
+		t.Fatalf("parse %s: %v", URLVariable, err)
+	}
+	coreURL.User = url.User(record.CoreRole)
+	coreURL.Path = "/" + conn.Config().Database
+	return &DB{Superuser: conn, Core: core, CoreURL: coreURL.String()}
 }
 
 // AsOwner runs sql in one transaction as record.OwnerRole, the way a
@@ -124,8 +135,8 @@ func Empty(t testing.TB) *pgx.Conn {
 }
 
 func serverURL() string {
-	if url := os.Getenv(URLVariable); url != "" {
-		return url
+	if u := os.Getenv(URLVariable); u != "" {
+		return u
 	}
 	return defaultURL
 }

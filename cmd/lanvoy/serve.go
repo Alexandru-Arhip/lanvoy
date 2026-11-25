@@ -1,0 +1,128 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/api"
+	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
+	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
+)
+
+// Settings of serve.
+const (
+	certVariable   = "LANVOY_TLS_CERT"
+	tlsKeyVariable = "LANVOY_TLS_KEY"
+	listenVariable = "LANVOY_LISTEN"
+
+	// defaultListen keeps a forgotten setting from serving the whole
+	// network.
+	defaultListen = "127.0.0.1:8443"
+
+	sweepInterval   = time.Hour
+	shutdownTimeout = 10 * time.Second
+)
+
+// serveCommand runs the core: it marks the changes a stop cut off as
+// interrupted, observes the machines, and serves the API over HTTPS until it
+// is stopped.
+func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) error {
+	url := getenv(databaseURLVariable)
+	if url == "" {
+		return fmt.Errorf("%s is not set", databaseURLVariable)
+	}
+	key, err := dataKey(getenv, t.warn)
+	if err != nil {
+		return err
+	}
+	box, err := secrets.New(key)
+	if err != nil {
+		return err
+	}
+	cert, err := certificate(getenv(certVariable), getenv(tlsKeyVariable), t.warn)
+	if err != nil {
+		return err
+	}
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		return fmt.Errorf("connect to the database: %w", err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		return fmt.Errorf("connect to the database: %w", err)
+	}
+
+	acc := access.New(pool, box)
+	mach := machines.New(pool, box, sshconn.Client{})
+	engine := changes.New(pool, acc, mach.Kinds())
+	if err := engine.Recover(ctx); err != nil {
+		return err
+	}
+
+	listen := getenv(listenVariable)
+	if listen == "" {
+		listen = defaultListen
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", listen)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", listen, err)
+	}
+	routes := http.NewServeMux()
+	routes.Handle(api.BasePath+"/", api.New(acc).Handler())
+	server := &http.Server{
+		Handler:           routes,
+		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+
+	background, stop := context.WithCancel(ctx)
+	defer stop()
+	var wg sync.WaitGroup
+	wg.Go(func() { mach.Observe(background) })
+	wg.Go(func() { sweep(background, mach) })
+
+	served := make(chan error, 1)
+	go func() { served <- server.ServeTLS(listener, "", "") }()
+	t.show("Lanvoy serves https://%s\n", listener.Addr())
+
+	select {
+	case err = <-served:
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		err = server.Shutdown(shutdown)
+		cancel()
+	}
+	stop()
+	wg.Wait()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	t.show("Lanvoy stopped.\n")
+	return nil
+}
+
+// sweep forgets the credentials that waited too long, every hour.
+func sweep(ctx context.Context, mach *machines.Service) {
+	ticker := time.NewTicker(sweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_ = mach.ForgetExpiredCredentials(ctx)
+		}
+	}
+}

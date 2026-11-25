@@ -1,0 +1,148 @@
+// Package api serves Lanvoy's HTTP API as api/openapi.yaml describes it. The
+// types and the typed server in api.gen.go are generated from that file by
+// make generate.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+)
+
+const (
+	// BasePath is where the API is served.
+	BasePath = "/api/v1"
+
+	// cookieName carries the session, as the description's security scheme
+	// names it.
+	cookieName = "lanvoy_session"
+
+	// maxBody bounds a request body.
+	maxBody = 1 << 20
+)
+
+// Server implements the API on the core's services.
+type Server struct {
+	access  *access.Service
+	signIns *limiter
+}
+
+// New returns a Server on the core's services.
+func New(acc *access.Service) *Server {
+	return &Server{access: acc, signIns: newLimiter(signInsPerMinute, time.Minute)}
+}
+
+// Handler returns the API: the routes of api/openapi.yaml, behind the session
+// and request checks.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	strict := NewStrictHandlerWithOptions(s, nil, StrictHTTPServerOptions{
+		RequestErrorHandlerFunc:  badRequest,
+		ResponseErrorHandlerFunc: internalError,
+	})
+	HandlerWithOptions(strict, StdHTTPServerOptions{BaseURL: BasePath, BaseRouter: mux, ErrorHandlerFunc: badRequest})
+	return guard(s.withSession(mux))
+}
+
+type contextKey int
+
+const (
+	sessionKey contextKey = iota
+	tokenKey
+	addressKey
+)
+
+// public lists the operations that need no session.
+func public(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.Path == BasePath+"/session"
+}
+
+// withSession finds the request's session, refuses requests without one
+// except to public operations, and hands handlers the session, its token and
+// the client's address.
+func (s *Server) withSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), addressKey, clientAddress(r))
+		if !public(r) {
+			cookie, err := r.Cookie(cookieName)
+			if err != nil {
+				writeError(w, http.StatusUnauthorized, "sign in first")
+				return
+			}
+			session, err := s.access.Session(ctx, cookie.Value)
+			if errors.Is(err, access.ErrNoSession) {
+				writeError(w, http.StatusUnauthorized, "the session has ended; sign in again")
+				return
+			}
+			if err != nil {
+				internalError(w, r, err)
+				return
+			}
+			ctx = context.WithValue(ctx, sessionKey, session)
+			ctx = context.WithValue(ctx, tokenKey, cookie.Value)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// guard sets the security headers on every response, bounds request bodies,
+// and refuses requests that change something unless they send JSON from the
+// same origin, so another site cannot make a signed-in browser act.
+func guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+		h.Set("Cache-Control", "no-store")
+
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+				writeError(w, http.StatusForbidden, "requests that change something must come from Lanvoy's own pages")
+				return
+			}
+			if origin := r.Header.Get("Origin"); origin != "" && origin != "https://"+r.Host {
+				writeError(w, http.StatusForbidden, "requests that change something must come from Lanvoy's own pages")
+				return
+			}
+			if r.ContentLength != 0 && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+				writeError(w, http.StatusUnsupportedMediaType, "send JSON")
+				return
+			}
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func clientAddress(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(Error{Message: message})
+}
+
+func badRequest(w http.ResponseWriter, _ *http.Request, err error) {
+	writeError(w, http.StatusBadRequest, err.Error())
+}
+
+// internalError logs what went wrong and tells the client nothing more.
+func internalError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.Error("serving a request", "method", r.Method, "path", r.URL.Path, "error", err)
+	writeError(w, http.StatusInternalServerError, "something went wrong in Lanvoy; the log says what")
+}

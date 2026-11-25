@@ -11,6 +11,8 @@ Building Lanvoy needs Go 1.27.4 or later and Node.js 26, the version in `.nvmrc`
 | `make test`         | Runs the tests                                                           |
 | `make build`        | Builds the interface and `bin/lanvoy`                                    |
 | `make check`        | Does what GitHub Actions verifies on each pull request                   |
+| `make generate`     | Generates the API's Go and TypeScript code from `api/openapi.yaml`       |
+| `make serve`        | Runs Lanvoy on https://127.0.0.1:8443 with the development database      |
 | `make db-up`        | Starts PostgreSQL for development and the tests, with its data in memory |
 | `make db-down`      | Stops PostgreSQL and discards its data                                   |
 | `make create-admin` | Creates the first admin in the development database                      |
@@ -24,11 +26,15 @@ Until the TPM is supported, builds carry the `dev` tag and read their data key f
 
 The command line takes its settings from the environment:
 
-| Variable                        | Holds                                                |
-| ------------------------------- | ---------------------------------------------------- |
-| `LANVOY_DATABASE_URL`           | The database URL of the core's own role, `lanvoy`    |
-| `LANVOY_MIGRATION_DATABASE_URL` | The database URL that migrations use, as a superuser |
-| `LANVOY_DEV_KEY_FILE`           | The data key file of a development build             |
+| Variable                            | Holds                                                |
+| ----------------------------------- | ---------------------------------------------------- |
+| `LANVOY_DATABASE_URL`               | The database URL of the core's own role, `lanvoy`    |
+| `LANVOY_MIGRATION_DATABASE_URL`     | The database URL that migrations use, as a superuser |
+| `LANVOY_DEV_KEY_FILE`               | The data key file of a development build             |
+| `LANVOY_TLS_CERT`, `LANVOY_TLS_KEY` | The certificate Lanvoy serves, and its key           |
+| `LANVOY_LISTEN`                     | The address it serves on; 127.0.0.1:8443 by default  |
+
+`api/openapi.yaml` describes the API. The Go types and server, and the interface's types, are generated from it; edit the description, then run `make generate`. A development build makes a self-signed certificate in `.dev/tls/` the first time it serves.
 
 ## Lab
 
