@@ -72,22 +72,7 @@ func (s *Service) SignIn(ctx context.Context, username, password, code string) (
 // commits what a failed attempt changes.
 func (s *Service) signIn(ctx context.Context, tx pgx.Tx, username, password, code string) (token string, refusal, err error) {
 	now := s.now()
-	var account struct {
-		id, personID int64
-		passwordHash string
-		disabled     bool
-		failures     int
-		nextAttempt  *time.Time
-		lockedUntil  *time.Time
-	}
-	err = tx.QueryRow(ctx, `
-		SELECT id, person_id, password_hash, disabled_at IS NOT NULL,
-		       failed_sign_ins, next_attempt_at, locked_until
-		FROM accounts.accounts
-		WHERE username = $1
-		FOR UPDATE`, username).Scan(
-		&account.id, &account.personID, &account.passwordHash, &account.disabled,
-		&account.failures, &account.nextAttempt, &account.lockedUntil)
+	account, err := lockAccount(ctx, tx, "SELECT "+accountColumns+" FROM accounts.accounts WHERE username = $1 FOR UPDATE", username)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The same work as for a real account, so names cannot be probed.
 		if _, err := checkPassword(ctx, decoyHash(), password); err != nil {
@@ -98,12 +83,8 @@ func (s *Service) signIn(ctx context.Context, tx pgx.Tx, username, password, cod
 	if err != nil {
 		return "", nil, err
 	}
-
-	if account.lockedUntil != nil && now.Before(*account.lockedUntil) {
-		return "", &LockedError{Until: *account.lockedUntil}, nil
-	}
-	if account.nextAttempt != nil && now.Before(*account.nextAttempt) {
-		return "", &SlowedError{Wait: account.nextAttempt.Sub(now)}, nil
+	if refusal := account.mustWait(now); refusal != nil {
+		return "", refusal, nil
 	}
 
 	// Both are always checked, so the time taken does not tell which failed.
@@ -122,18 +103,57 @@ func (s *Service) signIn(ctx context.Context, tx pgx.Tx, username, password, cod
 		return "", ErrRefused, nil
 	}
 
-	if _, err := tx.Exec(ctx, `
-		UPDATE accounts.accounts
-		SET failed_sign_ins = 0, next_attempt_at = NULL, locked_until = NULL
-		WHERE id = $1`, account.id); err != nil {
-		return "", nil, err
-	}
-	if _, err := tx.Exec(ctx,
-		"UPDATE accounts.authenticators SET last_used_step = $2 WHERE id = $1", authenticatorID, step); err != nil {
+	if err := succeed(ctx, tx, account.id, authenticatorID, step); err != nil {
 		return "", nil, err
 	}
 	token, err = startSession(ctx, tx, account.id, now)
 	return token, nil, err
+}
+
+// account is an account as signing in and confirming a code need it.
+type account struct {
+	id, personID int64
+	passwordHash string
+	disabled     bool
+	failures     int
+	nextAttempt  *time.Time
+	lockedUntil  *time.Time
+}
+
+// accountColumns are the columns lockAccount reads, in order.
+const accountColumns = `id, person_id, password_hash, disabled_at IS NOT NULL,
+	failed_sign_ins, next_attempt_at, locked_until`
+
+// lockAccount reads one account and holds its row until the transaction
+// ends, so attempts on the same account take turns.
+func lockAccount(ctx context.Context, tx pgx.Tx, query string, arg any) (account, error) {
+	var a account
+	err := tx.QueryRow(ctx, query, arg).Scan(
+		&a.id, &a.personID, &a.passwordHash, &a.disabled, &a.failures, &a.nextAttempt, &a.lockedUntil)
+	return a, err
+}
+
+// mustWait returns the refusal for an account that is locked or slowed.
+func (a account) mustWait(now time.Time) error {
+	if a.lockedUntil != nil && now.Before(*a.lockedUntil) {
+		return &LockedError{Until: *a.lockedUntil}
+	}
+	if a.nextAttempt != nil && now.Before(*a.nextAttempt) {
+		return &SlowedError{Wait: a.nextAttempt.Sub(now)}
+	}
+	return nil
+}
+
+// succeed clears the account's failed attempts and spends the code.
+func succeed(ctx context.Context, tx pgx.Tx, accountID, authenticatorID, step int64) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE accounts.accounts
+		SET failed_sign_ins = 0, next_attempt_at = NULL, locked_until = NULL
+		WHERE id = $1`, accountID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "UPDATE accounts.authenticators SET last_used_step = $2 WHERE id = $1", authenticatorID, step)
+	return err
 }
 
 // checkCode looks for an authenticator of the account that accepts code and

@@ -9,7 +9,8 @@ import (
 func TestAPreviewShowsTheStepsAndTheirEffects(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.world.set("restart", behavior{stops: []string{"the web server"}, undoable: true})
+	f.world.set("write", behavior{irreversible: true})
+	f.world.set("restart", behavior{stops: []string{"the web server"}})
 	p := f.preview(t, machine1, "write", "restart")
 
 	want := []PlannedStep{
@@ -27,8 +28,8 @@ func TestAPreviewShowsTheStepsAndTheirEffects(t *testing.T) {
 		}
 	}
 	// A step that does not say it can be undone counts as one that cannot.
-	if p.Steps[0].Effects.Undoable {
-		t.Error("a step that said nothing counts as undoable")
+	if (Effects{}).Undoable {
+		t.Error("effects that say nothing count as undoable")
 	}
 
 	// The report shows the same, read back from the record.

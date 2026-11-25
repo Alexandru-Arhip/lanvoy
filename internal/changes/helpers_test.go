@@ -3,12 +3,17 @@ package changes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/access"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 )
+
+// The access service is what the core gives the engine as its approvers.
+var _ Approvers = (*access.Service)(nil)
 
 // world is a pretend infrastructure: how each step behaves, and a log of
 // the steps that acted.
@@ -20,15 +25,17 @@ type world struct {
 	acting    chan string // Receives each step's name as it acts.
 }
 
-// behavior is how a fake step behaves.
+// behavior is how a fake step behaves. Unlike a real one, a fake step can
+// be undone unless a test says otherwise, so changes are harmless by default.
 type behavior struct {
-	alreadyDone bool
-	doErr       error
-	checkErr    error
-	blocks      bool // Do waits until Lanvoy stops.
-	panics      bool
-	stops       []string
-	undoable    bool
+	alreadyDone  bool
+	doErr        error
+	checkErr     error
+	blocks       bool // Do waits until Lanvoy stops.
+	panics       bool
+	stops        []string
+	destroys     []string
+	irreversible bool
 }
 
 func newWorld() *world {
@@ -60,10 +67,12 @@ func (w *world) acted() []string {
 	return slices.Clone(w.log)
 }
 
-// fakeParameters name a fake action's targets and steps.
+// fakeParameters name a fake action's targets and steps, and whether it is
+// an access change.
 type fakeParameters struct {
 	Targets []string `json:"targets"`
 	Steps   []string `json:"steps"`
+	Access  bool     `json:"access"`
 }
 
 func (w *world) kind(raw json.RawMessage) (Action, error) {
@@ -81,6 +90,10 @@ type fakeAction struct {
 
 func (a *fakeAction) Targets() []string {
 	return a.parameters.Targets
+}
+
+func (a *fakeAction) Access() bool {
+	return a.parameters.Access
 }
 
 func (a *fakeAction) Steps(context.Context) ([]Step, error) {
@@ -105,7 +118,7 @@ func (s *fakeStep) Name() string {
 
 func (s *fakeStep) Effects() Effects {
 	b := s.world.behavior(s.name)
-	return Effects{Stops: b.stops, Undoable: b.undoable}
+	return Effects{Stops: b.stops, Destroys: b.destroys, Undoable: !b.irreversible}
 }
 
 func (s *fakeStep) Done(context.Context) (bool, error) {
@@ -132,22 +145,69 @@ func (s *fakeStep) Check(context.Context) error {
 	return s.world.behavior(s.name).checkErr
 }
 
+// errWrongCode is the fake approvers' answer to a wrong code.
+var errWrongCode = errors.New("the code is wrong")
+
+// fakeApprovers knows who is an admin and the code each one's app shows.
+type fakeApprovers struct {
+	mu            sync.Mutex
+	admins        map[int64]bool
+	codes         map[int64]string
+	confirmations int
+}
+
+func (a *fakeApprovers) IsActiveAdmin(_ context.Context, personID int64) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.admins[personID], nil
+}
+
+func (a *fakeApprovers) ConfirmSecondFactor(_ context.Context, personID int64, code string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.confirmations++
+	if code == "" || code != a.codes[personID] {
+		return errWrongCode
+	}
+	return nil
+}
+
+// codeOf returns the code that a person's app shows.
+func (a *fakeApprovers) codeOf(personID int64) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.codes[personID]
+}
+
 type fixture struct {
-	db     *recordtest.DB
-	world  *world
-	engine *Engine
-	grace  int64
-	ada    int64
+	db        *recordtest.DB
+	world     *world
+	approvers *fakeApprovers
+	engine    *Engine
+
+	// Grace and Ada are admins; Eve is an engineer.
+	grace, ada, eve int64
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db := recordtest.New(t)
-	w := newWorld()
-	f := &fixture{db: db, world: w, engine: New(db.Core, map[string]Kind{"fake": w.kind})}
+	f := &fixture{db: db, world: newWorld()}
 	f.grace = f.addPerson(t, "Grace Example")
 	f.ada = f.addPerson(t, "Ada Example")
+	f.eve = f.addPerson(t, "Eve Example")
+	f.approvers = &fakeApprovers{
+		admins: map[int64]bool{f.grace: true, f.ada: true},
+		codes:  map[int64]string{f.grace: "111111", f.ada: "222222", f.eve: "333333"},
+	}
+	f.engine = f.newEngine()
 	return f
+}
+
+// newEngine returns an engine on the fixture's database, as a core that
+// starts again would have.
+func (f *fixture) newEngine() *Engine {
+	return New(f.db.Core, f.approvers, map[string]Kind{"fake": f.world.kind})
 }
 
 func (f *fixture) addPerson(t *testing.T, name string) int64 {

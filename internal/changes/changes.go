@@ -22,6 +22,10 @@ type Action interface {
 	// change runs.
 	Targets() []string
 
+	// Access reports whether the action is an access change, such as
+	// connecting a machine, which always needs approval.
+	Access() bool
+
 	// Steps expands the action into its steps, in order, from the
 	// infrastructure as it is now.
 	Steps(ctx context.Context) ([]Step, error)
@@ -62,23 +66,29 @@ type Effects struct {
 // Kind builds an action from the parameters stored with its change.
 type Kind func(parameters json.RawMessage) (Action, error)
 
-// Engine previews changes, runs them and reports on them.
+// Engine previews changes, has them approved, runs them and reports on them.
 type Engine struct {
-	db    *pgxpool.Pool
-	kinds map[string]Kind
+	db        *pgxpool.Pool
+	approvers Approvers
+	kinds     map[string]Kind
 }
 
 // New returns an Engine that keeps its record in db, connected as the core's
-// role, and builds actions of the given kinds.
-func New(db *pgxpool.Pool, kinds map[string]Kind) *Engine {
-	return &Engine{db: db, kinds: maps.Clone(kinds)}
+// role, asks approvers who may approve, and builds actions of the given kinds.
+func New(db *pgxpool.Pool, approvers Approvers, kinds map[string]Kind) *Engine {
+	return &Engine{db: db, approvers: approvers, kinds: maps.Clone(kinds)}
 }
 
 // Preview is what Lanvoy shows before a change runs.
 type Preview struct {
 	ChangeID int64
 	Targets  []string
+	Access   bool
 	Steps    []PlannedStep
+
+	// ApprovalReasons says why the change needs approval; none means it
+	// can start on its own.
+	ApprovalReasons []string
 }
 
 // PlannedStep is a step as the preview shows it.
@@ -102,12 +112,13 @@ func (e *Engine) Preview(ctx context.Context, requestedBy int64, kind string, pa
 	}
 	planned := describe(steps)
 
-	preview := Preview{Targets: action.Targets(), Steps: planned}
+	preview := Preview{Targets: action.Targets(), Access: action.Access(), Steps: planned}
+	preview.ApprovalReasons = approvalReasons(preview.Access, preview.Targets, planned)
 	err = pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO history.changes (requested_by, action, parameters, targets)
-			VALUES ($1, $2, $3, $4) RETURNING id`,
-			requestedBy, kind, encoded, preview.Targets).Scan(&preview.ChangeID); err != nil {
+			INSERT INTO history.changes (requested_by, action, parameters, targets, access)
+			VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+			requestedBy, kind, encoded, preview.Targets, preview.Access).Scan(&preview.ChangeID); err != nil {
 			return err
 		}
 		for _, s := range planned {
@@ -159,8 +170,9 @@ func (e *Engine) expand(ctx context.Context, kind string, parameters json.RawMes
 }
 
 // samePreview reports whether a fresh expansion shows what the preview did.
-func samePreview(previewed Preview, targets []string, planned []PlannedStep) bool {
-	if !slices.Equal(previewed.Targets, targets) || len(previewed.Steps) != len(planned) {
+func samePreview(previewed Preview, action Action, planned []PlannedStep) bool {
+	if !slices.Equal(previewed.Targets, action.Targets()) || previewed.Access != action.Access() ||
+		len(previewed.Steps) != len(planned) {
 		return false
 	}
 	for i, p := range previewed.Steps {
