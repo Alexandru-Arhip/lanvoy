@@ -87,6 +87,8 @@ func (e *Engine) run(ctx context.Context, stored storedChange, startedBy int64, 
 			"DELETE FROM engine.locks WHERE change_id = $1 AND attempt = $2", changeID, attempt)
 	}()
 
+	// Steps learn which change they belong to, to record it.
+	ctx = context.WithValue(ctx, changeKey{}, changeID)
 	for i := from - 1; i < len(steps); i++ {
 		position := i + 1
 		if ctx.Err() != nil {
@@ -225,4 +227,12 @@ func (e *Engine) Recover(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+type changeKey struct{}
+
+// ChangeID returns the change whose step runs with ctx, if any.
+func ChangeID(ctx context.Context) (int64, bool) {
+	id, ok := ctx.Value(changeKey{}).(int64)
+	return id, ok
 }

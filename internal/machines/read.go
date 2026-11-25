@@ -22,6 +22,9 @@ type Facts struct {
 	Kernel       string
 	StartedAt    time.Time
 	TimeZone     string
+
+	// BootID changes at every start, so a new one means a restart.
+	BootID string
 }
 
 // readScript prints one fact per line. The system UUID needs root, so an
@@ -36,6 +39,7 @@ printf 'version=%s\n' "${VERSION_ID:-}"
 printf 'kernel=%s\n' "$(uname -r)"
 printf 'started=%s\n' "$(awk '/^btime/ {print $2}' /proc/stat)"
 printf 'time_zone=%s\n' "$(timedatectl show --property=Timezone --value 2>/dev/null || cat /etc/timezone)"
+printf 'boot_id=%s\n' "$(cat /proc/sys/kernel/random/boot_id)"
 `
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -61,6 +65,7 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 		Version:      values["version"],
 		Kernel:       values["kernel"],
 		TimeZone:     values["time_zone"],
+		BootID:       values["boot_id"],
 	}
 	if !uuidPattern.MatchString(f.SystemUUID) {
 		return Facts{}, fmt.Errorf("the machine reports no usable system UUID: %q", values["system_uuid"])
@@ -72,6 +77,7 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 	f.StartedAt = time.Unix(started, 0).UTC()
 	for name, value := range map[string]string{
 		"host name": f.HostName, "distribution": f.Distribution, "kernel": f.Kernel, "time zone": f.TimeZone,
+		"boot ID": f.BootID,
 	} {
 		if value == "" {
 			return Facts{}, fmt.Errorf("the machine reports no %s", name)

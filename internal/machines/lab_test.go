@@ -18,6 +18,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/history"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
@@ -302,5 +303,43 @@ func TestLabAdoptChangeTheTimeZoneAndUndo(t *testing.T) {
 	})
 	if zone := zoneOnMachine(); zone != params.From {
 		t.Errorf("after the undo the machine's time zone is %s, want %s back", zone, params.From)
+	}
+}
+
+func TestLabATimeZoneChangedByHandIsAnOutsideChange(t *testing.T) {
+	svc, m := labConnect(t)
+	ctx := t.Context()
+	labKey, err := os.ReadFile(filepath.Join("..", "..", ".dev", "lab_ed25519"))
+	if err != nil {
+		t.Fatalf("read the lab's key: %v", err)
+	}
+	byHand := func(zone string) {
+		session, err := (sshconn.Client{}).Dial(context.WithoutCancel(ctx), labAddress, "debian", sshconn.Auth{PrivateKey: labKey}, nil)
+		if err != nil {
+			t.Fatalf("sign in as debian: %v", err)
+		}
+		defer func() { _ = session.Close() }()
+		if _, err := session.Run(context.WithoutCancel(ctx), "sudo timedatectl set-timezone "+zone, nil); err != nil {
+			t.Fatalf("change the time zone by hand: %v", err)
+		}
+	}
+
+	// Someone signs in as debian and changes the time zone by hand.
+	byHand("America/New_York")
+	t.Cleanup(func() { byHand(m.TimeZone) })
+	if err := svc.ObserveOnce(ctx); err != nil {
+		t.Fatalf("observe: %v", err)
+	}
+
+	entries, err := history.List(ctx, svc.db, history.Filter{Machine: m.ID})
+	if err != nil {
+		t.Fatalf("list the history: %v", err)
+	}
+	want := "time zone: " + m.TimeZone + " → America/New_York"
+	for _, e := range entries {
+		t.Logf("history: %s %s by %s: %s", e.At.Format(time.TimeOnly), e.Kind, e.Who(), e.Summary)
+	}
+	if e := entries[0]; e.Kind != history.OutsideChange || e.Summary != want || e.Who() != "outside Lanvoy" {
+		t.Errorf("the latest entry is a %s by %s: %q, want an outside change from outside Lanvoy: %q", e.Kind, e.Who(), e.Summary, want)
 	}
 }

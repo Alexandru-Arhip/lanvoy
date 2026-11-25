@@ -175,14 +175,18 @@ func (s *recordStep) Do(ctx context.Context) error {
 		return err
 	}
 	f, now := s.seen.facts, s.c.s.now()
+	var connectedBy *int64
+	if id, ok := changes.ChangeID(ctx); ok {
+		connectedBy = &id
+	}
 	return pgx.BeginFunc(ctx, s.c.s.db, func(tx pgx.Tx) error {
 		var id int64
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO live.machines (system_uuid, address, state, connected_at, read_at,
-			                           host_name, distribution, version, kernel, started_at, time_zone)
-			VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-			f.SystemUUID, s.c.p.Address, Observed, now,
-			f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone).Scan(&id); err != nil {
+			INSERT INTO live.machines (system_uuid, address, state, connected_at, read_at, connected_by,
+			                           host_name, distribution, version, kernel, started_at, time_zone, boot_id)
+			VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+			f.SystemUUID, s.c.p.Address, Observed, now, connectedBy,
+			f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone, f.BootID).Scan(&id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `

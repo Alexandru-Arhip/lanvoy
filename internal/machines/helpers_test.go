@@ -56,6 +56,7 @@ func newPretendMachine(t *testing.T, address, hostName string, givenKey ssh.Publ
 			Kernel:       "6.12.48+deb13-cloud-amd64",
 			StartedAt:    time.Date(2026, 11, 25, 8, 0, 0, 0, time.UTC),
 			TimeZone:     "Etc/UTC",
+			BootID:       newHandle(),
 		},
 		hostKey: hostKey,
 		users: map[string]*pretendUser{
@@ -152,8 +153,8 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			return nil, errors.New("exit status 1: sudo: a password is required")
 		}
 		f := p.facts
-		return fmt.Appendf(nil, "system_uuid=%s\nhost_name=%s\ndistribution=%s\nversion=%s\nkernel=%s\nstarted=%d\ntime_zone=%s\n",
-			strings.ToUpper(f.SystemUUID), f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt.Unix(), f.TimeZone), nil
+		return fmt.Appendf(nil, "system_uuid=%s\nhost_name=%s\ndistribution=%s\nversion=%s\nkernel=%s\nstarted=%d\ntime_zone=%s\nboot_id=%s\n",
+			strings.ToUpper(f.SystemUUID), f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt.Unix(), f.TimeZone, f.BootID), nil
 	case asRoot(s.username, lanvoyAccountScript), asRoot(s.username, emergencyAccountScript):
 		if !privileged {
 			return nil, errors.New("exit status 1: sudo: a password is required")

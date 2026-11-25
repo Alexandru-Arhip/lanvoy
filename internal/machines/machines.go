@@ -199,11 +199,11 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 	var m Machine
 	err := s.db.QueryRow(ctx, `
 		SELECT id, system_uuid::text, address, state, connected_at, read_at,
-		       host_name, distribution, version, kernel, started_at, time_zone,
+		       host_name, distribution, version, kernel, started_at, time_zone, boot_id,
 		       reachable, missed_reads, read_error
 		FROM live.machines WHERE `+where, arg).Scan(
 		&m.ID, &m.SystemUUID, &m.Address, &m.State, &m.ConnectedAt, &m.ReadAt,
-		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone,
+		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone, &m.BootID,
 		&m.Reachable, &m.MissedReads, &m.ReadError)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Machine{}, ErrNoMachine

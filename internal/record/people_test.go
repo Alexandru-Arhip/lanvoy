@@ -25,7 +25,7 @@ func TestReplacingANameLeavesHistoryUntouched(t *testing.T) {
 	}
 	var shown string
 	err := db.Core.QueryRow(ctx, `
-		SELECT p.name FROM history.entries e JOIN accounts.people p ON p.id = e.person_id
+		SELECT p.name FROM history.test_entries e JOIN accounts.people p ON p.id = e.person_id
 		WHERE e.id = $1`, entry).Scan(&shown)
 	if err != nil {
 		t.Fatalf("read who made the entry: %v", err)
