@@ -168,6 +168,10 @@ BEGIN
     END IF;
 EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END $$;
+
+-- The core reads every table, so pg_dump can back the record up; it writes
+-- no more than its own grants allow.
+GRANT pg_read_all_data TO ` + CoreRole + `;
 `
 
 // ensureRoles creates the record's roles if they are missing, and refuses to

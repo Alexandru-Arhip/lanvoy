@@ -78,13 +78,13 @@ func TestLabPackage(t *testing.T) {
 
 	// The company's certificate, refused with another key, then served once
 	// the access change is approved.
-	company := newCompanyCertificate(t, lab2)
-	if status, body := grace.Do(t, http.MethodPost, "/certificate", company.withKey(t, newCompanyCertificate(t, lab2).key)); status != http.StatusUnprocessableEntity {
+	company := labtest.NewCertificate(t, lab2)
+	if status, body := grace.Do(t, http.MethodPost, "/certificate", withKey(t, company, labtest.NewCertificate(t, lab2).Key)); status != http.StatusUnprocessableEntity {
 		t.Errorf("a certificate with another's key: %d %s, want 422", status, body)
 	}
-	replacement := grace.RunChange(t, http.MethodPost, "/certificate", company.withKey(t, company.key))
-	if served := labtest.ServedFingerprint(t, lab2); served != company.fingerprint {
-		t.Errorf("after the replacement Lanvoy serves %s, want the company's %s", served, company.fingerprint)
+	replacement := grace.RunChange(t, http.MethodPost, "/certificate", withKey(t, company, company.Key))
+	if served := labtest.ServedFingerprint(t, lab2); served != company.Fingerprint {
+		t.Errorf("after the replacement Lanvoy serves %s, want the company's %s", served, company.Fingerprint)
 	}
 
 	// The TPM unseals the key after a restart, the screen shows where to open
@@ -93,8 +93,8 @@ func TestLabPackage(t *testing.T) {
 	labtest.WaitForHTTPS(t, lab2)
 	m.waitForScreen("Open Lanvoy in a browser at:")
 	grace.SignIn(t)
-	if served := labtest.ServedFingerprint(t, lab2); served != company.fingerprint {
-		t.Errorf("after the restart Lanvoy serves %s, want the company's %s", served, company.fingerprint)
+	if served := labtest.ServedFingerprint(t, lab2); served != company.Fingerprint {
+		t.Errorf("after the restart Lanvoy serves %s, want the company's %s", served, company.Fingerprint)
 	}
 
 	// Undoing the replacement serves setup's certificate again.

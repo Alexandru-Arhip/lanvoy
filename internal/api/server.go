@@ -17,9 +17,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/backups"
 	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
+	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 )
 
@@ -44,7 +46,11 @@ type Options struct {
 
 	// Certificates serves Lanvoy's certificate and replaces it.
 	Certificates *certificate.Service
-	Events       *events.Broker
+
+	// Backups backs Lanvoy up; Flags tells what to act on.
+	Backups *backups.Service
+	Flags   *flags.Service
+	Events  *events.Broker
 
 	// Background bounds the changes the API starts: they run past the
 	// request that started them, until Lanvoy stops.

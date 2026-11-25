@@ -29,7 +29,7 @@ func NewDomain(t *testing.T, name string) *Domain {
 func (d *Domain) Virsh(args ...string) string {
 	d.t.Helper()
 	args = append([]string{"--connect", "qemu:///system"}, args...)
-	out, err := exec.CommandContext(context.WithoutCancel(d.t.Context()), "virsh", args...).CombinedOutput() //nolint:gosec // The lab test's own virsh commands.
+	out, err := exec.CommandContext(context.WithoutCancel(d.t.Context()), "virsh", args...).CombinedOutput()
 	if err != nil {
 		d.t.Fatalf("virsh %s: %v %s", strings.Join(args, " "), err, out)
 	}

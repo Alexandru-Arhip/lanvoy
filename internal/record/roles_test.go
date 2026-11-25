@@ -38,8 +38,9 @@ func TestTheCoreRoleHasNoPowers(t *testing.T) {
 		"create a table in history":  "CREATE TABLE history.mine (id int)",
 		"create a table in accounts": "CREATE TABLE accounts.mine (id int)",
 		"create a table in engine":   "CREATE TABLE engine.mine (id int)",
-		"read the migrations":        "SELECT * FROM migrations.applied",
-		"call the guard":             "CALL history.guard('accounts.people')",
+		// The core reads every table, for backups, but writes none of these.
+		"record a migration": "DELETE FROM migrations.applied",
+		"call the guard":     "CALL history.guard('accounts.people')",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := db.Core.Exec(t.Context(), sql)

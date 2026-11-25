@@ -25,6 +25,7 @@ const (
 	AccountCreated  = "account created"
 	SignInLock      = "sign-in lock"
 	Recovery        = "recovery"
+	Backup          = "backup"
 )
 
 // Entry is one event in the history.

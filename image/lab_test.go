@@ -5,8 +5,15 @@
 package image
 
 import (
+	"archive/tar"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +24,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"filippo.io/age"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/labtest"
 )
@@ -57,12 +66,33 @@ func TestLabImage(t *testing.T) {
 	// Setup at the serial console starts Lanvoy, with the certificate whose
 	// fingerprint the console shows.
 	grace := labtest.NewAdmin(address, "grace", "correct horse battery")
-	_, shownFingerprint := console.SetUp(grace)
+	recoveryKey, shownFingerprint := console.SetUp(grace)
 	labtest.WaitForHTTPS(t, address)
 	if served := labtest.ServedFingerprint(t, address); served != shownFingerprint {
 		t.Errorf("Lanvoy serves the certificate %s, the console shows %s", served, shownFingerprint)
 	}
 	grace.SignIn(t)
+
+	// Backups: the flag says Lanvoy is not backed up until a destination is
+	// set and a backup succeeds; the backup holds a real dump of the record
+	// and the settings, encrypted to the recovery key, with the checksum the
+	// history keeps.
+	if list := grace.Flags(t); len(list) != 1 || !strings.Contains(list[0].Message, "not backed up") {
+		t.Errorf("the flags after setup are %+v, want Lanvoy not backed up", list)
+	}
+	storage := labtest.StartStorage(t)
+	destination, _ := json.Marshal(map[string]string{
+		"endpoint": storage.Endpoint, "bucket": storage.Bucket, "prefix": "lanvoy/",
+		"accessKey": storage.AccessKey, "secretKey": storage.SecretKey, "authority": storage.Authority,
+	})
+	grace.RunChange(t, http.MethodPost, "/backups/destination", destination)
+	if status, body := grace.Do(t, http.MethodPost, "/backups", nil); status != http.StatusAccepted {
+		t.Fatalf("back up: %d %s", status, body)
+	}
+	checkBackup(t, storage, waitForBackup(t, grace), recoveryKey)
+	if list := grace.Flags(t); len(list) != 0 {
+		t.Errorf("the flags after a backup are %+v, want none", list)
+	}
 
 	// Only HTTPS listens.
 	if open := openPorts(t, address); !slices.Equal(open, []int{443}) {
@@ -95,6 +125,72 @@ func TestLabImage(t *testing.T) {
 		t.Error("a console started on a machine without a TPM")
 	}
 	console.End()
+}
+
+// backup is a backup, as the API lists it.
+type backup struct {
+	Object    string
+	Succeeded bool
+	Size      int64
+	SHA256    string `json:"sha256"`
+	Reason    string
+}
+
+// waitForBackup waits up to two minutes for the first backup to end.
+func waitForBackup(t *testing.T, a *labtest.Admin) backup {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		var listing struct{ Backups []backup }
+		a.Get(t, "/backups", &listing)
+		if len(listing.Backups) > 0 {
+			b := listing.Backups[0]
+			if !b.Succeeded {
+				t.Fatalf("the backup failed: %s", b.Reason)
+			}
+			return b
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no backup ended within two minutes")
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// checkBackup reads the backup from the storage, checks it against the
+// checksum the history keeps, and opens it with the recovery key.
+func checkBackup(t *testing.T, storage *labtest.Storage, b backup, recoveryKey string) {
+	t.Helper()
+	stored := storage.Object(t, b.Object)
+	sum := sha256.Sum256(stored)
+	if hex.EncodeToString(sum[:]) != b.SHA256 || int64(len(stored)) != b.Size {
+		t.Errorf("the storage holds %d bytes with SHA-256 %x; the history says %d and %s", len(stored), sum, b.Size, b.SHA256)
+	}
+	identity, err := age.ParseX25519Identity(recoveryKey)
+	if err != nil {
+		t.Fatalf("read the recovery key: %v", err)
+	}
+	r, err := age.Decrypt(bytes.NewReader(stored), identity)
+	if err != nil {
+		t.Fatalf("open the backup with the recovery key: %v", err)
+	}
+	files := map[string][]byte{}
+	tr := tar.NewReader(r)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("read the backup's archive: %v", err)
+		}
+		files[h.Name], _ = io.ReadAll(tr)
+	}
+	// PGDMP starts pg_dump's archive format.
+	if !bytes.HasPrefix(files["record.dump"], []byte("PGDMP")) || !bytes.Contains(files["lanvoy.env"], []byte("LANVOY_LISTEN")) ||
+		!bytes.Contains(files["backup.json"], []byte(`"format": 1`)) {
+		t.Errorf("the backup holds %d bytes of dump, settings %q and meta %q", len(files["record.dump"]), files["lanvoy.env"], files["backup.json"])
+	}
 }
 
 // loginServers are Debian's packages that let someone sign in over the

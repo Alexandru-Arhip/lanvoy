@@ -236,6 +236,73 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /flags:
+    get:
+      operationId: listFlags
+      summary: What someone should act on
+      description: The raised flags, those to act on now first.
+      responses:
+        "200":
+          description: The flags.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Flag"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /backups:
+    get:
+      operationId: getBackups
+      summary: Where backups go, and the latest
+      responses:
+        "200":
+          description: The destination, without its secret, and the latest backups, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Backups"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: backUp
+      summary: Back up now
+      description: Only admins may. The backup runs in the background; its outcome enters the history.
+      responses:
+        "202":
+          description: The backup started.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /backups/destination:
+    post:
+      operationId: previewBackupDestination
+      summary: Preview setting where backups go
+      description: |
+        Only admins may. Lanvoy checks the storage takes a write and gives it
+        back, keeps the secret encrypted, and previews the access change that
+        sets the destination.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewDestination"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /emergency-keys:
     get:
       operationId: listEmergencyKeys
@@ -533,6 +600,91 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Notice"
+    Flag:
+      type: object
+      required: [subject, level, message, raisedAt]
+      properties:
+        subject:
+          type: string
+        level:
+          type: string
+          enum: [act now, attention]
+        message:
+          type: string
+        raisedAt:
+          type: string
+          format: date-time
+    Destination:
+      type: object
+      required: [endpoint, bucket, prefix, accessKey, hasAuthority]
+      properties:
+        endpoint:
+          type: string
+        bucket:
+          type: string
+        prefix:
+          type: string
+        accessKey:
+          type: string
+        hasAuthority:
+          description: Whether the company's own authority certificate is trusted for the storage.
+          type: boolean
+    NewDestination:
+      type: object
+      required: [endpoint, bucket, accessKey, secretKey]
+      properties:
+        endpoint:
+          description: The storage's HTTPS address, such as https://s3.example.com.
+          type: string
+        bucket:
+          type: string
+        prefix:
+          description: What starts every object's name, such as lanvoy/.
+          type: string
+        accessKey:
+          type: string
+        secretKey:
+          description: The access key's secret; Lanvoy never sends it back.
+          type: string
+        authority:
+          description: The company's own authority certificate, in PEM, for storage whose certificate it signed.
+          type: string
+    Backup:
+      type: object
+      required: [at, endpoint, bucket, object, succeeded]
+      properties:
+        at:
+          type: string
+          format: date-time
+        startedBy:
+          description: Who asked for it; absent for the daily backup.
+          type: string
+        endpoint:
+          type: string
+        bucket:
+          type: string
+        object:
+          type: string
+        succeeded:
+          type: boolean
+        size:
+          type: integer
+          format: int64
+        sha256:
+          type: string
+        reason:
+          description: Why it failed.
+          type: string
+    Backups:
+      type: object
+      required: [backups]
+      properties:
+        destination:
+          $ref: "#/components/schemas/Destination"
+        backups:
+          type: array
+          items:
+            $ref: "#/components/schemas/Backup"
     Certificate:
       type: object
       required: [fingerprint, names, issuer, notBefore, notAfter]
@@ -822,7 +974,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery, backup]
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.
@@ -848,7 +1000,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [machine, change]
+          enum: [machine, change, backup, flag]
         id:
           type: integer
           format: int64

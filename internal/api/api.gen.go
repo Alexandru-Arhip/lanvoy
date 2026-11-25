@@ -21,6 +21,7 @@ const (
 	EntryKindAccessChange    EntryKind = "access change"
 	EntryKindAccountCreated  EntryKind = "account created"
 	EntryKindApproval        EntryKind = "approval"
+	EntryKindBackup          EntryKind = "backup"
 	EntryKindChange          EntryKind = "change"
 	EntryKindMachineLost     EntryKind = "machine lost"
 	EntryKindMachineRegained EntryKind = "machine regained"
@@ -39,6 +40,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindAccountCreated:
 		return true
 	case EntryKindApproval:
+		return true
+	case EntryKindBackup:
 		return true
 	case EntryKindChange:
 		return true
@@ -63,16 +66,40 @@ func (e EntryKind) Valid() bool {
 
 // Defines values for EventKind.
 const (
+	EventKindBackup  EventKind = "backup"
 	EventKindChange  EventKind = "change"
+	EventKindFlag    EventKind = "flag"
 	EventKindMachine EventKind = "machine"
 )
 
 // Valid indicates whether the value is a known member of the EventKind enum.
 func (e EventKind) Valid() bool {
 	switch e {
+	case EventKindBackup:
+		return true
 	case EventKindChange:
 		return true
+	case EventKindFlag:
+		return true
 	case EventKindMachine:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FlagLevel.
+const (
+	ActNow    FlagLevel = "act now"
+	Attention FlagLevel = "attention"
+)
+
+// Valid indicates whether the value is a known member of the FlagLevel enum.
+func (e FlagLevel) Valid() bool {
+	switch e {
+	case ActNow:
+		return true
+	case Attention:
 		return true
 	default:
 		return false
@@ -209,6 +236,29 @@ type ApprovalRequest struct {
 	Reason *string `json:"reason,omitempty"`
 }
 
+// Backup defines model for Backup.
+type Backup struct {
+	At       time.Time `json:"at"`
+	Bucket   string    `json:"bucket"`
+	Endpoint string    `json:"endpoint"`
+	Object   string    `json:"object"`
+
+	// Reason Why it failed.
+	Reason *string `json:"reason,omitempty"`
+	Sha256 *string `json:"sha256,omitempty"`
+	Size   *int64  `json:"size,omitempty"`
+
+	// StartedBy Who asked for it; absent for the daily backup.
+	StartedBy *string `json:"startedBy,omitempty"`
+	Succeeded bool    `json:"succeeded"`
+}
+
+// Backups defines model for Backups.
+type Backups struct {
+	Backups     []Backup     `json:"backups"`
+	Destination *Destination `json:"destination,omitempty"`
+}
+
 // Certificate defines model for Certificate.
 type Certificate struct {
 	// Fingerprint The SHA-256 fingerprint, as browsers show it.
@@ -250,6 +300,17 @@ type CredentialsHandle struct {
 	Handle string `json:"handle"`
 }
 
+// Destination defines model for Destination.
+type Destination struct {
+	AccessKey string `json:"accessKey"`
+	Bucket    string `json:"bucket"`
+	Endpoint  string `json:"endpoint"`
+
+	// HasAuthority Whether the company's own authority certificate is trusted for the storage.
+	HasAuthority bool   `json:"hasAuthority"`
+	Prefix       string `json:"prefix"`
+}
+
 // EmergencyKeys defines model for EmergencyKeys.
 type EmergencyKeys struct {
 	Keys []string `json:"keys"`
@@ -287,6 +348,17 @@ type Event struct {
 // EventKind defines model for Event.Kind.
 type EventKind string
 
+// Flag defines model for Flag.
+type Flag struct {
+	Level    FlagLevel `json:"level"`
+	Message  string    `json:"message"`
+	RaisedAt time.Time `json:"raisedAt"`
+	Subject  string    `json:"subject"`
+}
+
+// FlagLevel defines model for Flag.Level.
+type FlagLevel string
+
 // Machine defines model for Machine.
 type Machine struct {
 	Address      string    `json:"address"`
@@ -318,6 +390,24 @@ type NewCertificate struct {
 
 	// Key The certificate's private key, in PEM; Lanvoy never sends it back.
 	Key string `json:"key"`
+}
+
+// NewDestination defines model for NewDestination.
+type NewDestination struct {
+	AccessKey string `json:"accessKey"`
+
+	// Authority The company's own authority certificate, in PEM, for storage whose certificate it signed.
+	Authority *string `json:"authority,omitempty"`
+	Bucket    string  `json:"bucket"`
+
+	// Endpoint The storage's HTTPS address, such as https://s3.example.com.
+	Endpoint string `json:"endpoint"`
+
+	// Prefix What starts every object's name, such as lanvoy/.
+	Prefix *string `json:"prefix,omitempty"`
+
+	// SecretKey The access key's secret; Lanvoy never sends it back.
+	SecretKey string `json:"secretKey"`
 }
 
 // Notice A recovery at the Lanvoy machine's console, with the recovery key:
@@ -462,6 +552,9 @@ type ListHistoryParams struct {
 	Offset *int       `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// PreviewBackupDestinationJSONRequestBody defines body for PreviewBackupDestination for application/json ContentType.
+type PreviewBackupDestinationJSONRequestBody = NewDestination
+
 // PreviewCertificateJSONRequestBody defines body for PreviewCertificate for application/json ContentType.
 type PreviewCertificateJSONRequestBody = NewCertificate
 
@@ -485,6 +578,15 @@ type SignInJSONRequestBody = SignIn
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetBackups Where backups go, and the latest
+	// (GET /backups)
+	GetBackups(w http.ResponseWriter, r *http.Request)
+	// BackUp Back up now
+	// (POST /backups)
+	BackUp(w http.ResponseWriter, r *http.Request)
+	// PreviewBackupDestination Preview setting where backups go
+	// (POST /backups/destination)
+	PreviewBackupDestination(w http.ResponseWriter, r *http.Request)
 	// GetCertificate The certificate Lanvoy serves
 	// (GET /certificate)
 	GetCertificate(w http.ResponseWriter, r *http.Request)
@@ -515,6 +617,9 @@ type ServerInterface interface {
 	// PreviewEmergencyKeys Preview registering the company's emergency keys
 	// (POST /emergency-keys)
 	PreviewEmergencyKeys(w http.ResponseWriter, r *http.Request)
+	// ListFlags What someone should act on
+	// (GET /flags)
+	ListFlags(w http.ResponseWriter, r *http.Request)
 	// ListHistory The history
 	// (GET /history)
 	ListHistory(w http.ResponseWriter, r *http.Request, params ListHistoryParams)
@@ -555,6 +660,48 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetBackups operation middleware
+func (siw *ServerInterfaceWrapper) GetBackups(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBackups(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BackUp operation middleware
+func (siw *ServerInterfaceWrapper) BackUp(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BackUp(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewBackupDestination operation middleware
+func (siw *ServerInterfaceWrapper) PreviewBackupDestination(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewBackupDestination(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetCertificate operation middleware
 func (siw *ServerInterfaceWrapper) GetCertificate(w http.ResponseWriter, r *http.Request) {
@@ -747,6 +894,20 @@ func (siw *ServerInterfaceWrapper) PreviewEmergencyKeys(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewEmergencyKeys(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListFlags operation middleware
+func (siw *ServerInterfaceWrapper) ListFlags(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListFlags(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1160,6 +1321,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}", wrapper.GetMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/adopt", wrapper.PreviewAdopt)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/time-zone", wrapper.PreviewTimeZone)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups/destination", wrapper.PreviewBackupDestination)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/emergency-keys", wrapper.ListEmergencyKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/emergency-keys", wrapper.PreviewEmergencyKeys)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/changes/{change}", wrapper.GetChange)
@@ -1194,6 +1359,176 @@ type TooManyAttemptsJSONResponse struct {
 type UnauthorizedJSONResponse Error
 
 type UnprocessableJSONResponse Error
+
+type GetBackupsRequestObject struct {
+}
+
+type GetBackupsResponseObject interface {
+	VisitGetBackupsResponse(w http.ResponseWriter) error
+}
+
+type GetBackups200JSONResponse Backups
+
+func (response GetBackups200JSONResponse) VisitGetBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackups401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetBackups401JSONResponse) VisitGetBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BackUpRequestObject struct {
+}
+
+type BackUpResponseObject interface {
+	VisitBackUpResponse(w http.ResponseWriter) error
+}
+
+type BackUp202Response struct {
+}
+
+func (response BackUp202Response) VisitBackUpResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type BackUp401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response BackUp401JSONResponse) VisitBackUpResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BackUp403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response BackUp403JSONResponse) VisitBackUpResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BackUp409JSONResponse struct{ ConflictJSONResponse }
+
+func (response BackUp409JSONResponse) VisitBackUpResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBackupDestinationRequestObject struct {
+	Body *PreviewBackupDestinationJSONRequestBody
+}
+
+type PreviewBackupDestinationResponseObject interface {
+	VisitPreviewBackupDestinationResponse(w http.ResponseWriter) error
+}
+
+type PreviewBackupDestination201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewBackupDestination201JSONResponse) VisitPreviewBackupDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBackupDestination400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewBackupDestination400JSONResponse) VisitPreviewBackupDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBackupDestination401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewBackupDestination401JSONResponse) VisitPreviewBackupDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBackupDestination403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewBackupDestination403JSONResponse) VisitPreviewBackupDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBackupDestination422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewBackupDestination422JSONResponse) VisitPreviewBackupDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type GetCertificateRequestObject struct {
 }
@@ -1797,6 +2132,41 @@ func (response PreviewEmergencyKeys422JSONResponse) VisitPreviewEmergencyKeysRes
 	return err
 }
 
+type ListFlagsRequestObject struct {
+}
+
+type ListFlagsResponseObject interface {
+	VisitListFlagsResponse(w http.ResponseWriter) error
+}
+
+type ListFlags200JSONResponse []Flag
+
+func (response ListFlags200JSONResponse) VisitListFlagsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListFlags401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListFlags401JSONResponse) VisitListFlagsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListHistoryRequestObject struct {
 	Params ListHistoryParams
 }
@@ -2302,6 +2672,15 @@ func (response DismissNotice404JSONResponse) VisitDismissNoticeResponse(w http.R
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// GetBackups Where backups go, and the latest
+	// (GET /backups)
+	GetBackups(ctx context.Context, request GetBackupsRequestObject) (GetBackupsResponseObject, error)
+	// BackUp Back up now
+	// (POST /backups)
+	BackUp(ctx context.Context, request BackUpRequestObject) (BackUpResponseObject, error)
+	// PreviewBackupDestination Preview setting where backups go
+	// (POST /backups/destination)
+	PreviewBackupDestination(ctx context.Context, request PreviewBackupDestinationRequestObject) (PreviewBackupDestinationResponseObject, error)
 	// GetCertificate The certificate Lanvoy serves
 	// (GET /certificate)
 	GetCertificate(ctx context.Context, request GetCertificateRequestObject) (GetCertificateResponseObject, error)
@@ -2332,6 +2711,9 @@ type StrictServerInterface interface {
 	// PreviewEmergencyKeys Preview registering the company's emergency keys
 	// (POST /emergency-keys)
 	PreviewEmergencyKeys(ctx context.Context, request PreviewEmergencyKeysRequestObject) (PreviewEmergencyKeysResponseObject, error)
+	// ListFlags What someone should act on
+	// (GET /flags)
+	ListFlags(ctx context.Context, request ListFlagsRequestObject) (ListFlagsResponseObject, error)
 	// ListHistory The history
 	// (GET /history)
 	ListHistory(ctx context.Context, request ListHistoryRequestObject) (ListHistoryResponseObject, error)
@@ -2404,6 +2786,85 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// GetBackups operation middleware
+func (sh *strictHandler) GetBackups(w http.ResponseWriter, r *http.Request) {
+	var request GetBackupsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBackups(ctx, request.(GetBackupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBackups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBackupsResponseObject); ok {
+		if err := validResponse.VisitGetBackupsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BackUp operation middleware
+func (sh *strictHandler) BackUp(w http.ResponseWriter, r *http.Request) {
+	var request BackUpRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BackUp(ctx, request.(BackUpRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BackUp")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BackUpResponseObject); ok {
+		if err := validResponse.VisitBackUpResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewBackupDestination operation middleware
+func (sh *strictHandler) PreviewBackupDestination(w http.ResponseWriter, r *http.Request) {
+	var request PreviewBackupDestinationRequestObject
+
+	var body PreviewBackupDestinationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewBackupDestination(ctx, request.(PreviewBackupDestinationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewBackupDestination")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewBackupDestinationResponseObject); ok {
+		if err := validResponse.VisitPreviewBackupDestinationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // GetCertificate operation middleware
@@ -2677,6 +3138,30 @@ func (sh *strictHandler) PreviewEmergencyKeys(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewEmergencyKeysResponseObject); ok {
 		if err := validResponse.VisitPreviewEmergencyKeysResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListFlags operation middleware
+func (sh *strictHandler) ListFlags(w http.ResponseWriter, r *http.Request) {
+	var request ListFlagsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListFlags(ctx, request.(ListFlagsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListFlags")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListFlagsResponseObject); ok {
+		if err := validResponse.VisitListFlagsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -183,3 +183,64 @@ describe("the certificate", () => {
     });
   });
 });
+
+describe("backups", () => {
+  test("the destination, the latest backups and a flag are shown, and a backup starts", async () => {
+    const requests = renderApp("/backups", [
+      session,
+      {
+        method: "GET",
+        path: "/flags",
+        status: 200,
+        body: [
+          {
+            subject: "backups",
+            level: "act now",
+            message: "No backup has succeeded since 2026-11-24T02:00:00Z.",
+            raisedAt: "2026-11-25T04:00:00Z",
+          },
+        ],
+      },
+      {
+        method: "GET",
+        path: "/backups",
+        status: 200,
+        body: {
+          destination: {
+            endpoint: "https://s3.example.com",
+            bucket: "lanvoy",
+            prefix: "lanvoy/",
+            accessKey: "lanvoy",
+            hasAuthority: false,
+          },
+          backups: [
+            {
+              at: "2026-11-25T02:00:00Z",
+              endpoint: "https://s3.example.com",
+              bucket: "lanvoy",
+              object: "lanvoy/lanvoy-2026-11-25T02-00-00Z.tar.age",
+              succeeded: false,
+              reason: "connection refused",
+            },
+          ],
+        },
+      },
+      { method: "POST", path: "/backups", status: 202 },
+    ]);
+    expect((await screen.findByTestId("destination")).textContent).toContain(
+      "the bucket lanvoy, under lanvoy/, at https://s3.example.com",
+    );
+    expect(screen.getByText(/failed: connection refused/)).toBeDefined();
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "No backup has succeeded since",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back up now" }));
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) => r.method === "POST" && r.path === "/api/v1/backups",
+        ),
+      ).toBe(true);
+    });
+  });
+});
