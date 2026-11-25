@@ -29,8 +29,11 @@ type ConnectParameters struct {
 }
 
 // accountScript creates Lanvoy's own account, or repairs it, with the public
-// key it reads from its input and administrator rights through sudo. It holds
-// no single quote, so it can run inside sh -c '...'.
+// key it reads from its input and administrator rights through sudo. It
+// writes everything to disk before it ends: a machine that loses power right
+// after being connected would otherwise come back with Lanvoy's key and rights
+// empty, and Lanvoy locked out. It holds no single quote, so it can run inside
+// sh -c '...'.
 const accountScript = `set -eu
 key=$(cat)
 if ! id lanvoy >/dev/null 2>&1; then useradd --create-home --shell /bin/bash --comment Lanvoy lanvoy; fi
@@ -43,7 +46,9 @@ chmod 600 "$home/.ssh/authorized_keys"
 printf "lanvoy ALL=(ALL) NOPASSWD:ALL\n" > /etc/sudoers.d/lanvoy.new
 chmod 440 /etc/sudoers.d/lanvoy.new
 visudo -cqf /etc/sudoers.d/lanvoy.new
+sync
 mv /etc/sudoers.d/lanvoy.new /etc/sudoers.d/lanvoy
+sync
 `
 
 // sudoCheck succeeds when the account may use sudo without a password.

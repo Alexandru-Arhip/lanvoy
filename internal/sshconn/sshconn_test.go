@@ -244,3 +244,38 @@ func TestDialFailsWhenNothingAnswers(t *testing.T) {
 		t.Errorf("dialing a closed port returned %v, want an error reaching it", err)
 	}
 }
+
+func TestDialGivesUpOnAMachineThatNeverAnswersTheHandshake(t *testing.T) {
+	t.Parallel()
+	// A machine still starting: it accepts the connection, then says nothing.
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := (Client{}).Dial(ctx, listener.Addr().String(), "debian", Auth{Password: testPassword}, nil)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("dial succeeded against a silent machine")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("dial still waits 3 seconds after its context ended")
+	}
+}

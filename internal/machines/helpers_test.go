@@ -38,6 +38,8 @@ type pretendMachine struct {
 	users    map[string]*pretendUser
 	answers  bool
 	breakAcc bool // The account script fails.
+	slow     bool // Reads wait until the reader gives up.
+	reads    int
 }
 
 func newPretendMachine(t *testing.T, address, hostName string, givenKey ssh.PublicKey) *pretendMachine {
@@ -127,8 +129,18 @@ type pretendSession struct {
 	hostKey  ssh.PublicKey
 }
 
-func (s *pretendSession) Run(_ context.Context, script string, stdin []byte) ([]byte, error) {
+func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) ([]byte, error) {
 	p := s.machine
+	if script == readScript {
+		p.mu.Lock()
+		p.reads++
+		slow := p.slow
+		p.mu.Unlock()
+		if slow {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	u := p.users[s.username]
@@ -221,7 +233,8 @@ type fixture struct {
 	machines *Service
 	engine   *changes.Engine
 	lab1     *pretendMachine
-	givenKey []byte // The private key of lab-1's debian user.
+	lab2     *pretendMachine
+	givenKey []byte // The private key of the debian user on both.
 	grace    int64  // An admin.
 }
 
@@ -236,9 +249,13 @@ func newFixture(t *testing.T) *fixture {
 	}
 	signer, private := newSSHKey(t)
 	lab1 := newPretendMachine(t, "192.168.150.11", "lab-1", signer.PublicKey())
-	dialer := &pretendDialer{machines: map[string]*pretendMachine{lab1.address: lab1}}
+	lab2 := newPretendMachine(t, "192.168.150.12", "lab-2", signer.PublicKey())
+	dialer := &pretendDialer{machines: map[string]*pretendMachine{lab1.address: lab1, lab2.address: lab2}}
 
-	f := &fixture{db: db, clock: &clock{now: time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)}, lab1: lab1, givenKey: private}
+	f := &fixture{
+		db: db, clock: &clock{now: time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)},
+		lab1: lab1, lab2: lab2, givenKey: private,
+	}
 	f.machines = New(db.Core, box, dialer)
 	f.machines.now = f.clock.Now
 	if err := db.Core.QueryRow(t.Context(),
@@ -272,7 +289,13 @@ func (f *fixture) previewConnect(t *testing.T, handle string) (changes.Preview, 
 // connect previews, approves and starts connecting lab-1.
 func (f *fixture) connect(t *testing.T, c Credentials) changes.Report {
 	t.Helper()
-	p, err := f.previewConnect(t, f.give(t, c))
+	return f.connectAt(t, f.lab1.address, c)
+}
+
+// connectAt previews, approves and starts connecting the machine at address.
+func (f *fixture) connectAt(t *testing.T, address string, c Credentials) changes.Report {
+	t.Helper()
+	p, err := f.engine.Preview(t.Context(), f.grace, ConnectKind, ConnectParameters{Address: address, Credentials: f.give(t, c)})
 	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
