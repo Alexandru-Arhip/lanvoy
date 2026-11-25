@@ -1,0 +1,183 @@
+// Package changes runs changes as design/concepts/changes.md describes: one
+// action per change, a preview of its steps and their effects, steps that
+// check the state before acting and the result after, reports, locks and
+// interruptions.
+package changes
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Action is what an engineer asks for. Lanvoy expands it into steps.
+type Action interface {
+	// Targets names what the change acts on. Each is locked while the
+	// change runs.
+	Targets() []string
+
+	// Steps expands the action into its steps, in order, from the
+	// infrastructure as it is now.
+	Steps(ctx context.Context) ([]Step, error)
+}
+
+// Step is one part of a change.
+type Step interface {
+	// Name says what the step does, for the preview and the report.
+	Name() string
+
+	// Effects says what the step does beyond its purpose.
+	Effects() Effects
+
+	// Done checks the state before acting. It reports true when the step's
+	// work is already done, so running a step again does no harm.
+	Done(ctx context.Context) (bool, error)
+
+	// Do acts.
+	Do(ctx context.Context) error
+
+	// Check verifies the result after acting, before the next step starts.
+	Check(ctx context.Context) error
+}
+
+// Effects is what a step does beyond its purpose.
+type Effects struct {
+	// Stops lists what stops.
+	Stops []string
+
+	// Destroys lists the data destroyed.
+	Destroys []string
+
+	// Undoable is false unless a step says otherwise, so one that forgets
+	// errs on the side of caution.
+	Undoable bool
+}
+
+// Kind builds an action from the parameters stored with its change.
+type Kind func(parameters json.RawMessage) (Action, error)
+
+// Engine previews changes, runs them and reports on them.
+type Engine struct {
+	db    *pgxpool.Pool
+	kinds map[string]Kind
+}
+
+// New returns an Engine that keeps its record in db, connected as the core's
+// role, and builds actions of the given kinds.
+func New(db *pgxpool.Pool, kinds map[string]Kind) *Engine {
+	return &Engine{db: db, kinds: maps.Clone(kinds)}
+}
+
+// Preview is what Lanvoy shows before a change runs.
+type Preview struct {
+	ChangeID int64
+	Targets  []string
+	Steps    []PlannedStep
+}
+
+// PlannedStep is a step as the preview shows it.
+type PlannedStep struct {
+	Position int
+	Name     string
+	Effects  Effects
+}
+
+// Preview expands an action of the given kind into its steps, and records it
+// as a change that a person asked for. A preview that never runs locks and
+// reserves nothing.
+func (e *Engine) Preview(ctx context.Context, requestedBy int64, kind string, parameters any) (Preview, error) {
+	encoded, err := json.Marshal(parameters)
+	if err != nil {
+		return Preview{}, fmt.Errorf("encode the parameters: %w", err)
+	}
+	action, steps, err := e.expand(ctx, kind, encoded)
+	if err != nil {
+		return Preview{}, err
+	}
+	planned := describe(steps)
+
+	preview := Preview{Targets: action.Targets(), Steps: planned}
+	err = pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO history.changes (requested_by, action, parameters, targets)
+			VALUES ($1, $2, $3, $4) RETURNING id`,
+			requestedBy, kind, encoded, preview.Targets).Scan(&preview.ChangeID); err != nil {
+			return err
+		}
+		for _, s := range planned {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO history.change_steps (change_id, position, name, stops, destroys, undoable)
+				VALUES ($1, $2, $3, $4, $5, $6)`,
+				preview.ChangeID, s.Position, s.Name, nonNil(s.Effects.Stops), nonNil(s.Effects.Destroys), s.Effects.Undoable); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Preview{}, fmt.Errorf("record the change: %w", err)
+	}
+	return preview, nil
+}
+
+// describe returns steps as a preview shows them.
+func describe(steps []Step) []PlannedStep {
+	planned := make([]PlannedStep, len(steps))
+	for i, s := range steps {
+		planned[i] = PlannedStep{Position: i + 1, Name: s.Name(), Effects: s.Effects()}
+	}
+	return planned
+}
+
+// expand builds an action and its steps, which must not be empty.
+func (e *Engine) expand(ctx context.Context, kind string, parameters json.RawMessage) (Action, []Step, error) {
+	build, ok := e.kinds[kind]
+	if !ok {
+		return nil, nil, fmt.Errorf("no action of kind %q", kind)
+	}
+	action, err := build(parameters)
+	if err != nil {
+		return nil, nil, fmt.Errorf("build the action: %w", err)
+	}
+	if len(action.Targets()) == 0 {
+		return nil, nil, errors.New("an action acts on at least one target")
+	}
+	steps, err := action.Steps(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("expand the action into steps: %w", err)
+	}
+	if len(steps) == 0 {
+		return nil, nil, errors.New("an action has at least one step")
+	}
+	return action, steps, nil
+}
+
+// samePreview reports whether a fresh expansion shows what the preview did.
+func samePreview(previewed Preview, targets []string, planned []PlannedStep) bool {
+	if !slices.Equal(previewed.Targets, targets) || len(previewed.Steps) != len(planned) {
+		return false
+	}
+	for i, p := range previewed.Steps {
+		q := planned[i]
+		if p.Name != q.Name || p.Effects.Undoable != q.Effects.Undoable ||
+			!slices.Equal(nonNil(p.Effects.Stops), nonNil(q.Effects.Stops)) ||
+			!slices.Equal(nonNil(p.Effects.Destroys), nonNil(q.Effects.Destroys)) {
+			return false
+		}
+	}
+	return true
+}
+
+// nonNil stores an empty list rather than a missing one.
+func nonNil(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
+}
