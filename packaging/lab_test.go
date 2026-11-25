@@ -7,7 +7,6 @@ package packaging
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/base32"
 	"encoding/hex"
 	"errors"
@@ -16,10 +15,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/labtest"
 )
 
 // lab2 is the lab machine the package is installed on; the connector's lab
@@ -63,41 +63,43 @@ func TestLabPackage(t *testing.T) {
 
 	// Setup at the console starts Lanvoy, with the certificate the console
 	// shows the fingerprint of, as its own user.
-	grace := newAdmin("grace", firstPassword)
-	recoveryKey, shownFingerprint := m.setUp(grace)
-	waitForHTTPS(t)
-	if served := servedFingerprint(t); served != shownFingerprint {
+	grace := labtest.NewAdmin(lab2, "grace", firstPassword)
+	setup := m.console()
+	recoveryKey, shownFingerprint := setup.SetUp(grace)
+	setup.End()
+	labtest.WaitForHTTPS(t, lab2)
+	if served := labtest.ServedFingerprint(t, lab2); served != shownFingerprint {
 		t.Errorf("Lanvoy serves the certificate %s, the console shows %s", served, shownFingerprint)
 	}
 	if user := m.run("", "ps -o user= -C lanvoy | sort -u"); user != "lanvoy" {
 		t.Errorf("Lanvoy runs as %q, want lanvoy alone", user)
 	}
-	grace.signIn(t)
+	grace.SignIn(t)
 
 	// The company's certificate, refused with another key, then served once
 	// the access change is approved.
 	company := newCompanyCertificate(t, lab2)
-	if status, body := grace.do(t, http.MethodPost, "/certificate", company.withKey(t, newCompanyCertificate(t, lab2).key)); status != http.StatusUnprocessableEntity {
+	if status, body := grace.Do(t, http.MethodPost, "/certificate", company.withKey(t, newCompanyCertificate(t, lab2).key)); status != http.StatusUnprocessableEntity {
 		t.Errorf("a certificate with another's key: %d %s, want 422", status, body)
 	}
-	replacement := grace.runChange(t, http.MethodPost, "/certificate", company.withKey(t, company.key))
-	if served := servedFingerprint(t); served != company.fingerprint {
+	replacement := grace.RunChange(t, http.MethodPost, "/certificate", company.withKey(t, company.key))
+	if served := labtest.ServedFingerprint(t, lab2); served != company.fingerprint {
 		t.Errorf("after the replacement Lanvoy serves %s, want the company's %s", served, company.fingerprint)
 	}
 
 	// The TPM unseals the key after a restart, the screen shows where to open
 	// Lanvoy, and the company's certificate is still served.
 	m.restart()
-	waitForHTTPS(t)
+	labtest.WaitForHTTPS(t, lab2)
 	m.waitForScreen("Open Lanvoy in a browser at:")
-	grace.signIn(t)
-	if served := servedFingerprint(t); served != company.fingerprint {
+	grace.SignIn(t)
+	if served := labtest.ServedFingerprint(t, lab2); served != company.fingerprint {
 		t.Errorf("after the restart Lanvoy serves %s, want the company's %s", served, company.fingerprint)
 	}
 
 	// Undoing the replacement serves setup's certificate again.
-	grace.runChange(t, http.MethodPost, fmt.Sprintf("/changes/%d/undo", replacement), nil)
-	if served := servedFingerprint(t); served != shownFingerprint {
+	grace.RunChange(t, http.MethodPost, fmt.Sprintf("/changes/%d/undo", replacement), nil)
+	if served := labtest.ServedFingerprint(t, lab2); served != shownFingerprint {
 		t.Errorf("after the undo Lanvoy serves %s, want setup's %s", served, shownFingerprint)
 	}
 
@@ -110,24 +112,28 @@ func TestLabPackage(t *testing.T) {
 	if !strings.Contains(m.run("", "sudo cat /etc/lanvoy/lanvoy.env"), "# kept across upgrades") {
 		t.Error("the upgrade replaced the edited settings")
 	}
-	waitForHTTPS(t)
-	grace.signIn(t)
+	labtest.WaitForHTTPS(t, lab2)
+	grace.SignIn(t)
 
 	// The recovery key restores Grace's access, then creates a new admin.
 	before := *grace
-	m.restore(recoveryKey, grace, secondPassword)
-	if status := before.trySignIn(t); status != http.StatusUnauthorized {
+	restore := m.console()
+	restore.Restore(recoveryKey, grace, secondPassword)
+	restore.End()
+	if status := before.TrySignIn(t); status != http.StatusUnauthorized {
 		t.Errorf("the password and authenticator from before the recovery: %d, want 401", status)
 	}
-	grace.signIn(t)
-	ada := newAdmin("ada", secondPassword)
-	m.createAdmin(recoveryKey, ada)
-	ada.signIn(t)
+	grace.SignIn(t)
+	ada := labtest.NewAdmin(lab2, "ada", secondPassword)
+	create := m.console()
+	create.CreateAdmin(recoveryKey, ada, "Ada Example")
+	create.End()
+	ada.SignIn(t)
 
 	// Each recovery is in the history, and shown at the next sign-in until
 	// dismissed.
 	var entries []struct{ Kind, Who string }
-	grace.get(t, "/history", &entries)
+	grace.Get(t, "/history", &entries)
 	recoveries := 0
 	for _, e := range entries {
 		if e.Kind == "recovery" && e.Who == "the Lanvoy machine's console" {
@@ -137,12 +143,12 @@ func TestLabPackage(t *testing.T) {
 	if recoveries != 2 {
 		t.Errorf("the history lists %d recoveries by the console, want 2", recoveries)
 	}
-	notices := grace.notices(t)
+	notices := grace.Notices(t)
 	if len(notices) != 2 || notices[0].Kind != "restored" || notices[1].Kind != "created" {
 		t.Fatalf("Grace's notices are %+v, want her access restored, then Ada created", notices)
 	}
-	grace.dismiss(t, notices[0].ID)
-	if left := grace.notices(t); len(left) != 1 {
+	grace.Dismiss(t, notices[0].ID)
+	if left := grace.Notices(t); len(left) != 1 {
 		t.Errorf("Grace's notices after dismissing one are %+v, want one", left)
 	}
 
@@ -156,8 +162,8 @@ func TestLabPackage(t *testing.T) {
 	}
 	m.notServing()
 	dump := m.run("", "sudo -u postgres pg_dump --data-only lanvoy")
-	if strings.Contains(strings.ToLower(dump), hex.EncodeToString(grace.secret)) ||
-		strings.Contains(dump, base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(grace.secret)) {
+	if strings.Contains(strings.ToLower(dump), hex.EncodeToString(grace.Secret)) ||
+		strings.Contains(dump, base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(grace.Secret)) {
 		t.Error("the record holds the authenticator secret in the clear")
 	}
 	if strings.Contains(dump, "PRIVATE KEY") {
@@ -168,7 +174,7 @@ func TestLabPackage(t *testing.T) {
 	}
 
 	// Without a TPM, Lanvoy does not start, and the package does not install.
-	m.moveDisk(withoutTPM)
+	m.moveDisk(labtest.WithoutTPM)
 	if _, err := m.try("test -e /sys/class/tpm/tpm0"); err == nil {
 		t.Fatal("the machine still has a TPM")
 	}
@@ -184,8 +190,9 @@ func TestLabPackage(t *testing.T) {
 	if left != "0" {
 		t.Errorf("purging left %s of the database and its roles", left)
 	}
-	if command := m.run("", "systemctl show -p ExecStart --value getty@tty1.service"); !strings.Contains(command, "agetty") {
-		t.Errorf("after purging, the machine's screen runs %q, want the login prompt", command)
+	// agetty reads its terminal as its input, so ps names the terminal.
+	if prompts := m.run("", "ps -o tty= -C agetty || true"); !strings.Contains(prompts, "tty1") || !strings.Contains(prompts, "ttyS0") {
+		t.Errorf("after purging, the login prompts running are %q, want the screen's and the serial port's", prompts)
 	}
 
 	out, err := m.try("sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q /var/tmp/lanvoy-first.deb 2>&1")
@@ -236,9 +243,6 @@ func rebuildNewer(t *testing.T, path string) (string, string) {
 type machine struct {
 	t *testing.T
 }
-
-// domain is lab-2's name in libvirt.
-const domain = "lanvoy-lab-2"
 
 // ctx is the test's context, kept alive through the cleanup that restores
 // lab-2; the test's timeout still ends everything.
@@ -320,72 +324,31 @@ func (m *machine) waitForBoot(previous string) {
 	}
 }
 
-// virsh changes lab-2 through libvirt and returns what it printed.
-func (m *machine) virsh(args ...string) string {
-	m.t.Helper()
-	args = append([]string{"--connect", "qemu:///system"}, args...)
-	out, err := exec.CommandContext(m.ctx(), "virsh", args...).CombinedOutput()
-	if err != nil {
-		m.t.Fatalf("virsh %s: %v %s", strings.Join(args, " "), err, out)
-	}
-	return string(out)
+// domain is lab-2 in libvirt.
+func (m *machine) domain() *labtest.Domain {
+	return labtest.NewDomain(m.t, "lanvoy-lab-2")
 }
-
-// tpmDevice is the virtual TPM in lab/machine.xml.
-var tpmDevice = regexp.MustCompile(`(?s)\s*<tpm .*?</tpm>`)
 
 // withNewTPM keeps the machine's TPM device, whose state libvirt makes anew.
 func withNewTPM(definition string) string { return definition }
 
-// withoutTPM takes the TPM device out of the machine.
-func withoutTPM(definition string) string { return tpmDevice.ReplaceAllString(definition, "") }
-
-// moveDisk stops the machine and starts its disk in a machine changed by
-// change, always with a new TPM state, as if the disk were moved to another
-// machine. It returns the machine's definition from before.
+// moveDisk starts lab-2's disk in a machine changed by change, always with a
+// new TPM state, as if the disk were moved to another machine, and returns
+// the machine's definition from before.
 func (m *machine) moveDisk(change func(string) string) string {
 	m.t.Helper()
-	original := m.virsh("dumpxml", "--inactive", domain)
+	original := m.domain().Definition()
 	m.redefine(change(original))
 	return original
 }
 
-// redefine stops the machine, forgets its TPM state and firmware variables,
-// and starts it again as definition describes.
+// redefine restarts lab-2 as definition describes, with a new TPM state.
 func (m *machine) redefine(definition string) {
 	m.t.Helper()
 	boot, _ := m.try("cat /proc/sys/kernel/random/boot_id")
-	m.stop()
-	m.virsh("undefine", "--nvram", "--tpm", domain)
-	dir, err := os.MkdirTemp("", "lanvoy-lab-")
-	if err != nil {
-		m.t.Fatalf("make a folder: %v", err)
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	path := filepath.Join(dir, "machine.xml")
-	if err := os.WriteFile(path, []byte(definition), 0o600); err != nil {
-		m.t.Fatalf("write the definition: %v", err)
-	}
-	m.virsh("define", path)
-	m.virsh("start", domain)
+	m.domain().Redefine(definition)
+	m.domain().Start()
 	m.waitForBoot(boot)
-}
-
-// stop shuts the machine down, so what it wrote reaches its disk, and forces
-// it off after two minutes.
-func (m *machine) stop() {
-	m.t.Helper()
-	state := func() string { return strings.TrimSpace(m.virsh("domstate", domain)) }
-	if state() == "shut off" {
-		return
-	}
-	m.virsh("shutdown", domain)
-	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
-		if state() == "shut off" {
-			return
-		}
-	}
-	m.virsh("destroy", domain)
 }
 
 // notServing checks that Lanvoy's service does not run and nothing answers
@@ -396,39 +359,8 @@ func (m *machine) notServing() {
 	if state, _ := m.try("systemctl is-active lanvoy"); state == "active" {
 		m.t.Error("Lanvoy runs")
 	}
-	req, _ := http.NewRequestWithContext(m.ctx(), http.MethodGet, "https://"+lab2+"/api/v1/session", nil)
-	if resp, err := client.Do(req); err == nil {
-		_ = resp.Body.Close()
-		m.t.Errorf("Lanvoy answers over HTTPS with %d", resp.StatusCode)
-	}
-}
-
-// client speaks HTTPS to lab-2, which serves a development build's
-// self-signed certificate.
-var client = &http.Client{
-	Timeout:   10 * time.Second,
-	Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, //nolint:gosec // The lab's self-signed certificate.
-}
-
-// waitForHTTPS waits until Lanvoy answers on port 443, as it does before
-// anyone signs in.
-func waitForHTTPS(t *testing.T) {
-	t.Helper()
-	deadline := time.Now().Add(time.Minute)
-	for {
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+lab2+"/api/v1/session", nil)
-		resp, err := client.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusUnauthorized {
-				return
-			}
-			err = fmt.Errorf("status %d", resp.StatusCode)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Lanvoy does not answer over HTTPS on %s: %v", lab2, err)
-		}
-		time.Sleep(time.Second)
+	if labtest.Serves(m.t, lab2) {
+		m.t.Error("Lanvoy answers over HTTPS")
 	}
 }
 

@@ -8,6 +8,9 @@ if [ -d /run/systemd/system ]; then
 	remove)
 		systemctl disable --now lanvoy.path
 		systemctl stop lanvoy.service
+		# Stopping the preparation would stop the consoles that require it;
+		# they become login prompts again once Lanvoy is removed.
+		systemctl disable lanvoy-prepare.service
 		;;
 	upgrade | deconfigure | failed-upgrade)
 		systemctl stop lanvoy.path lanvoy.service

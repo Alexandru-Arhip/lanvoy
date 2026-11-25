@@ -65,3 +65,25 @@ jobs:
       # The interface built into the binary, as make serve and releases build
       # it, and the Debian package around it.
       - run: make package
+
+  image:
+    name: Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The Go job alone saves the Go cache, as for the Binary job.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # The Lanvoy machine image, built as on a developer's computer; booting
+      # it needs KVM, so the lab tests that.
+      - run: make image

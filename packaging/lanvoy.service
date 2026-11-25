@@ -1,8 +1,9 @@
 [Unit]
 Description=Lanvoy
 Documentation=https://github.com/Alexandru-Arhip/lanvoy
-Wants=postgresql.service network-online.target
-After=postgresql.service network-online.target
+Requires=lanvoy-prepare.service
+Wants=network-online.target
+After=lanvoy-prepare.service network-online.target
 # lanvoy.path starts the service once the machine is set up at its console.
 ConditionPathExists=/var/lib/lanvoy/set-up
 

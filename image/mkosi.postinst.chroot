@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs in the image once its packages are installed.
+set -eu
+
+# The network, its names, the clock that codes from authenticators rely on,
+# and the firewall.
+systemctl enable systemd-networkd.service systemd-resolved.service systemd-timesyncd.service nftables.service
+
+# Settings come from the build, never from questions at the first boot.
+systemctl mask systemd-firstboot.service
+
+# Lanvoy's console replaces the login prompt on the screen.
+systemctl enable getty@tty1.service

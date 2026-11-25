@@ -1,0 +1,48 @@
+#!/bin/sh
+# Prepares this machine for Lanvoy, at every boot and whenever the package is
+# installed or upgraded, before Lanvoy's consoles and service start: it checks
+# the TPM, seals the data key, creates the database and brings it up to date.
+# Each step is skipped when it is done, so this is the same on a machine made
+# from the image and on one where the package was installed.
+set -eu
+
+# refuse says why Lanvoy cannot run, on the machine's screen and serial port,
+# where its consoles would be, and stops.
+refuse() {
+	for tty in /dev/tty1 /dev/ttyS0; do
+		{ printf '\n%s\n' "$1" >"$tty"; } 2>/dev/null || true
+	done
+	echo "$1" >&2
+	exit 1
+}
+
+if [ "$(cat /sys/class/tpm/tpm0/tpm_version_major 2>/dev/null)" != 2 ]; then
+	refuse "Lanvoy needs a TPM 2.0, built into the machine or its firmware, or virtual; this machine has none."
+fi
+
+# The data key, sealed to this machine's TPM alone and to no boot state
+# (design/concepts/security.md), made once. Only systemd unseals it.
+if [ ! -e /var/lib/lanvoy/data-key.cred ]; then
+	(umask 077 && head -c 32 /dev/urandom |
+		systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs= --name=data-key - /var/lib/lanvoy/data-key.cred)
+fi
+
+# PostgreSQL may still be starting.
+psql() {
+	runuser -u postgres -- psql --quiet --no-psqlrc --set ON_ERROR_STOP=1 --dbname postgres "$@"
+}
+tries=0
+until psql -c 'SELECT' >/dev/null 2>&1; do
+	tries=$((tries + 1))
+	if [ "$tries" -ge 60 ]; then
+		refuse "Lanvoy cannot reach its database: PostgreSQL did not start within a minute."
+	fi
+	sleep 1
+done
+
+# The record: PostgreSQL's administrator creates the database once, then
+# migrations bring it up to date.
+psql <<'SQL'
+SELECT 'CREATE DATABASE lanvoy' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'lanvoy')\gexec
+SQL
+runuser -u postgres -- env LANVOY_MIGRATION_DATABASE_URL='postgres:///lanvoy?host=/run/postgresql' /usr/bin/lanvoy migrate

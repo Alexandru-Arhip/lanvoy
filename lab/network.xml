@@ -1,7 +1,8 @@
 <!--
   The lab's own network: NAT to the outside, and a fixed address for each
   machine. lab.sh reads the machines from the host entries below, so this file
-  alone names them.
+  alone names them: lab-N are made from Debian's cloud image, lab-image from
+  the Lanvoy machine image.
 -->
 <network>
   <name>lanvoy-lab</name>
@@ -13,6 +14,7 @@
       <range start='192.168.150.100' end='192.168.150.199'/>
       <host mac='52:54:00:4c:41:01' name='lab-1' ip='192.168.150.11'/>
       <host mac='52:54:00:4c:41:02' name='lab-2' ip='192.168.150.12'/>
+      <host mac='52:54:00:4c:41:03' name='lab-image' ip='192.168.150.13'/>
     </dhcp>
   </ip>
 </network>
