@@ -28,28 +28,34 @@ type ConnectParameters struct {
 	Credentials string `json:"credentials"`
 }
 
-// accountScript creates Lanvoy's own account, or repairs it, with the public
-// key it reads from its input and administrator rights through sudo. It
-// writes everything to disk before it ends: a machine that loses power right
-// after being connected would otherwise come back with Lanvoy's key and rights
-// empty, and Lanvoy locked out. It holds no single quote, so it can run inside
-// sh -c '...'.
-const accountScript = `set -eu
-key=$(cat)
-if ! id lanvoy >/dev/null 2>&1; then useradd --create-home --shell /bin/bash --comment Lanvoy lanvoy; fi
-usermod --password "*" lanvoy
-home=$(getent passwd lanvoy | cut -d: -f6)
-install -d -m 700 -o lanvoy -g lanvoy "$home/.ssh"
-printf "%s\n" "$key" > "$home/.ssh/authorized_keys"
-chown lanvoy:lanvoy "$home/.ssh/authorized_keys"
+// accountTemplate creates an account, or repairs it, with the public keys it
+// reads from its input and administrator rights through sudo. It writes
+// everything to disk before it ends: a machine that loses power right after
+// would otherwise come back with the keys and rights empty, as the lab showed
+// for Lanvoy's own account. It holds no single quote, so it can run inside
+// sh -c '...'; {user} and {comment} are constants of this package.
+const accountTemplate = `set -eu
+keys=$(cat)
+if ! id {user} >/dev/null 2>&1; then useradd --create-home --shell /bin/bash --comment "{comment}" {user}; fi
+usermod --password "*" {user}
+home=$(getent passwd {user} | cut -d: -f6)
+install -d -m 700 -o {user} -g {user} "$home/.ssh"
+printf "%s\n" "$keys" > "$home/.ssh/authorized_keys"
+chown {user}:{user} "$home/.ssh/authorized_keys"
 chmod 600 "$home/.ssh/authorized_keys"
-printf "lanvoy ALL=(ALL) NOPASSWD:ALL\n" > /etc/sudoers.d/lanvoy.new
-chmod 440 /etc/sudoers.d/lanvoy.new
-visudo -cqf /etc/sudoers.d/lanvoy.new
+printf "{user} ALL=(ALL) NOPASSWD:ALL\n" > /etc/sudoers.d/{user}.new
+chmod 440 /etc/sudoers.d/{user}.new
+visudo -cqf /etc/sudoers.d/{user}.new
 sync
-mv /etc/sudoers.d/lanvoy.new /etc/sudoers.d/lanvoy
+mv /etc/sudoers.d/{user}.new /etc/sudoers.d/{user}
 sync
 `
+
+// The two accounts Lanvoy creates on a machine.
+var (
+	lanvoyAccountScript    = strings.NewReplacer("{user}", AccountName, "{comment}", "Lanvoy").Replace(accountTemplate)
+	emergencyAccountScript = strings.NewReplacer("{user}", EmergencyAccount, "{comment}", "Emergency access").Replace(accountTemplate)
+)
 
 // sudoCheck succeeds when the account may use sudo without a password.
 const sudoCheck = "sudo -n true"
@@ -247,7 +253,7 @@ func (s *accountStep) Do(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = m.Close() }()
-	if _, err := m.Run(ctx, asRoot(creds.Username, accountScript), publicKey); err != nil {
+	if _, err := m.Run(ctx, asRoot(creds.Username, lanvoyAccountScript), publicKey); err != nil {
 		return fmt.Errorf("create the account: %w", err)
 	}
 	return nil

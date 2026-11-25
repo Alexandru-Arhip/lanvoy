@@ -45,6 +45,9 @@ type Report struct {
 	RequestedBy int64
 	State       State
 
+	// Undoes names the change this one undoes, or is zero.
+	Undoes int64
+
 	// ApprovalReasons says why the change needs approval, and Approval
 	// holds it once given.
 	ApprovalReasons []string
@@ -96,8 +99,8 @@ func (e *Engine) load(ctx context.Context, db querier, changeID int64) (storedCh
 	c := storedChange{report: Report{ChangeID: changeID}}
 	c.preview.ChangeID = changeID
 	err := db.QueryRow(ctx,
-		"SELECT action, parameters, targets, access, requested_by FROM history.changes WHERE id = $1", changeID).Scan(
-		&c.kind, &c.parameters, &c.preview.Targets, &c.preview.Access, &c.report.RequestedBy)
+		"SELECT action, parameters, targets, access, requested_by, coalesce(undoes, 0) FROM history.changes WHERE id = $1", changeID).Scan(
+		&c.kind, &c.parameters, &c.preview.Targets, &c.preview.Access, &c.report.RequestedBy, &c.report.Undoes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedChange{}, ErrNoChange
 	}
@@ -120,6 +123,7 @@ func (e *Engine) load(ctx context.Context, db querier, changeID int64) (storedCh
 		return storedChange{}, fmt.Errorf("read the steps of change %d: %w", changeID, err)
 	}
 
+	c.preview.Undoes = c.report.Undoes
 	c.preview.ApprovalReasons = approvalReasons(c.preview.Access, c.preview.Targets, c.preview.Steps)
 	c.report.ApprovalReasons = c.preview.ApprovalReasons
 	var approval Approval

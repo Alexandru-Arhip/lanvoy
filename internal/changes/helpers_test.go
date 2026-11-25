@@ -73,6 +73,10 @@ type fakeParameters struct {
 	Targets []string `json:"targets"`
 	Steps   []string `json:"steps"`
 	Access  bool     `json:"access"`
+
+	// Reverse names the steps of the action that undoes this one; without
+	// them, the action has no reverse.
+	Reverse []string `json:"reverse,omitempty"`
 }
 
 func (w *world) kind(raw json.RawMessage) (Action, error) {
@@ -80,7 +84,19 @@ func (w *world) kind(raw json.RawMessage) (Action, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
+	if p.Reverse != nil {
+		return &reversibleAction{fakeAction{world: w, parameters: p}}, nil
+	}
 	return &fakeAction{world: w, parameters: p}, nil
+}
+
+// reversibleAction is a fake action with a reverse.
+type reversibleAction struct {
+	fakeAction
+}
+
+func (a *reversibleAction) Undo() (string, any) {
+	return "fake", fakeParameters{Targets: a.parameters.Targets, Steps: a.parameters.Reverse}
 }
 
 type fakeAction struct {

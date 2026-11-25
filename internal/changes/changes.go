@@ -86,6 +86,9 @@ type Preview struct {
 	Access   bool
 	Steps    []PlannedStep
 
+	// Undoes names the change this one undoes, or is zero.
+	Undoes int64
+
 	// ApprovalReasons says why the change needs approval; none means it
 	// can start on its own.
 	ApprovalReasons []string
@@ -102,6 +105,11 @@ type PlannedStep struct {
 // as a change that a person asked for. A preview that never runs locks and
 // reserves nothing.
 func (e *Engine) Preview(ctx context.Context, requestedBy int64, kind string, parameters any) (Preview, error) {
+	return e.preview(ctx, requestedBy, kind, parameters, 0)
+}
+
+// preview records a change, which undoes another when undoes is not zero.
+func (e *Engine) preview(ctx context.Context, requestedBy int64, kind string, parameters any, undoes int64) (Preview, error) {
 	encoded, err := json.Marshal(parameters)
 	if err != nil {
 		return Preview{}, fmt.Errorf("encode the parameters: %w", err)
@@ -112,13 +120,13 @@ func (e *Engine) Preview(ctx context.Context, requestedBy int64, kind string, pa
 	}
 	planned := describe(steps)
 
-	preview := Preview{Targets: action.Targets(), Access: action.Access(), Steps: planned}
+	preview := Preview{Targets: action.Targets(), Access: action.Access(), Steps: planned, Undoes: undoes}
 	preview.ApprovalReasons = approvalReasons(preview.Access, preview.Targets, planned)
 	err = pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO history.changes (requested_by, action, parameters, targets, access)
-			VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-			requestedBy, kind, encoded, preview.Targets, preview.Access).Scan(&preview.ChangeID); err != nil {
+			INSERT INTO history.changes (requested_by, action, parameters, targets, access, undoes)
+			VALUES ($1, $2, $3, $4, $5, NULLIF($6, 0)) RETURNING id`,
+			requestedBy, kind, encoded, preview.Targets, preview.Access, undoes).Scan(&preview.ChangeID); err != nil {
 			return err
 		}
 		for _, s := range planned {

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
@@ -120,6 +122,14 @@ func TestLabConnectAMachine(t *testing.T) {
 // labConnect connects the real lab-1 and returns it.
 func labConnect(t *testing.T) (*Service, Machine) {
 	t.Helper()
+	svc, _, _, m := labConnectWithEngine(t)
+	return svc, m
+}
+
+// labConnectWithEngine connects the real lab-1 and returns it, with the
+// engine and the admin who approves.
+func labConnectWithEngine(t *testing.T) (*Service, *changes.Engine, int64, Machine) {
+	t.Helper()
 	svc, engine, grace, given := labFixture(t)
 	ctx := t.Context()
 	handle, err := svc.GiveCredentials(ctx, given)
@@ -140,7 +150,7 @@ func labConnect(t *testing.T) (*Service, Machine) {
 	if err != nil {
 		t.Fatalf("find the machine: %v", err)
 	}
-	return svc, m
+	return svc, engine, grace, m
 }
 
 // virsh runs a libvirt command on the lab.
@@ -213,5 +223,84 @@ func TestLabObserveAMachineStopAndStartAgain(t *testing.T) {
 	rows.Close()
 	if strings.Join(events, ",") != "lost,regained" {
 		t.Errorf("the history holds %v, want the machine lost, then regained", events)
+	}
+}
+
+// labRun previews a change, approves it when it needs approval, starts it,
+// and logs its report.
+func labRun(t *testing.T, engine *changes.Engine, grace int64, preview func() (changes.Preview, error)) changes.Report {
+	t.Helper()
+	ctx := t.Context()
+	p, err := preview()
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if len(p.ApprovalReasons) > 0 {
+		if err := engine.Approve(ctx, p.ChangeID, grace, "123456", "the lab"); err != nil {
+			t.Fatalf("approve: %v", err)
+		}
+	}
+	report, err := engine.Start(ctx, p.ChangeID, grace)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	for _, s := range report.Steps {
+		t.Logf("report: %s: %s %s", s.Name, s.Result, s.Reason)
+	}
+	if report.State != changes.Succeeded {
+		t.Fatalf("the change %s", report.State)
+	}
+	return report
+}
+
+func TestLabAdoptChangeTheTimeZoneAndUndo(t *testing.T) {
+	svc, engine, grace, m := labConnectWithEngine(t)
+	ctx := t.Context()
+
+	emergency, emergencyKey := newSSHKey(t)
+	keyLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(emergency.PublicKey()))) + " lab-emergency"
+	labRun(t, engine, grace, func() (changes.Preview, error) {
+		return engine.Preview(ctx, grace, EmergencyKeysKind, EmergencyKeysParameters{Keys: []string{keyLine}})
+	})
+	labRun(t, engine, grace, func() (changes.Preview, error) {
+		return engine.Preview(ctx, grace, AdoptKind, MachineParameters{Machine: m.ID})
+	})
+	if adopted, _ := svc.Machine(ctx, m.ID); adopted.State != Adopted {
+		t.Fatalf("the machine is %s, want it adopted", adopted.State)
+	}
+
+	// The company signs in with its emergency key, with administrator rights.
+	session, err := (sshconn.Client{}).Dial(ctx, labAddress, EmergencyAccount, sshconn.Auth{PrivateKey: emergencyKey}, nil)
+	if err != nil {
+		t.Fatalf("sign in as emergency: %v", err)
+	}
+	if out, err := session.Run(ctx, "id -un && sudo -n true && echo sudo", nil); err != nil || string(out) != "emergency\nsudo\n" {
+		t.Errorf("as emergency: %q, %v; want emergency with sudo", out, err)
+	}
+	_ = session.Close()
+
+	zoneOnMachine := func() string {
+		out, err := svc.runAsLanvoy(ctx, m, "timedatectl show --property=Timezone --value", nil)
+		if err != nil {
+			t.Fatalf("read the time zone: %v", err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	params, err := svc.TimeZoneParameters(ctx, m.ID, "Europe/Bucharest")
+	if err != nil {
+		t.Fatalf("parameters: %v", err)
+	}
+	changed := labRun(t, engine, grace, func() (changes.Preview, error) {
+		return engine.Preview(ctx, grace, TimeZoneKind, params)
+	})
+	if zone := zoneOnMachine(); zone != "Europe/Bucharest" {
+		t.Errorf("the machine's time zone is %s, want Europe/Bucharest", zone)
+	}
+
+	labRun(t, engine, grace, func() (changes.Preview, error) {
+		return engine.Undo(ctx, changed.ChangeID, grace)
+	})
+	if zone := zoneOnMachine(); zone != params.From {
+		t.Errorf("after the undo the machine's time zone is %s, want %s back", zone, params.From)
 	}
 }
