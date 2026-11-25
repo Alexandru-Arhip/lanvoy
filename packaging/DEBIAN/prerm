@@ -1,0 +1,15 @@
+#!/bin/sh
+# Stops Lanvoy before its files change, so the old binary never runs on a
+# newer record.
+set -eu
+
+if [ -d /run/systemd/system ]; then
+	case "$1" in
+	remove)
+		systemctl disable --now lanvoy.service
+		;;
+	upgrade | deconfigure | failed-upgrade)
+		systemctl stop lanvoy.service
+		;;
+	esac
+fi

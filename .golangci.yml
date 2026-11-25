@@ -1,9 +1,10 @@
 version: "2"
 
 run:
-  # Step 1 builds; go vet checks the build without the tag.
+  # Step 1 builds, and the lab tests; go vet checks the build without them.
   build-tags:
     - dev
+    - lab
 
 linters:
   # errcheck, govet, ineffassign, staticcheck and unused.
@@ -20,11 +21,11 @@ linters:
     - sqlclosecheck # Database rows and statements are closed.
   exclusions:
     rules:
-      # Tests read files from their own temporary folders and send fake
-      # passwords.
+      # Tests read files from their own temporary folders, send fake
+      # passwords, and the lab tests run commands on the lab machines.
       - path: _test\.go
         linters: [gosec]
-        text: "G304|G117"
+        text: "G304|G117|G204|G702"
   settings:
     misspell:
       locale: US

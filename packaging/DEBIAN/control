@@ -1,0 +1,14 @@
+Package: lanvoy
+Version: {{version}}
+Architecture: amd64
+Maintainer: Alexandru Arhip <187872220+Alexandru-Arhip@users.noreply.github.com>
+Depends: postgresql-17, systemd
+Section: admin
+Priority: optional
+Homepage: https://github.com/Alexandru-Arhip/lanvoy
+Description: Infrastructure management for on-premise companies
+ Lanvoy operates a company's machines, Kubernetes clusters and storage from
+ one place: it previews every change, asks for approval where the company's
+ rules require it, and keeps the history of everything that happened.
+ .
+ This package runs Lanvoy as a systemd service on Debian's PostgreSQL.

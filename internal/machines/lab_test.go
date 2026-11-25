@@ -198,7 +198,8 @@ func TestLabObserveAMachineStopAndStartAgain(t *testing.T) {
 	stopped := time.Now()
 	virsh(t, "destroy", "lanvoy-lab-1")
 	t.Cleanup(func() {
-		cmd := exec.Command("virsh", "--connect", "qemu:///system", "start", "lanvoy-lab-1")
+		// The test's own context has ended by now.
+		cmd := exec.CommandContext(context.Background(), "virsh", "--connect", "qemu:///system", "start", "lanvoy-lab-1")
 		_ = cmd.Run() // Already running when the test got that far.
 	})
 	waitFor(t, svc, m.ID, false, 3*time.Minute)

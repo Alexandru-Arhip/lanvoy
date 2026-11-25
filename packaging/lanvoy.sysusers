@@ -1,0 +1,2 @@
+# The system user the Lanvoy service runs as.
+u lanvoy - "Lanvoy" /var/lib/lanvoy

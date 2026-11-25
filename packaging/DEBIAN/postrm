@@ -1,0 +1,19 @@
+#!/bin/sh
+# Removing Lanvoy keeps its record and settings; purging it deletes them, with
+# its database and roles.
+set -eu
+
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload
+fi
+
+if [ "$1" = purge ]; then
+	rm -rf /etc/lanvoy /var/lib/lanvoy
+	if command -v psql >/dev/null && runuser -u postgres -- psql --quiet --no-psqlrc --dbname postgres -c 'SELECT' >/dev/null 2>&1; then
+		runuser -u postgres -- psql --quiet --no-psqlrc --set ON_ERROR_STOP=1 --dbname postgres <<'SQL'
+DROP DATABASE IF EXISTS lanvoy WITH (FORCE);
+DROP ROLE IF EXISTS lanvoy;
+DROP ROLE IF EXISTS lanvoy_owner;
+SQL
+	fi
+fi

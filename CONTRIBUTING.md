@@ -4,23 +4,24 @@
 
 Building Lanvoy needs Go 1.27.4 or later and Node.js 26, the version in `.nvmrc`. The tests also need Docker, which runs their PostgreSQL. The Makefile runs the common tasks:
 
-| Command             | Purpose                                                                       |
-| ------------------- | ----------------------------------------------------------------------------- |
-| `make fmt`          | Formats the Go code and the interface                                         |
-| `make lint`         | Verifies formatting, lints, checks types and finds known vulnerabilities      |
-| `make test`         | Runs the tests                                                                |
-| `make build`        | Builds the interface and `bin/lanvoy` with it built in                        |
-| `make check`        | Does what GitHub Actions verifies on each pull request                        |
-| `make generate`     | Generates the API's Go and TypeScript code from `api/openapi.yaml`            |
-| `make serve`        | Runs Lanvoy on https://127.0.0.1:8443 with the development database           |
-| `make web-dev`      | Runs the interface from source on https://localhost:5173, beside `make serve` |
-| `make db-up`        | Starts PostgreSQL for development and the tests, with its data in memory      |
-| `make db-down`      | Stops PostgreSQL and discards its data                                        |
-| `make create-admin` | Creates the first admin in the development database                           |
-| `make lab-up`       | Creates the two lab machines in libvirt                                       |
-| `make lab-down`     | Destroys the lab machines; the verified image stays                           |
-| `make lab-test`     | Proves the SSH connector on the lab machines, which `lab-up` creates          |
-| `make lab-e2e`      | Walks the walking skeleton in a browser on the lab, with Playwright           |
+| Command             | Purpose                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------ |
+| `make fmt`          | Formats the Go code and the interface                                                |
+| `make lint`         | Verifies formatting, lints, checks types and finds known vulnerabilities             |
+| `make test`         | Runs the tests                                                                       |
+| `make build`        | Builds the interface and `bin/lanvoy` with it built in                               |
+| `make package`      | Builds the Debian package of `bin/lanvoy`, in `bin/`                                 |
+| `make check`        | Does what GitHub Actions verifies on each pull request                               |
+| `make generate`     | Generates the API's Go and TypeScript code from `api/openapi.yaml`                   |
+| `make serve`        | Runs Lanvoy on https://127.0.0.1:8443 with the development database                  |
+| `make web-dev`      | Runs the interface from source on https://localhost:5173, beside `make serve`        |
+| `make db-up`        | Starts PostgreSQL for development and the tests, with its data in memory             |
+| `make db-down`      | Stops PostgreSQL and discards its data                                               |
+| `make create-admin` | Creates the first admin in the development database                                  |
+| `make lab-up`       | Creates the two lab machines in libvirt                                              |
+| `make lab-down`     | Destroys the lab machines; the verified image stays                                  |
+| `make lab-test`     | Proves the SSH connector and the package on the lab machines, which `lab-up` creates |
+| `make lab-e2e`      | Walks the walking skeleton in a browser on the lab, with Playwright                  |
 
 golangci-lint and govulncheck are pinned in `tools/go.mod`, the interface's tools in `web/package-lock.json`.
 
@@ -38,6 +39,8 @@ The command line takes its settings from the environment:
 
 The interface is built into the binary with the `webui` build tag, so `make build` and `make serve` build it first; a binary without it answers its pages with a note. `api/openapi.yaml` describes the API. The Go types and server, and the interface's types, are generated from it; edit the description, then run `make generate`. A development build makes a self-signed certificate in `.dev/tls/` the first time it serves.
 
+`packaging/` holds the Debian package: its control file, maintainer scripts, systemd service and default settings, which `make package` assembles around `bin/lanvoy` with `dpkg-deb`. The package runs Lanvoy as the system user `lanvoy` on Debian's PostgreSQL, reached over its local socket without a password, and brings the record up to date at every upgrade. Its settings live in `/etc/lanvoy/lanvoy.env`, which the `lanvoy` command reads too, so `sudo -u lanvoy lanvoy create-admin` creates the first admin on an installed machine. Its version, `0.1.0~dev.<commit time>.<commit>`, rises with every commit, so a newer build always upgrades an older one.
+
 ## Lab
 
 The lab is two Debian 13 machines in libvirt on the developer's own computer, made from Debian's official cloud image the same way every time. It needs libvirt with KVM, membership in the `libvirt` group and `genisoimage`; nothing runs with sudo.
@@ -49,7 +52,7 @@ The lab is two Debian 13 machines in libvirt on the developer's own computer, ma
 
 Each machine starts as the image is, with nothing installed or upgraded, and a new system UUID each time it is created. Its `debian` user, with sudo and the lab's SSH key in `.dev/`, holds the credentials given to Lanvoy when it connects the machine. The storage pool `lanvoy-lab` keeps the verified image between runs; `lab/network.xml` names the machines.
 
-`make lab-test` runs the tests tagged `lab` against the real machines, through real SSH. `make lab-e2e` builds Lanvoy with its interface, serves it with a fresh database on port 8444, and walks the walking skeleton's done condition in Chromium; Playwright downloads Chromium once. CI has no KVM, so they run on the developer's computer; each pull request that changes the SSH connector reports their result.
+`make lab-test` runs the tests tagged `lab` against the real machines, through real SSH: the connector's on lab-1, and the package's on lab-2, which installs it, signs in over HTTPS, upgrades it, signs in again and purges it. `make lab-e2e` builds Lanvoy with its interface, serves it with a fresh database on port 8444, and walks the walking skeleton's done condition in Chromium; Playwright downloads Chromium once. CI has no KVM, so they run on the developer's computer; each pull request that changes the SSH connector or the package reports their result.
 
 ## Branches
 
