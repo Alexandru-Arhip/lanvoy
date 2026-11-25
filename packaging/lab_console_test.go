@@ -4,12 +4,19 @@ package packaging
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base32"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -285,4 +292,89 @@ func servedFingerprint(t *testing.T) string {
 		pairs[i] = fmt.Sprintf("%02X", b)
 	}
 	return strings.Join(pairs, ":")
+}
+
+// companyCertificate is a certificate from a test authority, as a company's
+// own authority issues one.
+type companyCertificate struct {
+	chain       string // The certificate, then the authority's.
+	key         string
+	fingerprint string
+}
+
+func newCompanyCertificate(t *testing.T, address string) companyCertificate {
+	t.Helper()
+	now := time.Now()
+	authorityKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	authority := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Example Company Authority"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	authorityDER, err := x509.CreateCertificate(rand.Reader, authority, authority, &authorityKey.PublicKey, authorityKey)
+	if err != nil {
+		t.Fatalf("make the authority: %v", err)
+	}
+	leafKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: address},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
+		IPAddresses: []net.IP{net.ParseIP(address)},
+		KeyUsage:    x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, authority, &leafKey.PublicKey, authorityKey)
+	if err != nil {
+		t.Fatalf("make the certificate: %v", err)
+	}
+	keyDER, _ := x509.MarshalPKCS8PrivateKey(leafKey)
+	sum := sha256.Sum256(leafDER)
+	pairs := make([]string, len(sum))
+	for i, b := range sum {
+		pairs[i] = fmt.Sprintf("%02X", b)
+	}
+	return companyCertificate{
+		chain: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})) +
+			string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: authorityDER})),
+		key:         string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})),
+		fingerprint: strings.Join(pairs, ":"),
+	}
+}
+
+// withKey returns the body that gives the certificate with key.
+func (c companyCertificate) withKey(t *testing.T, key string) []byte {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"certificate": c.chain, "key": key})
+	return body
+}
+
+// runChange previews a change with a request, approves it as one's own with
+// a fresh code, starts it, waits until it succeeds, and returns its id.
+func (a *admin) runChange(t *testing.T, method, path string, body []byte) int64 {
+	t.Helper()
+	status, out := a.do(t, method, path, body)
+	if status != http.StatusCreated {
+		t.Fatalf("%s %s: %d %s", method, path, status, out)
+	}
+	var preview struct{ Change int64 }
+	_ = json.Unmarshal(out, &preview)
+	change := fmt.Sprintf("/changes/%d", preview.Change)
+	approval, _ := json.Marshal(map[string]string{"code": a.code(), "reason": "the lab"})
+	if status, out := a.do(t, http.MethodPost, change+"/approval", approval); status != http.StatusNoContent {
+		t.Fatalf("approve %s: %d %s", change, status, out)
+	}
+	if status, out := a.do(t, http.MethodPost, change+"/start", nil); status != http.StatusAccepted {
+		t.Fatalf("start %s: %d %s", change, status, out)
+	}
+	deadline := time.Now().Add(time.Minute)
+	for {
+		var report struct{ State string }
+		a.get(t, change, &report)
+		if report.State == "succeeded" {
+			return preview.Change
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is %s after a minute, want succeeded", change, report.State)
+		}
+		time.Sleep(time.Second)
+	}
 }

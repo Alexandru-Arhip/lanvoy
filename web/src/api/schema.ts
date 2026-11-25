@@ -51,6 +51,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The certificate Lanvoy serves */
+        get: operations["getCertificate"];
+        put?: never;
+        /**
+         * Preview replacing the certificate
+         * @description Only admins may. Lanvoy checks that the key belongs to the
+         *     certificate, that the certificate is valid now and names the address
+         *     Lanvoy is open at, keeps the key encrypted, and previews the access
+         *     change that serves the certificate.
+         */
+        post: operations["previewCertificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/credentials": {
         parameters: {
             query?: never;
@@ -355,6 +379,23 @@ export interface components {
             startedAt: string;
             /** @description The recoveries the person is yet to be shown, oldest first. */
             notices: components["schemas"]["Notice"][];
+        };
+        Certificate: {
+            /** @description The SHA-256 fingerprint, as browsers show it. */
+            fingerprint: string;
+            /** @description The host names and addresses it holds. */
+            names: string[];
+            issuer: string;
+            /** Format: date-time */
+            notBefore: string;
+            /** Format: date-time */
+            notAfter: string;
+        };
+        NewCertificate: {
+            /** @description The certificate, then its intermediates, in PEM. */
+            certificate: string;
+            /** @description The certificate's private key, in PEM; Lanvoy never sends it back. */
+            key: string;
         };
         /**
          * @description A recovery at the Lanvoy machine's console, with the recovery key:
@@ -686,6 +727,48 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The certificate, without its key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Certificate"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCertificate"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     giveCredentials: {

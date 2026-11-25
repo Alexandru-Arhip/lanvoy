@@ -34,10 +34,10 @@ The command line takes its settings from the environment:
 | `LANVOY_DATABASE_URL`               | The database URL of the core's own role, `lanvoy`    |
 | `LANVOY_MIGRATION_DATABASE_URL`     | The database URL that migrations use, as a superuser |
 | `LANVOY_DEV_KEY_FILE`               | The data key file of a development build             |
-| `LANVOY_TLS_CERT`, `LANVOY_TLS_KEY` | The certificate Lanvoy serves, and its key           |
+| `LANVOY_TLS_CERT`, `LANVOY_TLS_KEY` | A development build's certificate and its key        |
 | `LANVOY_LISTEN`                     | The address it serves on; 127.0.0.1:8443 by default  |
 
-The interface is built into the binary with the `webui` build tag, so `make build` and `make serve` build it first; a binary without it answers its pages with a note. `api/openapi.yaml` describes the API. The Go types and server, and the interface's types, are generated from it; edit the description, then run `make generate`. Lanvoy makes a self-signed certificate the first time it serves without one, in `.dev/tls/` during development.
+The interface is built into the binary with the `webui` build tag, so `make build` and `make serve` build it first; a binary without it answers its pages with a note. `api/openapi.yaml` describes the API. The Go types and server, and the interface's types, are generated from it; edit the description, then run `make generate`. A development build makes a self-signed certificate in `.dev/tls/` the first time it serves, and serves it while the record holds none. The Lanvoy machine keeps its certificate in the record, its key encrypted with the data key: setup makes one, and an admin can replace it from the interface.
 
 `packaging/` holds the Debian package: its control file, maintainer scripts, systemd service and default settings, which `make package` assembles around a release build with `dpkg-deb`. The package runs Lanvoy as the system user `lanvoy` on Debian's PostgreSQL, reached over its local socket without a password, and brings the record up to date at every upgrade. It installs only on a machine with a TPM 2.0 and seals a new data key to that TPM, bound to no boot state yet ([#64](https://github.com/Alexandru-Arhip/lanvoy/issues/64)); systemd unseals the key for the service alone. Its settings live in `/etc/lanvoy/lanvoy.env`, which the `lanvoy` command reads too.
 
@@ -56,7 +56,7 @@ The lab is two Debian 13 machines in libvirt on the developer's own computer, ma
 
 Each machine starts as the image is, with nothing installed or upgraded, and a new system UUID each time it is created. Its `debian` user, with sudo and the lab's SSH key in `.dev/`, holds the credentials given to Lanvoy when it connects the machine. The storage pool `lanvoy-lab` keeps the verified image between runs; `lab/network.xml` names the machines.
 
-`make lab-test` runs the tests tagged `lab` against the real machines, through real SSH: the connector's on lab-1, and the package's on lab-2, which installs it, signs in over HTTPS, restarts the machine, upgrades the package, boots the disk with a new TPM and then with none, and purges it. `make lab-e2e` builds Lanvoy with its interface, serves it with a fresh database on port 8444, and walks the walking skeleton's done condition in Chromium; Playwright downloads Chromium once. CI has no KVM, so they run on the developer's computer; each pull request that changes the SSH connector or the package reports their result.
+`make lab-test` runs the tests tagged `lab` against the real machines, through real SSH: the connector's on lab-1, and the package's on lab-2, which installs it, sets it up at its console, replaces its certificate, signs in over HTTPS, restarts the machine, upgrades the package, boots the disk with a new TPM and then with none, and purges it. `make lab-e2e` builds Lanvoy with its interface, serves it with a fresh database on port 8444, and walks the walking skeleton's done condition in Chromium; Playwright downloads Chromium once. CI has no KVM, so they run on the developer's computer; each pull request that changes the SSH connector or the package reports their result.
 
 ## Branches
 

@@ -1,25 +1,40 @@
+//go:build dev
+
 package main
 
 import (
-	"crypto/sha256"
+	"context"
 	"crypto/tls"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/tlscert"
 )
 
-// certificate loads the certificate Lanvoy serves. When both files are
-// missing, it makes a self-signed one, until the Lanvoy machine's setup at its
-// console makes the certificate or takes the company's own.
-func certificate(certFile, keyFile string, warn io.Writer) (tls.Certificate, error) {
+// loadCertificate serves the certificate in the record or, while it holds
+// none, a development build's own, from its files.
+func loadCertificate(ctx context.Context, certs *certificate.Service, getenv func(string) string, warn io.Writer) error {
+	err := certs.Load(ctx)
+	if !errors.Is(err, certificate.ErrNoCertificate) {
+		return err
+	}
+	cert, err := certificateFiles(getenv(certVariable), getenv(tlsKeyVariable), warn)
+	if err != nil {
+		return err
+	}
+	certs.UseUntilSet(cert)
+	return certs.Load(ctx)
+}
+
+// certificateFiles loads a development build's certificate. When both files
+// are missing, it makes a self-signed one for this computer.
+func certificateFiles(certFile, keyFile string, warn io.Writer) (tls.Certificate, error) {
 	if certFile == "" || keyFile == "" {
 		return tls.Certificate{}, fmt.Errorf("%s and %s must both be set", certVariable, tlsKeyVariable)
 	}
@@ -48,23 +63,4 @@ func makeCertificate(certFile, keyFile string, hosts []string) error {
 		return err
 	}
 	return os.WriteFile(certFile, certPEM, 0o644) //nolint:gosec // A certificate is public.
-}
-
-// fingerprint returns the SHA-256 fingerprint of the certificate in certFile,
-// written as browsers show it: pairs of hexadecimal digits, with colons.
-func fingerprint(certFile string) (string, error) {
-	data, err := os.ReadFile(certFile) //nolint:gosec // The path is the operator's own setting.
-	if err != nil {
-		return "", fmt.Errorf("read the certificate: %w", err)
-	}
-	block, _ := pem.Decode(data)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return "", fmt.Errorf("%s holds no certificate", certFile)
-	}
-	sum := sha256.Sum256(block.Bytes)
-	pairs := make([]string, len(sum))
-	for i, b := range sum {
-		pairs[i] = fmt.Sprintf("%02X", b)
-	}
-	return strings.Join(pairs, ":"), nil
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/recovery"
 )
 
@@ -49,14 +50,9 @@ func consoleCommand(ctx context.Context, getenv func(string) string, t *terminal
 		pool:     pool,
 		access:   access.New(pool, box),
 		dataKey:  key,
-		certFile: getenv(certVariable),
-		keyFile:  getenv(tlsKeyVariable),
 		listen:   getenv(listenVariable),
 		stateDir: getenv(stateDirectoryVariable),
 		pause:    2 * time.Second,
-	}
-	if c.certFile == "" || c.keyFile == "" {
-		return fmt.Errorf("%s and %s must both be set", certVariable, tlsKeyVariable)
 	}
 	return c.run(ctx)
 }
@@ -69,8 +65,6 @@ type console struct {
 	pool     *pgxpool.Pool
 	access   *access.Service
 	dataKey  []byte
-	certFile string
-	keyFile  string
 	listen   string
 	stateDir string
 	pause    time.Duration // Between a round that failed and the next.
@@ -105,7 +99,7 @@ func (c *console) round(ctx context.Context) error {
 	if err := c.markSetUp(); err != nil {
 		return err
 	}
-	if err := c.showAddress(); err != nil {
+	if err := c.showAddress(ctx); err != nil {
 		return err
 	}
 	if _, err := c.t.readLine(); err != nil {
@@ -115,8 +109,9 @@ func (c *console) round(ctx context.Context) error {
 }
 
 // setUp shows the recovery key once, makes the certificate, and creates the
-// first admin, which saves the recovery key too: setup is done only when
-// both are saved, so a setup cut short starts again from the beginning.
+// first admin, which saves the recovery key and the certificate too: setup
+// is done only when all three are saved, so a setup cut short starts again
+// from the beginning.
 func (c *console) setUp(ctx context.Context) error {
 	key, err := recovery.NewKey(c.dataKey)
 	if err != nil {
@@ -148,8 +143,9 @@ func (c *console) setUp(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := makeCertificate(c.certFile, c.keyFile, hosts); err != nil {
-		return fmt.Errorf("make the certificate: %w", err)
+	cert, err := certificate.Generate(hosts, time.Now())
+	if err != nil {
+		return err
 	}
 
 	c.t.show("2. The first admin\n\n")
@@ -162,7 +158,7 @@ func (c *console) setUp(ctx context.Context) error {
 		return err
 	}
 	if err := confirmAuthenticator(c.t, admin, func(code string) error {
-		return c.access.FinishSetup(ctx, admin, code, key)
+		return c.access.FinishSetup(ctx, admin, code, key, cert)
 	}); err != nil {
 		return err
 	}
@@ -188,11 +184,12 @@ func (c *console) markSetUp() error {
 
 // showAddress shows where to open Lanvoy, and the certificate's fingerprint
 // to check the browser against.
-func (c *console) showAddress() error {
-	fp, err := fingerprint(c.certFile)
+func (c *console) showAddress(ctx context.Context) error {
+	served, err := certificate.Served(ctx, c.pool)
 	if err != nil {
 		return err
 	}
+	fp := served.Fingerprint
 	addresses, err := machineAddresses()
 	if err != nil {
 		return err

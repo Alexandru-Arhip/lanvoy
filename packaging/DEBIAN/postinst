@@ -12,7 +12,7 @@ systemd-sysusers lanvoy.conf
 install -d -o root -g lanvoy -m 0750 /etc/lanvoy
 chgrp lanvoy /etc/lanvoy/lanvoy.env
 chmod 0640 /etc/lanvoy/lanvoy.env
-install -d -o lanvoy -g lanvoy -m 0700 /etc/lanvoy/tls /var/lib/lanvoy
+install -d -o lanvoy -g lanvoy -m 0700 /var/lib/lanvoy
 
 # The data key, sealed to this machine's TPM alone and to no boot state
 # (design/concepts/security.md), made once and kept across upgrades. Only

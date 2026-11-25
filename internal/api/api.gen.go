@@ -209,6 +209,18 @@ type ApprovalRequest struct {
 	Reason *string `json:"reason,omitempty"`
 }
 
+// Certificate defines model for Certificate.
+type Certificate struct {
+	// Fingerprint The SHA-256 fingerprint, as browsers show it.
+	Fingerprint string `json:"fingerprint"`
+	Issuer      string `json:"issuer"`
+
+	// Names The host names and addresses it holds.
+	Names     []string  `json:"names"`
+	NotAfter  time.Time `json:"notAfter"`
+	NotBefore time.Time `json:"notBefore"`
+}
+
 // ChangeRun defines model for ChangeRun.
 type ChangeRun struct {
 	Attempt   int       `json:"attempt"`
@@ -298,6 +310,15 @@ type Machine struct {
 
 // MachineState defines model for Machine.State.
 type MachineState string
+
+// NewCertificate defines model for NewCertificate.
+type NewCertificate struct {
+	// Certificate The certificate, then its intermediates, in PEM.
+	Certificate string `json:"certificate"`
+
+	// Key The certificate's private key, in PEM; Lanvoy never sends it back.
+	Key string `json:"key"`
+}
 
 // Notice A recovery at the Lanvoy machine's console, with the recovery key:
 // an admin's access restored, or a new admin created.
@@ -441,6 +462,9 @@ type ListHistoryParams struct {
 	Offset *int       `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// PreviewCertificateJSONRequestBody defines body for PreviewCertificate for application/json ContentType.
+type PreviewCertificateJSONRequestBody = NewCertificate
+
 // ApproveChangeJSONRequestBody defines body for ApproveChange for application/json ContentType.
 type ApproveChangeJSONRequestBody = ApprovalRequest
 
@@ -461,6 +485,12 @@ type SignInJSONRequestBody = SignIn
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetCertificate The certificate Lanvoy serves
+	// (GET /certificate)
+	GetCertificate(w http.ResponseWriter, r *http.Request)
+	// PreviewCertificate Preview replacing the certificate
+	// (POST /certificate)
+	PreviewCertificate(w http.ResponseWriter, r *http.Request)
 	// GetChange A change's report
 	// (GET /changes/{change})
 	GetChange(w http.ResponseWriter, r *http.Request, change ChangeID)
@@ -525,6 +555,34 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetCertificate operation middleware
+func (siw *ServerInterfaceWrapper) GetCertificate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCertificate(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewCertificate operation middleware
+func (siw *ServerInterfaceWrapper) PreviewCertificate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewCertificate(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetChange operation middleware
 func (siw *ServerInterfaceWrapper) GetChange(w http.ResponseWriter, r *http.Request) {
@@ -1094,6 +1152,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/session", wrapper.GetSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/session", wrapper.SignIn)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/session/notices/{notice}", wrapper.DismissNotice)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/certificate", wrapper.GetCertificate)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/certificate", wrapper.PreviewCertificate)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/credentials", wrapper.GiveCredentials)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines", wrapper.ListMachines)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect", wrapper.PreviewConnect)
@@ -1134,6 +1194,133 @@ type TooManyAttemptsJSONResponse struct {
 type UnauthorizedJSONResponse Error
 
 type UnprocessableJSONResponse Error
+
+type GetCertificateRequestObject struct {
+}
+
+type GetCertificateResponseObject interface {
+	VisitGetCertificateResponse(w http.ResponseWriter) error
+}
+
+type GetCertificate200JSONResponse Certificate
+
+func (response GetCertificate200JSONResponse) VisitGetCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCertificate401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetCertificate401JSONResponse) VisitGetCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCertificate404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetCertificate404JSONResponse) VisitGetCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCertificateRequestObject struct {
+	Body *PreviewCertificateJSONRequestBody
+}
+
+type PreviewCertificateResponseObject interface {
+	VisitPreviewCertificateResponse(w http.ResponseWriter) error
+}
+
+type PreviewCertificate201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewCertificate201JSONResponse) VisitPreviewCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCertificate400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewCertificate400JSONResponse) VisitPreviewCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCertificate401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewCertificate401JSONResponse) VisitPreviewCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCertificate403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewCertificate403JSONResponse) VisitPreviewCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCertificate422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewCertificate422JSONResponse) VisitPreviewCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type GetChangeRequestObject struct {
 	Change ChangeID `json:"change"`
@@ -2115,6 +2302,12 @@ func (response DismissNotice404JSONResponse) VisitDismissNoticeResponse(w http.R
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// GetCertificate The certificate Lanvoy serves
+	// (GET /certificate)
+	GetCertificate(ctx context.Context, request GetCertificateRequestObject) (GetCertificateResponseObject, error)
+	// PreviewCertificate Preview replacing the certificate
+	// (POST /certificate)
+	PreviewCertificate(ctx context.Context, request PreviewCertificateRequestObject) (PreviewCertificateResponseObject, error)
 	// GetChange A change's report
 	// (GET /changes/{change})
 	GetChange(ctx context.Context, request GetChangeRequestObject) (GetChangeResponseObject, error)
@@ -2211,6 +2404,61 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// GetCertificate operation middleware
+func (sh *strictHandler) GetCertificate(w http.ResponseWriter, r *http.Request) {
+	var request GetCertificateRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetCertificate(ctx, request.(GetCertificateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCertificate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCertificateResponseObject); ok {
+		if err := validResponse.VisitGetCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewCertificate operation middleware
+func (sh *strictHandler) PreviewCertificate(w http.ResponseWriter, r *http.Request) {
+	var request PreviewCertificateRequestObject
+
+	var body PreviewCertificateJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewCertificate(ctx, request.(PreviewCertificateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewCertificate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewCertificateResponseObject); ok {
+		if err := validResponse.VisitPreviewCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // GetChange operation middleware

@@ -32,9 +32,10 @@ const (
 )
 
 // TestLabPackage installs the package on a fresh Debian 13 machine with a TPM,
-// sets it up at its console, restarts the machine, upgrades the package,
-// recovers access with the recovery key, moves the disk to a machine with
-// another TPM and then to one without, and purges the package.
+// sets it up at its console, replaces its certificate, restarts the machine,
+// upgrades the package, recovers access with the recovery key, moves the disk
+// to a machine with another TPM and then to one without, and purges the
+// package.
 func TestLabPackage(t *testing.T) {
 	first := os.Getenv("LANVOY_PACKAGE")
 	if first == "" {
@@ -73,12 +74,32 @@ func TestLabPackage(t *testing.T) {
 	}
 	grace.signIn(t)
 
-	// The TPM unseals the key after a restart, and the screen shows where to
-	// open Lanvoy.
+	// The company's certificate, refused with another key, then served once
+	// the access change is approved.
+	company := newCompanyCertificate(t, lab2)
+	if status, body := grace.do(t, http.MethodPost, "/certificate", company.withKey(t, newCompanyCertificate(t, lab2).key)); status != http.StatusUnprocessableEntity {
+		t.Errorf("a certificate with another's key: %d %s, want 422", status, body)
+	}
+	replacement := grace.runChange(t, http.MethodPost, "/certificate", company.withKey(t, company.key))
+	if served := servedFingerprint(t); served != company.fingerprint {
+		t.Errorf("after the replacement Lanvoy serves %s, want the company's %s", served, company.fingerprint)
+	}
+
+	// The TPM unseals the key after a restart, the screen shows where to open
+	// Lanvoy, and the company's certificate is still served.
 	m.restart()
 	waitForHTTPS(t)
 	m.waitForScreen("Open Lanvoy in a browser at:")
 	grace.signIn(t)
+	if served := servedFingerprint(t); served != company.fingerprint {
+		t.Errorf("after the restart Lanvoy serves %s, want the company's %s", served, company.fingerprint)
+	}
+
+	// Undoing the replacement serves setup's certificate again.
+	grace.runChange(t, http.MethodPost, fmt.Sprintf("/changes/%d/undo", replacement), nil)
+	if served := servedFingerprint(t); served != shownFingerprint {
+		t.Errorf("after the undo Lanvoy serves %s, want setup's %s", served, shownFingerprint)
+	}
 
 	// Upgrading keeps the record, the data key and the edited settings.
 	m.run("", "echo '# kept across upgrades' | sudo tee -a /etc/lanvoy/lanvoy.env >/dev/null")
@@ -138,6 +159,12 @@ func TestLabPackage(t *testing.T) {
 	if strings.Contains(strings.ToLower(dump), hex.EncodeToString(grace.secret)) ||
 		strings.Contains(dump, base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(grace.secret)) {
 		t.Error("the record holds the authenticator secret in the clear")
+	}
+	if strings.Contains(dump, "PRIVATE KEY") {
+		t.Error("the record holds a certificate's private key in the clear")
+	}
+	if left, _ := m.try("sudo find /etc/lanvoy /var/lib/lanvoy -name '*.pem'"); left != "" {
+		t.Errorf("the disk holds certificate files: %q", left)
 	}
 
 	// Without a TPM, Lanvoy does not start, and the package does not install.

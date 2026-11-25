@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/recovery"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
@@ -44,8 +45,6 @@ func newScreen(t *testing.T, db *recordtest.DB, dataKey []byte, dir string) *scr
 		pool:     db.Core,
 		access:   access.New(db.Core, box),
 		dataKey:  dataKey,
-		certFile: filepath.Join(dir, "tls", "cert.pem"),
-		keyFile:  filepath.Join(dir, "tls", "key.pem"),
 		listen:   ":443",
 		stateDir: dir,
 	}
@@ -148,10 +147,11 @@ func TestTheConsoleSetsTheMachineUp(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, setUpFile)); err != nil {
 		t.Errorf("the machine is not marked as set up: %v", err)
 	}
-	fp, err := fingerprint(filepath.Join(dir, "tls", "cert.pem"))
+	served, err := certificate.Served(t.Context(), db.Core)
 	if err != nil {
 		t.Fatalf("read the certificate: %v", err)
 	}
+	fp := served.Fingerprint
 	if !strings.Contains(shown, fp[:47]) || !strings.Contains(shown, fp[48:]) || !strings.Contains(shown, "https://") {
 		t.Errorf("the console shows no address or not the certificate's fingerprint %s:\n%s", fp, shown)
 	}
@@ -198,7 +198,11 @@ func setUpMachine(t *testing.T, db *recordtest.DB, dataKey []byte) string {
 	if err != nil {
 		t.Fatalf("start the first admin: %v", err)
 	}
-	if err := svc.FinishSetup(t.Context(), admin, totpCodeFromLink(t, admin.AuthenticatorURI()), key); err != nil {
+	cert, err := certificate.Generate([]string{"lab-2"}, time.Now())
+	if err != nil {
+		t.Fatalf("make the certificate: %v", err)
+	}
+	if err := svc.FinishSetup(t.Context(), admin, totpCodeFromLink(t, admin.AuthenticatorURI()), key, cert); err != nil {
 		t.Fatalf("finish setup: %v", err)
 	}
 	return key.Secret()
@@ -208,9 +212,6 @@ func TestTheConsoleRecoversAccessWithTheRecoveryKey(t *testing.T) {
 	t.Parallel()
 	db, key, dir := recordtest.New(t), newDataKey(), t.TempDir()
 	secret := setUpMachine(t, db, key)
-	if err := makeCertificate(filepath.Join(dir, "tls", "cert.pem"), filepath.Join(dir, "tls", "key.pem"), []string{"lanvoy"}); err != nil {
-		t.Fatalf("make the certificate: %v", err)
-	}
 	s := newScreen(t, db, key, dir)
 
 	// Another key is refused.

@@ -6,6 +6,7 @@ import (
 	"encoding/base32"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
@@ -90,14 +92,16 @@ func newFixture(t *testing.T) *fixture {
 	mach := machines.New(db.Core, box, sshconn.Client{})
 	mach.OnMachine(func(id int64) { broker.Publish(events.Event{Kind: events.Machine, ID: id}) })
 	release := make(chan struct{})
+	certs := certificate.New(db.Core, box)
 	kinds := mach.Kinds()
+	maps.Copy(kinds, certs.Kinds())
 	kinds[slowKind] = slowAction(release)
 	engine := changes.New(db.Core, acc, kinds)
 	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })
 	background, stop := context.WithCancel(context.WithoutCancel(t.Context()))
 
 	f := &fixture{clock: c, release: release, stop: stop, db: db, secret: secret}
-	f.server = New(Options{DB: db.Core, Access: acc, Machines: mach, Engine: engine, Events: broker, Background: background})
+	f.server = New(Options{DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Engine: engine, Events: broker, Background: background})
 	f.https = httptest.NewTLSServer(f.server.Handler())
 	t.Cleanup(func() {
 		f.https.Close()

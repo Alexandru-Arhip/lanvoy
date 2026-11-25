@@ -12,6 +12,7 @@ const stale: Record<Schemas["Event"]["kind"], string[]> = {
     "/machines",
     "/machines/{machine}",
     "/emergency-keys",
+    "/certificate",
   ],
 };
 
