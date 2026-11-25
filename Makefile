@@ -16,17 +16,21 @@ DEV_KEY_FILE      := .dev/data.key
 DEV_TLS_CERT      := .dev/tls/cert.pem
 DEV_TLS_KEY       := .dev/tls/key.pem
 
+# The end-to-end test's own database, made anew each run.
+E2E_DATABASE_URL  := postgres://lanvoy@127.0.0.1:5432/lanvoy_e2e?sslmode=disable
+E2E_MIGRATION_URL := postgres://postgres@127.0.0.1:5432/lanvoy_e2e?sslmode=disable
+
 # ShellCheck's official image, pinned by digest.
 SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build check clean generate serve db-up db-down create-admin lab-up lab-down lab-test \
+.PHONY: help fmt lint test build check clean generate serve web-dev db-up db-down create-admin lab-up lab-down lab-test lab-e2e \
 	go-check go-lint go-test go-build lab-lint \
 	web-check web-lint web-test web-build
 
 help: ## List the tasks
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 fmt: web/node_modules ## Format the Go code, the interface and the lab's script
 	$(TOOLS) golangci-lint fmt
@@ -37,7 +41,8 @@ lint: go-lint web-lint lab-lint ## Verify formatting, lint, check types and find
 
 test: go-test web-test ## Run the tests
 
-build: web-build go-build ## Build the interface and bin/lanvoy
+build: web-build ## Build the interface and bin/lanvoy with it built in
+	go build -trimpath -tags $(TAGS),webui -ldflags "-X main.version=$(VERSION)" -o bin/lanvoy ./cmd/lanvoy
 
 check: go-check web-check lab-lint ## Do what GitHub Actions verifies on each pull request
 
@@ -48,10 +53,13 @@ generate: web/node_modules ## Generate the API's Go and TypeScript code from api
 	$(TOOLS) oapi-codegen -config api/oapi-codegen.yaml api/openapi.yaml
 	$(NPM) run generate:api
 
-serve: db-up ## Run Lanvoy on https://127.0.0.1:8443 with the development database
+serve: db-up web-build ## Run Lanvoy on https://127.0.0.1:8443 with the development database
 	LANVOY_DATABASE_URL='$(DEV_DATABASE_URL)' LANVOY_DEV_KEY_FILE=$(DEV_KEY_FILE) \
 	LANVOY_TLS_CERT=$(DEV_TLS_CERT) LANVOY_TLS_KEY=$(DEV_TLS_KEY) \
-		go run -tags $(TAGS) ./cmd/lanvoy serve
+		go run -tags $(TAGS),webui ./cmd/lanvoy serve
+
+web-dev: web/node_modules ## Run the interface from source on https://localhost:5173, beside make serve
+	$(NPM) run dev
 
 db-up: $(DEV_KEY_FILE) ## Start PostgreSQL, with a migrated development database
 	docker compose up --detach --wait
@@ -74,6 +82,14 @@ lab-down: ## Destroy the lab machines; the verified image stays
 
 lab-test: db-up ## Prove the connector on the lab machines; run make lab-up first
 	go test -tags '$(TAGS) lab' -count=1 -timeout 20m -v -run '^TestLab' ./internal/machines/
+
+lab-e2e: db-up build ## Walk the done condition in a browser on the lab; run make lab-up first
+	echo "DROP DATABASE IF EXISTS lanvoy_e2e WITH (FORCE)" | docker compose exec -T postgres psql --quiet --username=postgres
+	echo "CREATE DATABASE lanvoy_e2e" | docker compose exec -T postgres psql --quiet --username=postgres
+	LANVOY_MIGRATION_DATABASE_URL='$(E2E_MIGRATION_URL)' bin/lanvoy migrate
+	cd web && npx playwright install chromium
+	cd web && LANVOY_DATABASE_URL='$(E2E_DATABASE_URL)' LANVOY_DEV_KEY_FILE=../$(DEV_KEY_FILE) \
+		LANVOY_TLS_CERT=../$(DEV_TLS_CERT) LANVOY_TLS_KEY=../$(DEV_TLS_KEY) npx playwright test
 
 lab-lint:
 	$(TOOLS) shfmt -d lab

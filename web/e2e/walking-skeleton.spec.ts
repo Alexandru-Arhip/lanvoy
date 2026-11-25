@@ -1,0 +1,147 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+import { expect, type Page, test } from "@playwright/test";
+
+import { code, step } from "./totp";
+
+// The lab's machine and the credentials make lab-up gave it.
+const lab1 = "192.168.150.11";
+const labKey = "../.dev/lab_ed25519";
+const secret = process.env.LANVOY_E2E_SECRET ?? "";
+let lastStep = Number(process.env.LANVOY_E2E_LAST_STEP ?? "0");
+
+/** A code no one used yet: each works once, so this waits for a new step. */
+async function freshCode(): Promise<string> {
+  while (step() <= lastStep) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  lastStep = step();
+  return code(secret, lastStep);
+}
+
+/** Changes the lab machine's time zone by hand, over SSH, as someone outside Lanvoy. */
+function byHand(zone: string) {
+  execFileSync("ssh", [
+    "-i",
+    labKey,
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "StrictHostKeyChecking=no",
+    "-o",
+    "UserKnownHostsFile=/dev/null",
+    "-o",
+    "LogLevel=ERROR",
+    `debian@${lab1}`,
+    `sudo timedatectl set-timezone ${zone}`,
+  ]);
+}
+
+/** Approves the change on screen as its own requester, with a reason. */
+async function approveOwn(page: Page) {
+  await page
+    .getByLabel("Code from the authenticator app")
+    .fill(await freshCode());
+  await page.getByLabel(/Reason/).fill("the lab");
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText(/a self-approval: the lab/)).toBeVisible();
+}
+
+/** Starts the change on screen and waits for it to succeed. */
+async function startAndSucceed(page: Page) {
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByTestId("state")).toHaveText("succeeded", {
+    timeout: 60_000,
+  });
+}
+
+test.afterAll(() => {
+  byHand("Etc/UTC");
+});
+
+test("the walking skeleton works from a browser", async ({ page }) => {
+  // Signing in.
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await page.getByLabel("User name").fill("grace");
+  await page.getByLabel("Password").fill("correct horse battery");
+  await page.getByLabel(/Code/).fill(await freshCode());
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Machines" })).toBeVisible();
+
+  // Registering the emergency keys: an access change, approved.
+  await page.getByRole("link", { name: "Emergency keys" }).click();
+  await page
+    .getByLabel(/Keys to register/)
+    .fill(process.env.LANVOY_E2E_EMERGENCY_KEY ?? "");
+  await page.getByRole("button", { name: "Preview registering" }).click();
+  await expect(page.getByText("it changes access")).toBeVisible();
+  await approveOwn(page);
+  await startAndSucceed(page);
+
+  // Connecting lab-1: an access change, approved.
+  await page.getByRole("link", { name: "Connect a machine" }).click();
+  await page.getByLabel("Address").fill(lab1);
+  await page.getByLabel(/User name/).fill("debian");
+  await page.getByLabel(/private key/).fill(readFileSync(labKey, "utf8"));
+  await page.getByRole("button", { name: "Preview connecting" }).click();
+  await expect(page.getByText(/Record the machine lab-1/)).toBeVisible({
+    timeout: 30_000,
+  });
+  await approveOwn(page);
+  await startAndSucceed(page);
+
+  // Its live state.
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(page.getByRole("heading", { name: "lab-1" })).toBeVisible();
+  await expect(page.getByTestId("time-zone")).toHaveText("Etc/UTC");
+
+  // Adopting it, approved.
+  await page.getByRole("button", { name: "Preview adopting" }).click();
+  await expect(
+    page.getByText(/emergency key to the account emergency/),
+  ).toBeVisible({ timeout: 30_000 });
+  await approveOwn(page);
+  await startAndSucceed(page);
+
+  // Changing its time zone: no approval needed. Then undoing it.
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(page.getByTestId("machine-state")).toHaveText("adopted");
+  await page.getByLabel("New time zone").fill("Europe/Bucharest");
+  await page.getByRole("button", { name: "Preview the change" }).click();
+  await expect(page.getByText("This change needs no approval.")).toBeVisible({
+    timeout: 30_000,
+  });
+  await startAndSucceed(page);
+  await page.getByRole("button", { name: "Preview undoing it" }).click();
+  await expect(
+    page.getByText(/from Europe\/Bucharest to Etc\/UTC/),
+  ).toBeVisible({ timeout: 30_000 });
+  await startAndSucceed(page);
+
+  // A change by hand appears live, then in the history as an outside change.
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(page.getByTestId("time-zone")).toHaveText("Etc/UTC");
+  byHand("America/New_York");
+  await expect(page.getByTestId("time-zone")).toHaveText("America/New_York", {
+    timeout: 60_000,
+  });
+  const outside = page.getByRole("row").filter({ hasText: "outside change" });
+  await expect(outside).toContainText("outside Lanvoy");
+  await expect(outside).toContainText("time zone: Etc/UTC → America/New_York");
+
+  // The history, filtered by person: Grace's changes, approvals and runs.
+  await page.getByRole("link", { name: "History" }).click();
+  await page.getByLabel("Person").fill("1");
+  await page.getByRole("button", { name: "Filter" }).click();
+  await expect(page).toHaveURL(/person=1/);
+  for (const kind of ["access change", "self-approval", "run", "change"]) {
+    await expect(
+      page.getByRole("row").filter({ hasText: kind }).first(),
+    ).toBeVisible();
+  }
+});

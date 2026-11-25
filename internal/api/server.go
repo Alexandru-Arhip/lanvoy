@@ -168,8 +168,13 @@ func badRequest(w http.ResponseWriter, _ *http.Request, err error) {
 	writeError(w, http.StatusBadRequest, err.Error())
 }
 
-// internalError logs what went wrong and tells the client nothing more.
+// internalError logs what went wrong and tells the client nothing more. A
+// client that left, as a page does when it no longer needs an answer, is no
+// error of Lanvoy's.
 func internalError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() != nil {
+		return
+	}
 	slog.Error("serving a request", "method", r.Method, "path", r.URL.Path, "error", err)
 	writeError(w, http.StatusInternalServerError, "something went wrong in Lanvoy; the log says what")
 }

@@ -1,0 +1,127 @@
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+} from "@tanstack/react-router";
+
+import { whenUnauthorized } from "./api/client";
+import { Change } from "./views/Change";
+import { Connect } from "./views/Connect";
+import { EmergencyKeys } from "./views/EmergencyKeys";
+import { History } from "./views/History";
+import { Layout } from "./views/Layout";
+import { Machine } from "./views/Machine";
+import { Machines } from "./views/Machines";
+import { SignIn } from "./views/SignIn";
+
+const id = {
+  parse: (value: string) => Number(value),
+  stringify: (value: number) => String(value),
+};
+
+const rootRoute = createRootRoute({ component: Outlet });
+
+const signInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sign-in",
+  component: SignIn,
+});
+
+/** Every view that needs a session shares the layout and live state. */
+const appRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "app",
+  component: Layout,
+});
+
+const machinesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/",
+  component: Machines,
+});
+
+export const machineRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/machines/$machine",
+  params: {
+    parse: (p) => ({ machine: id.parse(p.machine) }),
+    stringify: (p) => ({ machine: id.stringify(p.machine) }),
+  },
+  component: Machine,
+});
+
+const connectRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/connect",
+  component: Connect,
+});
+
+const keysRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/emergency-keys",
+  component: EmergencyKeys,
+});
+
+export const changeRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/changes/$change",
+  params: {
+    parse: (p) => ({ change: id.parse(p.change) }),
+    stringify: (p) => ({ change: id.stringify(p.change) }),
+  },
+  component: Change,
+});
+
+/** The history's filters live in the address, so a filtered view can be shared. */
+interface HistorySearch {
+  machine?: number;
+  person?: number;
+  from?: string;
+  to?: string;
+}
+
+const number = (value: unknown) =>
+  (typeof value === "number" || typeof value === "string") &&
+  value !== "" &&
+  !Number.isNaN(Number(value))
+    ? Number(value)
+    : undefined;
+const text = (value: unknown) =>
+  typeof value === "string" && value !== "" ? value : undefined;
+
+export const historyRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/history",
+  validateSearch: (search: Record<string, unknown>): HistorySearch => ({
+    machine: number(search.machine),
+    person: number(search.person),
+    from: text(search.from),
+    to: text(search.to),
+  }),
+  component: History,
+});
+
+export const routeTree = rootRoute.addChildren([
+  signInRoute,
+  appRoute.addChildren([
+    machinesRoute,
+    machineRoute,
+    connectRoute,
+    keysRoute,
+    changeRoute,
+    historyRoute,
+  ]),
+]);
+
+export const router = createRouter({ routeTree });
+
+whenUnauthorized(() => {
+  void router.navigate({ to: "/sign-in" });
+});
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}

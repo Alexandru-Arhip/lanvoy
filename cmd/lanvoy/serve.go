@@ -19,6 +19,8 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
+	"github.com/Alexandru-Arhip/lanvoy/internal/webui"
+	"github.com/Alexandru-Arhip/lanvoy/web"
 )
 
 // Settings of serve.
@@ -92,6 +94,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	})
 	routes := http.NewServeMux()
 	routes.Handle(api.BasePath+"/", apiServer.Handler())
+	routes.Handle("/", webui.Handler(web.Files()))
 	server := &http.Server{
 		Handler:           routes,
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
