@@ -33,6 +33,7 @@ const usage = `usage:
   lanvoy migrate        bring the database up to date (` + migrationURLVariable + `)
   lanvoy console        set the Lanvoy machine up, and recover access (` + databaseURLVariable + `)
   lanvoy create-admin   create the first admin, in development builds only (` + databaseURLVariable + `)
+  lanvoy restore-helper restore a fresh Lanvoy machine for its console, as root; systemd starts it
   lanvoy serve          serve Lanvoy over HTTPS (` + databaseURLVariable + `, ` + listenVariable + `; in
                         development builds, ` + certVariable + ` and ` + tlsKeyVariable + `)`
 
@@ -67,6 +68,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, t *term
 		return consoleCommand(ctx, getenv, t)
 	case "create-admin":
 		return createAdminCommand(ctx, getenv, t)
+	case "restore-helper":
+		return restoreHelperCommand(ctx, getenv, t)
 	case "serve":
 		return serveCommand(ctx, getenv, t)
 	}

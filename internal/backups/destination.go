@@ -32,6 +32,10 @@ type Destination struct {
 	// storage whose certificate it signed; empty trusts the usual
 	// authorities.
 	Authority string
+	// Fingerprint, when set, trusts only the storage certificate with this
+	// SHA-256 fingerprint, as a person at the console accepted for a
+	// restore.
+	Fingerprint string
 }
 
 // checkObject is what Lanvoy writes to check a destination: one fixed
@@ -89,6 +93,9 @@ func (d Destination) client() (*minio.Client, error) {
 	u, _ := url.Parse(d.Endpoint)
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	if d.Fingerprint != "" {
+		transport.TLSClientConfig = pinned(d.Fingerprint)
+	}
 	return minio.New(u.Host, &minio.Options{
 		Creds:     credentials.NewStaticV4(d.AccessKey, d.SecretKey, ""),
 		Secure:    true,

@@ -42,9 +42,10 @@ const (
 )
 
 // TestLabImage boots the Lanvoy machine image as a company would, sets it up
-// through its serial console, signs in over HTTPS, checks that only HTTPS
-// listens and that no login prompt appears, restarts it, checks that its
-// first boot filled the disk, and boots it again without a TPM.
+// through its serial console, signs in over HTTPS, backs it up, checks that
+// only HTTPS listens and that no login prompt appears, restarts it, checks
+// that its first boot filled the disk, restores the backup onto a new machine,
+// and boots it again without a TPM.
 func TestLabImage(t *testing.T) {
 	// What runs inside cannot be seen from outside, past the firewall: the
 	// image holds no server to sign in with.
@@ -58,7 +59,7 @@ func TestLabImage(t *testing.T) {
 	console := boot(t, d)
 
 	// The first boot prepares the machine and shows setup; nothing serves yet.
-	console.WaitForWithin("Set up this Lanvoy machine.", 3*time.Minute)
+	console.WaitForWithin("This Lanvoy machine is not set up.", 3*time.Minute)
 	if labtest.Serves(t, address) {
 		t.Error("Lanvoy answers over HTTPS before setup")
 	}
@@ -114,6 +115,30 @@ func TestLabImage(t *testing.T) {
 	if size := rootSize(t, d); size < 7<<30 {
 		t.Errorf("the root partition holds %d bytes, want nearly all of the 8 GB disk", size)
 	}
+
+	// A new machine, from the image and with a new TPM, restored from the
+	// backup at its serial console: the record, the secrets and the
+	// certificate come back, and the data key is sealed to the new TPM, so
+	// Grace signs in as before, after a restart too.
+	for _, command := range []string{"image-down", "image-up"} {
+		if out, err := exec.CommandContext(t.Context(), "../lab/lab.sh", command).CombinedOutput(); err != nil {
+			t.Fatalf("lab.sh %s: %v %s", command, err, out)
+		}
+	}
+	console = boot(t, d)
+	console.RestoreFromBackup(storage, "lanvoy/", recoveryKey)
+	console.WaitForWithin("Open Lanvoy in a browser at:", 2*time.Minute)
+	labtest.WaitForHTTPS(t, address)
+	if served := labtest.ServedFingerprint(t, address); served != shownFingerprint {
+		t.Errorf("the restored machine serves the certificate %s, want the backup's %s", served, shownFingerprint)
+	}
+	grace.SignIn(t)
+	d.Virsh("reboot", d.Name)
+	console.WaitForWithin("Open Lanvoy in a browser at:", 3*time.Minute)
+	labtest.WaitForHTTPS(t, address)
+	grace.SignIn(t)
+	console.End()
+	d.Stop()
 
 	// Without a TPM, the machine says why Lanvoy cannot run, and no console
 	// starts.

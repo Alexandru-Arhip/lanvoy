@@ -115,7 +115,9 @@ func hideKeys(text string) string {
 // showed.
 func (c *Console) SetUp(a *Admin) (string, string) {
 	c.t.Helper()
-	shown := c.WaitForWithin("Type the recovery key back, to show it was copied correctly: ", 3*time.Minute)
+	c.WaitForWithin("Choose 1 or 2: ", 3*time.Minute)
+	c.TypeIn("1")
+	shown := c.WaitFor("Type the recovery key back, to show it was copied correctly: ")
 	key := recovery.Normalize(recoveryKeyShown.FindString(shown))
 	if key == "" {
 		c.t.Fatalf("the console showed no recovery key:\n%s", hideKeys(shown))
@@ -127,6 +129,20 @@ func (c *Console) SetUp(a *Admin) (string, string) {
 	c.WaitFor("is its first admin.")
 	shown = c.WaitFor("To recover access with the recovery key, press Enter.")
 	return key, strings.Join(fingerprintLine.FindAllString(shown, -1), ":")
+}
+
+// RestoreFromBackup restores a fresh machine from the latest backup in
+// storage, trusting the storage's certificate by its fingerprint, with the
+// recovery key.
+func (c *Console) RestoreFromBackup(s *Storage, prefix, key string) {
+	c.t.Helper()
+	c.WaitForWithin("Choose 1 or 2: ", 3*time.Minute)
+	c.TypeIn("2", s.Endpoint, s.Bucket, prefix, s.AccessKey, s.SecretKey)
+	c.WaitFor("Type yes to trust this certificate for the restore: ")
+	c.TypeIn("yes")
+	c.WaitFor("Choose a backup: ")
+	c.TypeIn("1", key)
+	c.WaitForWithin("This Lanvoy machine is restored", 3*time.Minute)
 }
 
 // Restore restores a's access with the recovery key, with a new password and

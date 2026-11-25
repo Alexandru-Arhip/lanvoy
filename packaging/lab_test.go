@@ -55,7 +55,7 @@ func TestLabPackage(t *testing.T) {
 	if command := m.run("", "systemctl show -p ExecStart --value getty@tty1.service"); !strings.Contains(command, "/usr/bin/lanvoy console") {
 		t.Errorf("the machine's screen runs %q, want Lanvoy's console", command)
 	}
-	m.waitForScreen("Set up this Lanvoy machine.")
+	m.waitForScreen("This Lanvoy machine is not set up.")
 	if files := m.run("", "sudo ls /var/lib/lanvoy"); files != "data-key.cred" {
 		t.Errorf("/var/lib/lanvoy holds %q, want only the sealed key", files)
 	}
