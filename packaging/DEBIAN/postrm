@@ -3,11 +3,14 @@
 # its database and roles.
 set -eu
 
-# Once Lanvoy is removed, the login prompt takes the machine's screen back.
+# Once Lanvoy is removed, the login prompts take the machine's screen and
+# serial port back: the consoles running become prompts, and the prompts the
+# system wants start, as on a machine whose consoles waited for a TPM.
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload
 	if [ "$1" = remove ]; then
-		systemctl try-restart getty@tty1.service
+		systemctl try-restart getty@tty1.service serial-getty@ttyS0.service
+		systemctl restart --no-block getty.target
 	fi
 fi
 

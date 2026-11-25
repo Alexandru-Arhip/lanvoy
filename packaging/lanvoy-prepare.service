@@ -1,0 +1,14 @@
+[Unit]
+Description=Prepare this machine for Lanvoy
+Documentation=https://github.com/Alexandru-Arhip/lanvoy
+Wants=postgresql.service
+After=postgresql.service
+Before=lanvoy.service getty@tty1.service serial-getty@ttyS0.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/lanvoy/prepare
+
+[Install]
+WantedBy=multi-user.target

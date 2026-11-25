@@ -22,6 +22,9 @@ DEB_VERSION ?= 0.1.0~dev.$(shell TZ=UTC git log -1 --format=%cd --date=format-lo
 PACKAGE     := bin/lanvoy_$(DEB_VERSION)_amd64.deb
 RELEASE     := bin/release/lanvoy
 
+# The tools that build the image, from image/Containerfile.
+IMAGE_TOOLS := lanvoy-image-tools
+
 # The end-to-end test's own database, made anew each run.
 E2E_DATABASE_URL  := postgres://lanvoy@127.0.0.1:5432/lanvoy_e2e?sslmode=disable
 E2E_MIGRATION_URL := postgres://postgres@127.0.0.1:5432/lanvoy_e2e?sslmode=disable
@@ -31,7 +34,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build package check clean generate serve web-dev db-up db-down create-admin lab-up lab-down lab-test lab-e2e \
+.PHONY: help fmt lint test build package image check clean generate serve web-dev db-up db-down create-admin lab-up lab-down lab-test lab-e2e lab-image \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
 
@@ -41,7 +44,7 @@ help: ## List the tasks
 fmt: web/node_modules ## Format the Go code, the interface and the shell scripts
 	$(TOOLS) golangci-lint fmt
 	$(NPM) run format
-	$(TOOLS) shfmt -w lab packaging
+	$(TOOLS) shfmt -w lab packaging image
 
 lint: go-lint web-lint shell-lint ## Verify formatting, lint, check types and find known vulnerabilities
 
@@ -53,6 +56,16 @@ build: web-build ## Build the interface and bin/lanvoy with it built in
 package: web-build ## Build a release of Lanvoy and its Debian package, as bin/lanvoy_VERSION_amd64.deb
 	go build -trimpath -tags webui -ldflags "-X main.version=$(VERSION)" -o $(RELEASE) ./cmd/lanvoy
 	packaging/build.sh '$(DEB_VERSION)' $(RELEASE) $(PACKAGE)
+
+image: package ## Build the Lanvoy machine image, as bin/image/lanvoy.raw and lanvoy.qcow2
+	docker build --quiet --tag $(IMAGE_TOOLS) --file image/Containerfile image
+	rm -rf bin/image && mkdir -p bin/image/packages bin/image-cache
+	cp $(PACKAGE) bin/image/packages/
+	docker run --rm --privileged --volume "$(CURDIR):/src" --workdir /src/image $(IMAGE_TOOLS) sh -c ' \
+		mkosi --package-directory=/src/bin/image/packages --cache-directory=/src/bin/image-cache \
+			--output-directory=/src/bin/image --force build \
+		&& qemu-img convert -O qcow2 /src/bin/image/lanvoy.raw /src/bin/image/lanvoy.qcow2; \
+		status=$$?; chown -R $(shell id -u):$(shell id -g) /src/bin/image /src/bin/image-cache; exit $$status'
 
 check: go-check web-check shell-lint ## Do what GitHub Actions verifies on each pull request
 
@@ -102,10 +115,15 @@ lab-e2e: db-up build ## Walk the done condition in a browser on the lab; run mak
 	cd web && LANVOY_DATABASE_URL='$(E2E_DATABASE_URL)' LANVOY_DEV_KEY_FILE=../$(DEV_KEY_FILE) \
 		LANVOY_TLS_CERT=../$(DEV_TLS_CERT) LANVOY_TLS_KEY=../$(DEV_TLS_KEY) npx playwright test
 
+lab-image: image ## Boot the image in the lab, set it up through its serial console, and check it
+	lab/lab.sh image-up
+	go test -tags '$(TAGS) lab' -count=1 -timeout 30m -v -run '^TestLabImage' ./image/
+	lab/lab.sh image-down
+
 shell-lint:
-	$(TOOLS) shfmt -d lab packaging
+	$(TOOLS) shfmt -d lab packaging image
 	docker run --rm --volume "$(CURDIR):/mnt:ro" --workdir /mnt $(SHELLCHECK) \
-		lab/lab.sh packaging/build.sh packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
+		lab/lab.sh image/mkosi.postinst.chroot packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
 
 # A random data key, readable by its owner only.
 $(DEV_KEY_FILE):

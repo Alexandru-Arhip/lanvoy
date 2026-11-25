@@ -1,0 +1,7 @@
+# Every wired interface takes its address from DHCP; a reservation keeps it
+# fixed, as the Lanvoy machine needs.
+[Match]
+Name=en* eth*
+
+[Network]
+DHCP=yes

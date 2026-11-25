@@ -11,6 +11,7 @@ Building Lanvoy needs Go 1.27.4 or later and Node.js 26, the version in `.nvmrc`
 | `make test`         | Runs the tests                                                                       |
 | `make build`        | Builds the interface and `bin/lanvoy` with it built in                               |
 | `make package`      | Builds a release of Lanvoy and its Debian package, in `bin/`                         |
+| `make image`        | Builds the Lanvoy machine image, in `bin/image/`                                     |
 | `make check`        | Does what GitHub Actions verifies on each pull request                               |
 | `make generate`     | Generates the API's Go and TypeScript code from `api/openapi.yaml`                   |
 | `make serve`        | Runs Lanvoy on https://127.0.0.1:8443 with the development database                  |
@@ -22,6 +23,7 @@ Building Lanvoy needs Go 1.27.4 or later and Node.js 26, the version in `.nvmrc`
 | `make lab-down`     | Destroys the lab machines; the verified image stays                                  |
 | `make lab-test`     | Proves the SSH connector and the package on the lab machines, which `lab-up` creates |
 | `make lab-e2e`      | Walks the walking skeleton in a browser on the lab, with Playwright                  |
+| `make lab-image`    | Builds the image, boots it in the lab, and sets it up through its serial console     |
 
 golangci-lint and govulncheck are pinned in `tools/go.mod`, the interface's tools in `web/package-lock.json`.
 
@@ -45,6 +47,8 @@ Once installed, the machine's screen shows Lanvoy's console, `lanvoy console`, i
 
 The package's version, `0.1.0~dev.<commit time>.<commit>`, rises with every commit, so a newer build always upgrades an older one.
 
+`image/` holds the Lanvoy machine image: Debian 13 with the package, described for [mkosi](https://github.com/systemd/mkosi), with packages from one dated `snapshot.debian.org` mirror so a build can be repeated. `make image` runs mkosi in a pinned Debian 13 container (`image/Containerfile`) and writes `lanvoy.raw`, to write onto a disk or import into a hypervisor, and `lanvoy.qcow2`. At first boot the image grows to fill its disk. At every boot, `lanvoy-prepare.service` checks for a TPM, seals the data key, creates the database and applies migrations, each only when needed; installing the package on a running machine runs the same unit.
+
 ## Lab
 
 The lab is two Debian 13 machines in libvirt on the developer's own computer, made from Debian's official cloud image the same way every time. Each has a virtual TPM 2.0. It needs libvirt with KVM, membership in the `libvirt` group, `genisoimage`, and `swtpm` with `swtpm-tools`; nothing runs with sudo.
@@ -56,7 +60,7 @@ The lab is two Debian 13 machines in libvirt on the developer's own computer, ma
 
 Each machine starts as the image is, with nothing installed or upgraded, and a new system UUID each time it is created. Its `debian` user, with sudo and the lab's SSH key in `.dev/`, holds the credentials given to Lanvoy when it connects the machine. The storage pool `lanvoy-lab` keeps the verified image between runs; `lab/network.xml` names the machines.
 
-`make lab-test` runs the tests tagged `lab` against the real machines, through real SSH: the connector's on lab-1, and the package's on lab-2, which installs it, sets it up at its console, replaces its certificate, signs in over HTTPS, restarts the machine, upgrades the package, boots the disk with a new TPM and then with none, and purges it. `make lab-e2e` builds Lanvoy with its interface, serves it with a fresh database on port 8444, and walks the walking skeleton's done condition in Chromium; Playwright downloads Chromium once. CI has no KVM, so they run on the developer's computer; each pull request that changes the SSH connector or the package reports their result.
+`make lab-image` creates a third machine, `lab-image`, from the image, with a virtual TPM and its serial port on `127.0.0.1:4555`, and sets it up through that port as a person would, since the image has no SSH. `make lab-test` runs the tests tagged `lab` against the real machines, through real SSH: the connector's on lab-1, and the package's on lab-2, which installs it, sets it up at its console, replaces its certificate, signs in over HTTPS, restarts the machine, upgrades the package, boots the disk with a new TPM and then with none, and purges it. `make lab-e2e` builds Lanvoy with its interface, serves it with a fresh database on port 8444, and walks the walking skeleton's done condition in Chromium; Playwright downloads Chromium once. CI has no KVM, so they run on the developer's computer; each pull request that changes the SSH connector or the package reports their result.
 
 ## Branches
 

@@ -15,5 +15,9 @@ indent_style = tab
 indent_style = tab
 
 # Debian's maintainer scripts, which carry no extension.
-[packaging/DEBIAN/{preinst,postinst,prerm,postrm}]
+[packaging/{prepare,DEBIAN/{preinst,postinst,prerm,postrm}}]
+indent_style = tab
+
+# mkosi's scripts, which carry no extension either.
+[image/mkosi.*.chroot]
 indent_style = tab

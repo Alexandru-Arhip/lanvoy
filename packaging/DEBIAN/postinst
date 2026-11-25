@@ -1,6 +1,7 @@
 #!/bin/sh
-# Sets Lanvoy up at installation, and brings its record up to date at every
-# upgrade, before the service starts.
+# Installs Lanvoy's user, folders and units. On a running machine it then
+# prepares the machine at once, which brings the record up to date before
+# Lanvoy starts; an image prepares itself at its first boot.
 set -eu
 
 if [ "$1" != configure ]; then
@@ -14,27 +15,12 @@ chgrp lanvoy /etc/lanvoy/lanvoy.env
 chmod 0640 /etc/lanvoy/lanvoy.env
 install -d -o lanvoy -g lanvoy -m 0700 /var/lib/lanvoy
 
-# The data key, sealed to this machine's TPM alone and to no boot state
-# (design/concepts/security.md), made once and kept across upgrades. Only
-# systemd unseals it, for the service.
-if [ ! -e /var/lib/lanvoy/data-key.cred ]; then
-	(umask 077 && head -c 32 /dev/urandom |
-		systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs= --name=data-key - /var/lib/lanvoy/data-key.cred)
-fi
+systemctl enable lanvoy-prepare.service lanvoy.path
 
-# The record: PostgreSQL's administrator creates the database once, then
-# migrations bring it up to date.
-database='postgres:///lanvoy?host=/run/postgresql'
-runuser -u postgres -- psql --quiet --no-psqlrc --set ON_ERROR_STOP=1 --dbname postgres <<'SQL'
-SELECT 'CREATE DATABASE lanvoy' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'lanvoy')\gexec
-SQL
-runuser -u postgres -- env LANVOY_MIGRATION_DATABASE_URL="$database" /usr/bin/lanvoy migrate
-
-# Lanvoy starts once the machine is set up; the console takes the machine's
-# screen, or runs the new version.
+# Preparing restarts the consoles, which take the machine's screen and serial
+# port or run the new version; Lanvoy starts once the machine is set up.
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload
-	systemctl enable lanvoy.path
+	systemctl restart lanvoy-prepare.service
 	systemctl start lanvoy.path
-	systemctl try-restart getty@tty1.service
 fi

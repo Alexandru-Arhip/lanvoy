@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Creates and destroys the lab: two Debian machines in libvirt, made from the
-# official cloud image, the same way every time. See CONTRIBUTING.md.
+# official cloud image, the same way every time, and a third that runs the
+# Lanvoy machine image. See CONTRIBUTING.md.
 #
-#   lab.sh up     create both machines, and wait until they answer
-#   lab.sh down   destroy them; the verified image stays for next time
+#   lab.sh up          create both Debian machines, and wait until they answer
+#   lab.sh image-up    create the image's machine from bin/image/lanvoy.qcow2,
+#                      without starting it; its test starts it
+#   lab.sh image-down  destroy the image's machine
+#   lab.sh down        destroy every machine; the verified image stays
 
 set -euo pipefail
 
 export LIBVIRT_DEFAULT_URI=qemu:///system
 
 LAB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-STATE=$(dirname "$LAB")/.dev
+REPO=$(dirname "$LAB")
+STATE=$REPO/.dev
 KEY=$STATE/lab_ed25519
 KNOWN_HOSTS=$STATE/lab_known_hosts
 
@@ -18,7 +23,9 @@ POOL=lanvoy-lab
 POOL_DIR=/var/lib/libvirt/images/lanvoy-lab
 NETWORK=lanvoy-lab
 DISK_SIZE=20G
-READY_TIMEOUT=300 # seconds
+IMAGE_MACHINE=lab-image
+IMAGE_DISK_SIZE=8G # Larger than the image, so its first boot grows into it.
+READY_TIMEOUT=300  # seconds
 
 # Debian 13, pinned to one build, checked against its published checksum.
 IMAGE_BUILD=20261123-2671
@@ -32,9 +39,14 @@ die() {
 	exit 1
 }
 
-# machines prints "host-name MAC address" for each host in network.xml.
-machines() {
+# hosts prints "host-name MAC address" for each host in network.xml.
+hosts() {
 	sed -n "s/.*<host mac='\([^']*\)' name='\([^']*\)' ip='\([^']*\)'.*/\2 \1 \3/p" "$LAB/network.xml"
+}
+
+# machines prints the hosts made from Debian's cloud image.
+machines() {
+	hosts | grep -E '^lab-[0-9]+ '
 }
 
 exists() { virsh "$1" "${@:2}" >/dev/null 2>&1; }
@@ -150,23 +162,52 @@ wait_ready() {
 	say "lanvoy-$name answers at $address"
 }
 
-down() {
-	local name mac address domain volume
-	while read -r name mac address; do
-		domain=lanvoy-$name
-		if exists dominfo "$domain"; then
-			if [[ $(virsh domstate "$domain") == running ]]; then
-				virsh -q destroy "$domain" >/dev/null
-			fi
-			virsh -q undefine --nvram --tpm "$domain" >/dev/null
-			say "destroyed $domain"
+image_up() {
+	local image=$REPO/bin/image/lanvoy.qcow2 domain=lanvoy-$IMAGE_MACHINE name mac address
+	command -v swtpm >/dev/null || die "swtpm is missing; install swtpm and swtpm-tools"
+	[[ -f $image ]] || die "$image is missing; run make image"
+	exists dominfo "$domain" && die "$domain exists; run lab.sh image-down first"
+	read -r name mac address < <(hosts | grep -E "^$IMAGE_MACHINE ")
+
+	WORK=$(mktemp -d "$STATE/lab.XXXXXX")
+	trap 'rm -rf "$WORK"' EXIT
+	ensure_pool
+	ensure_network
+	virsh -q vol-create-as "$POOL" "$domain.qcow2" "$(stat -c %s "$image")" --format qcow2 >/dev/null
+	virsh -q vol-upload --pool "$POOL" "$domain.qcow2" "$image"
+	virsh -q vol-resize --pool "$POOL" "$domain.qcow2" "$IMAGE_DISK_SIZE" >/dev/null
+	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" "$LAB/image.xml" >"$WORK/image.xml"
+	virsh -q define "$WORK/image.xml" >/dev/null
+	say "created $domain at $address from $image; its serial port is 127.0.0.1:4555"
+}
+
+# destroy stops a machine and removes it, its firmware variables, its TPM and
+# its disks.
+destroy() {
+	local domain=$1 volume
+	if exists dominfo "$domain"; then
+		if [[ $(virsh domstate "$domain") == running ]]; then
+			virsh -q destroy "$domain" >/dev/null
 		fi
-		for volume in "$domain.qcow2" "$domain-seed.iso"; do
-			if exists vol-info --pool "$POOL" "$volume"; then
-				virsh -q vol-delete --pool "$POOL" "$volume" >/dev/null
-			fi
-		done
-	done < <(machines)
+		virsh -q undefine --nvram --tpm "$domain" >/dev/null
+		say "destroyed $domain"
+	fi
+	for volume in "$domain.qcow2" "$domain-seed.iso"; do
+		if exists vol-info --pool "$POOL" "$volume"; then
+			virsh -q vol-delete --pool "$POOL" "$volume" >/dev/null
+		fi
+	done
+}
+
+image_down() {
+	destroy "lanvoy-$IMAGE_MACHINE"
+}
+
+down() {
+	local name mac address
+	while read -r name mac address; do
+		destroy "lanvoy-$name"
+	done < <(hosts)
 
 	if exists net-info "$NETWORK"; then
 		if [[ $(virsh net-info "$NETWORK" | awk '/^Active:/ {print $2}') == yes ]]; then
@@ -180,6 +221,8 @@ down() {
 
 case ${1:-} in
 up) up ;;
+image-up) image_up ;;
+image-down) image_down ;;
 down) down ;;
-*) die "usage: lab.sh up|down" ;;
+*) die "usage: lab.sh up|image-up|image-down|down" ;;
 esac
