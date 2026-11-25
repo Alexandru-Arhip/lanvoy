@@ -13,3 +13,7 @@ indent_style = tab
 
 [*.sh]
 indent_style = tab
+
+# Debian's maintainer scripts, which carry no extension.
+[packaging/DEBIAN/{postinst,prerm,postrm}]
+indent_style = tab

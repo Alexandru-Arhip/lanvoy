@@ -16,6 +16,11 @@ DEV_KEY_FILE      := .dev/data.key
 DEV_TLS_CERT      := .dev/tls/cert.pem
 DEV_TLS_KEY       := .dev/tls/key.pem
 
+# The package's version rises with every commit, so a newer build always
+# upgrades an older one, until Lanvoy has releases.
+DEB_VERSION ?= 0.1.0~dev.$(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).$(shell git rev-parse --short HEAD)
+PACKAGE     := bin/lanvoy_$(DEB_VERSION)_amd64.deb
+
 # The end-to-end test's own database, made anew each run.
 E2E_DATABASE_URL  := postgres://lanvoy@127.0.0.1:5432/lanvoy_e2e?sslmode=disable
 E2E_MIGRATION_URL := postgres://postgres@127.0.0.1:5432/lanvoy_e2e?sslmode=disable
@@ -25,26 +30,29 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build check clean generate serve web-dev db-up db-down create-admin lab-up lab-down lab-test lab-e2e \
-	go-check go-lint go-test go-build lab-lint \
+.PHONY: help fmt lint test build package check clean generate serve web-dev db-up db-down create-admin lab-up lab-down lab-test lab-e2e \
+	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
 
 help: ## List the tasks
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-fmt: web/node_modules ## Format the Go code, the interface and the lab's script
+fmt: web/node_modules ## Format the Go code, the interface and the shell scripts
 	$(TOOLS) golangci-lint fmt
 	$(NPM) run format
-	$(TOOLS) shfmt -w lab
+	$(TOOLS) shfmt -w lab packaging
 
-lint: go-lint web-lint lab-lint ## Verify formatting, lint, check types and find known vulnerabilities
+lint: go-lint web-lint shell-lint ## Verify formatting, lint, check types and find known vulnerabilities
 
 test: go-test web-test ## Run the tests
 
 build: web-build ## Build the interface and bin/lanvoy with it built in
 	go build -trimpath -tags $(TAGS),webui -ldflags "-X main.version=$(VERSION)" -o bin/lanvoy ./cmd/lanvoy
 
-check: go-check web-check lab-lint ## Do what GitHub Actions verifies on each pull request
+package: build ## Build the Debian package of bin/lanvoy, as bin/lanvoy_VERSION_amd64.deb
+	packaging/build.sh '$(DEB_VERSION)' $(PACKAGE)
+
+check: go-check web-check shell-lint ## Do what GitHub Actions verifies on each pull request
 
 clean: ## Remove what the build made
 	rm -rf bin web/dist
@@ -80,8 +88,9 @@ lab-up: ## Create the two lab machines in libvirt
 lab-down: ## Destroy the lab machines; the verified image stays
 	lab/lab.sh down
 
-lab-test: db-up ## Prove the connector on the lab machines; run make lab-up first
-	go test -tags '$(TAGS) lab' -count=1 -timeout 20m -v -run '^TestLab' ./internal/machines/
+lab-test: db-up package ## Prove the connector and the package on the lab machines; run make lab-up first
+	LANVOY_PACKAGE=$(abspath $(PACKAGE)) \
+		go test -tags '$(TAGS) lab' -count=1 -timeout 30m -v -run '^TestLab' ./internal/machines/ ./packaging/
 
 lab-e2e: db-up build ## Walk the done condition in a browser on the lab; run make lab-up first
 	echo "DROP DATABASE IF EXISTS lanvoy_e2e WITH (FORCE)" | docker compose exec -T postgres psql --quiet --username=postgres
@@ -91,9 +100,10 @@ lab-e2e: db-up build ## Walk the done condition in a browser on the lab; run mak
 	cd web && LANVOY_DATABASE_URL='$(E2E_DATABASE_URL)' LANVOY_DEV_KEY_FILE=../$(DEV_KEY_FILE) \
 		LANVOY_TLS_CERT=../$(DEV_TLS_CERT) LANVOY_TLS_KEY=../$(DEV_TLS_KEY) npx playwright test
 
-lab-lint:
-	$(TOOLS) shfmt -d lab
-	docker run --rm --volume "$(CURDIR)/lab:/mnt:ro" --workdir /mnt $(SHELLCHECK) lab.sh
+shell-lint:
+	$(TOOLS) shfmt -d lab packaging
+	docker run --rm --volume "$(CURDIR):/mnt:ro" --workdir /mnt $(SHELLCHECK) \
+		lab/lab.sh packaging/build.sh packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
 
 # A random data key, readable by its owner only.
 $(DEV_KEY_FILE):

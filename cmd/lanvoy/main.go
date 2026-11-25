@@ -39,7 +39,7 @@ var errUsage = errors.New(usage)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, os.Args[1:], os.Getenv, newTerminal())
+	err := run(ctx, os.Args[1:], withSettings(os.Getenv, readSettings(settingsFile)), newTerminal())
 	stop()
 	switch {
 	case errors.Is(err, errUsage):
