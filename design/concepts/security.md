@@ -41,6 +41,8 @@ The terminal in the browser is the one way to change the infrastructure through 
 - The key that encrypts Lanvoy's secrets is sealed to the TPM, so a copied disk reveals nothing. It is sealed to the machine's TPM alone, not yet to the state the machine boots in ([#64](https://github.com/Alexandru-Arhip/lanvoy/issues/64)).
 - The machine's screen shows Lanvoy's console in place of a login prompt. Setup happens there; afterwards the console shows the address to open Lanvoy at, with its certificate's fingerprint, and offers recovery.
 - At setup, Lanvoy creates a recovery key and shows it once; the company keeps it offline. It decrypts the backups and the secrets on a fresh Lanvoy machine. Without it, a lost machine means lost secrets and history.
+- Lanvoy serves the certificate setup made, until an admin replaces it with the company's own from the interface. Whoever holds the certificate's key can read every sign-in, so a replacement is an access change, approved with a fresh code, and can be undone. Lanvoy refuses a certificate whose key does not match, that is not valid now, or that does not name the address the admin opened Lanvoy at.
+- The certificate's key is a secret like any other: it is kept in the record, encrypted with the data key.
 - The recovery key is the private half of an [age](https://age-encryption.org) key pair, shown as one line of characters with a checksum that catches typos. The Lanvoy machine keeps only the public half, and a copy of the data key encrypted to it; the company can read a backup with the `age` tool, without Lanvoy.
 
 ## Updates and backups

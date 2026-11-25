@@ -140,3 +140,46 @@ describe("notices", () => {
     });
   });
 });
+
+describe("the certificate", () => {
+  test("a replacement is previewed with the certificate and its key", async () => {
+    const requests = renderApp("/certificate", [
+      session,
+      {
+        method: "GET",
+        path: "/certificate",
+        status: 200,
+        body: {
+          fingerprint: "9A:1E",
+          names: ["lab-2", "192.168.150.12"],
+          issuer: "O=Lanvoy,CN=lab-2",
+          notBefore: "2026-11-25T09:00:00Z",
+          notAfter: "2027-11-25T09:00:00Z",
+        },
+      },
+      {
+        method: "POST",
+        path: "/certificate",
+        status: 422,
+        body: { message: "the certificate expired on 2026-01-01" },
+      },
+    ]);
+    expect((await screen.findByTestId("fingerprint")).textContent).toBe(
+      "9A:1E",
+    );
+    fireEvent.change(screen.getByLabelText(/New certificate/), {
+      target: { value: "-----BEGIN CERTIFICATE-----" },
+    });
+    fireEvent.change(screen.getByLabelText(/private key/), {
+      target: { value: "-----BEGIN PRIVATE KEY-----" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview replacing" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "the certificate expired on 2026-01-01",
+    );
+    expect(requests.find((r) => r.method === "POST")?.body).toEqual({
+      certificate: "-----BEGIN CERTIFICATE-----",
+      key: "-----BEGIN PRIVATE KEY-----",
+    });
+  });
+});

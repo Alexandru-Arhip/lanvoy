@@ -159,20 +159,26 @@ func enroll(ctx context.Context, kind enrollmentKind, name, username, password s
 // history. It saves no recovery key, which only development builds may skip;
 // the Lanvoy machine's setup calls FinishSetup.
 func (s *Service) FinishFirstAdmin(ctx context.Context, f *Enrollment, code string) error {
-	return s.finishFirstAdmin(ctx, f, code, nil)
+	return s.finishFirstAdmin(ctx, f, code, nil, nil)
 }
 
-// FinishSetup ends the Lanvoy machine's setup: it saves the first admin and
-// the recovery key's public half together, once code shows that the admin's
-// authenticator app holds the secret.
-func (s *Service) FinishSetup(ctx context.Context, f *Enrollment, code string, key *recovery.Key) error {
-	if key == nil {
-		return errors.New("setup needs a recovery key")
+// ServedCertificate is the certificate setup makes, which it saves as the one
+// Lanvoy serves, within the transaction that creates the first admin.
+type ServedCertificate interface {
+	SaveServed(ctx context.Context, tx pgx.Tx, box *secrets.Box, now time.Time) error
+}
+
+// FinishSetup ends the Lanvoy machine's setup: it saves the first admin, the
+// recovery key's public half and the certificate together, once code shows
+// that the admin's authenticator app holds the secret.
+func (s *Service) FinishSetup(ctx context.Context, f *Enrollment, code string, key *recovery.Key, cert ServedCertificate) error {
+	if key == nil || cert == nil {
+		return errors.New("setup needs a recovery key and a certificate")
 	}
-	return s.finishFirstAdmin(ctx, f, code, key)
+	return s.finishFirstAdmin(ctx, f, code, key, cert)
 }
 
-func (s *Service) finishFirstAdmin(ctx context.Context, f *Enrollment, code string, key *recovery.Key) error {
+func (s *Service) finishFirstAdmin(ctx context.Context, f *Enrollment, code string, key *recovery.Key, cert ServedCertificate) error {
 	if f.kind != firstAdmin {
 		return errors.New("this enrollment is not the first admin's")
 	}
@@ -197,7 +203,12 @@ func (s *Service) finishFirstAdmin(ctx context.Context, f *Enrollment, code stri
 			return err
 		}
 		if key != nil {
-			return key.Save(ctx, tx, now)
+			if err := key.Save(ctx, tx, now); err != nil {
+				return err
+			}
+		}
+		if cert != nil {
+			return cert.SaveServed(ctx, tx, s.box, now)
 		}
 		return nil
 	})

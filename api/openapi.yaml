@@ -84,6 +84,46 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /certificate:
+    get:
+      operationId: getCertificate
+      summary: The certificate Lanvoy serves
+      responses:
+        "200":
+          description: The certificate, without its key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Certificate"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: previewCertificate
+      summary: Preview replacing the certificate
+      description: |
+        Only admins may. Lanvoy checks that the key belongs to the
+        certificate, that the certificate is valid now and names the address
+        Lanvoy is open at, keeps the key encrypted, and previews the access
+        change that serves the certificate.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewCertificate"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /credentials:
     post:
       operationId: giveCredentials
@@ -493,6 +533,36 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Notice"
+    Certificate:
+      type: object
+      required: [fingerprint, names, issuer, notBefore, notAfter]
+      properties:
+        fingerprint:
+          description: The SHA-256 fingerprint, as browsers show it.
+          type: string
+        names:
+          description: The host names and addresses it holds.
+          type: array
+          items:
+            type: string
+        issuer:
+          type: string
+        notBefore:
+          type: string
+          format: date-time
+        notAfter:
+          type: string
+          format: date-time
+    NewCertificate:
+      type: object
+      required: [certificate, key]
+      properties:
+        certificate:
+          description: The certificate, then its intermediates, in PEM.
+          type: string
+        key:
+          description: The certificate's private key, in PEM; Lanvoy never sends it back.
+          type: string
     Notice:
       description: |
         A recovery at the Lanvoy machine's console, with the recovery key:

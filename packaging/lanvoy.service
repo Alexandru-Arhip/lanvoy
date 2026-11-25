@@ -26,7 +26,6 @@ NoNewPrivileges=yes
 # It writes only its own folders, and sees no home, device or kernel setting.
 StateDirectory=lanvoy
 StateDirectoryMode=0700
-ReadWritePaths=/etc/lanvoy/tls
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

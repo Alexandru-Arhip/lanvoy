@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
@@ -40,7 +41,10 @@ type Options struct {
 	Access   *access.Service
 	Machines *machines.Service
 	Engine   *changes.Engine
-	Events   *events.Broker
+
+	// Certificates serves Lanvoy's certificate and replaces it.
+	Certificates *certificate.Service
+	Events       *events.Broker
 
 	// Background bounds the changes the API starts: they run past the
 	// request that started them, until Lanvoy stops.
@@ -84,6 +88,7 @@ const (
 	sessionKey contextKey = iota
 	tokenKey
 	addressKey
+	hostKey
 )
 
 // public lists the operations that need no session.
@@ -92,11 +97,12 @@ func public(r *http.Request) bool {
 }
 
 // withSession finds the request's session, refuses requests without one
-// except to public operations, and hands handlers the session, its token and
-// the client's address.
+// except to public operations, and hands handlers the session, its token,
+// the client's address and the host it opened Lanvoy at.
 func (s *Server) withSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), addressKey, clientAddress(r))
+		ctx = context.WithValue(ctx, hostKey, hostOf(r))
 		if !public(r) {
 			cookie, err := r.Cookie(cookieName)
 			if err != nil {

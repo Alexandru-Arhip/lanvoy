@@ -25,6 +25,7 @@ export function Layout() {
           <Link to="/">Machines</Link>
           <Link to="/connect">Connect a machine</Link>
           <Link to="/emergency-keys">Emergency keys</Link>
+          <Link to="/certificate">Certificate</Link>
           <Link to="/history">History</Link>
         </nav>
         {session.data && (

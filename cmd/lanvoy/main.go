@@ -31,11 +31,10 @@ const (
 const usage = `usage:
   lanvoy version        print the version
   lanvoy migrate        bring the database up to date (` + migrationURLVariable + `)
-  lanvoy console        set the Lanvoy machine up, and recover access (` + databaseURLVariable + `,
-                        ` + certVariable + `, ` + tlsKeyVariable + `)
+  lanvoy console        set the Lanvoy machine up, and recover access (` + databaseURLVariable + `)
   lanvoy create-admin   create the first admin, in development builds only (` + databaseURLVariable + `)
-  lanvoy serve          serve Lanvoy over HTTPS (` + databaseURLVariable + `, ` + certVariable + `,
-                        ` + tlsKeyVariable + `, ` + listenVariable + `)`
+  lanvoy serve          serve Lanvoy over HTTPS (` + databaseURLVariable + `, ` + listenVariable + `; in
+                        development builds, ` + certVariable + ` and ` + tlsKeyVariable + `)`
 
 var errUsage = errors.New(usage)
 

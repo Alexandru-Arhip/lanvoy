@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/recovery"
 	"github.com/Alexandru-Arhip/lanvoy/internal/totp"
 )
@@ -22,7 +23,11 @@ func (f *fixture) setUp(t *testing.T) ([]byte, string) {
 	if err != nil {
 		t.Fatalf("start the first admin: %v", err)
 	}
-	if err := f.svc.FinishSetup(t.Context(), admin, f.nextCode(admin.secret), key); err != nil {
+	cert, err := certificate.Generate([]string{"lab-2"}, f.clock.Now())
+	if err != nil {
+		t.Fatalf("make the certificate: %v", err)
+	}
+	if err := f.svc.FinishSetup(t.Context(), admin, f.nextCode(admin.secret), key, cert); err != nil {
 		t.Fatalf("finish setup: %v", err)
 	}
 	return admin.secret, key.Secret()
@@ -64,7 +69,7 @@ func TestSetupSavesTheRecoveryKeyWithTheFirstAdmin(t *testing.T) {
 
 	g := newFixture(t)
 	admin, _ := g.svc.StartFirstAdmin(t.Context(), testName, testUsername, testPassword)
-	if err := g.svc.FinishSetup(t.Context(), admin, g.nextCode(admin.secret), nil); err == nil {
+	if err := g.svc.FinishSetup(t.Context(), admin, g.nextCode(admin.secret), nil, nil); err == nil {
 		t.Error("setup finished without a recovery key")
 	}
 	if n := g.count(t, "SELECT count(*) FROM accounts.accounts"); n != 0 {
