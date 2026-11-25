@@ -1,0 +1,296 @@
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
+	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
+	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
+)
+
+// pretendUser is an account on a pretend machine.
+type pretendUser struct {
+	password string
+	keys     []ssh.PublicKey
+	sudo     bool
+}
+
+// pretendMachine is a Debian machine as far as the connector can tell: it
+// answers the connector's scripts and keeps the accounts they create.
+type pretendMachine struct {
+	mu       sync.Mutex
+	address  string
+	facts    Facts
+	hostKey  ssh.Signer
+	users    map[string]*pretendUser
+	answers  bool
+	breakAcc bool // The account script fails.
+}
+
+func newPretendMachine(t *testing.T, address, hostName string, givenKey ssh.PublicKey) *pretendMachine {
+	t.Helper()
+	hostKey, _ := newSSHKey(t)
+	return &pretendMachine{
+		address: address,
+		facts: Facts{
+			SystemUUID:   newHandle(),
+			HostName:     hostName,
+			Distribution: "debian",
+			Version:      "13",
+			Kernel:       "6.12.48+deb13-cloud-amd64",
+			StartedAt:    time.Date(2026, 11, 25, 8, 0, 0, 0, time.UTC),
+			TimeZone:     "Etc/UTC",
+		},
+		hostKey: hostKey,
+		users: map[string]*pretendUser{
+			"debian": {password: "correct horse battery", keys: []ssh.PublicKey{givenKey}, sudo: true},
+		},
+		answers: true,
+	}
+}
+
+func (p *pretendMachine) user(name string) (pretendUser, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	u, ok := p.users[name]
+	if !ok {
+		return pretendUser{}, false
+	}
+	return *u, true
+}
+
+func (p *pretendMachine) setHostKey(t *testing.T) {
+	t.Helper()
+	key, _ := newSSHKey(t)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.hostKey = key
+}
+
+// pretendDialer reaches pretend machines by address.
+type pretendDialer struct {
+	machines map[string]*pretendMachine
+}
+
+func (d *pretendDialer) Dial(_ context.Context, address, username string, auth sshconn.Auth, hostKey ssh.PublicKey) (sshconn.Machine, error) {
+	p, ok := d.machines[address]
+	if !ok {
+		return nil, fmt.Errorf("reach %s: no route to host", address)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.answers {
+		return nil, fmt.Errorf("reach %s: connection timed out", address)
+	}
+	shown := p.hostKey.PublicKey()
+	if hostKey != nil && !bytes.Equal(hostKey.Marshal(), shown.Marshal()) {
+		return nil, sshconn.ErrHostKeyChanged
+	}
+	u, ok := p.users[username]
+	if !ok {
+		return nil, sshconn.ErrAuthFailed
+	}
+	signedIn := auth.Password != "" && auth.Password == u.password
+	if len(auth.PrivateKey) > 0 {
+		signer, err := ssh.ParsePrivateKey(auth.PrivateKey)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range u.keys {
+			if bytes.Equal(k.Marshal(), signer.PublicKey().Marshal()) {
+				signedIn = true
+			}
+		}
+	}
+	if !signedIn {
+		return nil, sshconn.ErrAuthFailed
+	}
+	return &pretendSession{machine: p, username: username, hostKey: shown}, nil
+}
+
+type pretendSession struct {
+	machine  *pretendMachine
+	username string
+	hostKey  ssh.PublicKey
+}
+
+func (s *pretendSession) Run(_ context.Context, script string, stdin []byte) ([]byte, error) {
+	p := s.machine
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	u := p.users[s.username]
+	privileged := s.username == "root" || u.sudo
+	switch script {
+	case readScript:
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		f := p.facts
+		return fmt.Appendf(nil, "system_uuid=%s\nhost_name=%s\ndistribution=%s\nversion=%s\nkernel=%s\nstarted=%d\ntime_zone=%s\n",
+			strings.ToUpper(f.SystemUUID), f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt.Unix(), f.TimeZone), nil
+	case asRoot(s.username, accountScript):
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		if p.breakAcc {
+			return nil, errors.New("exit status 1: useradd: cannot lock /etc/passwd")
+		}
+		key, _, _, _, err := ssh.ParseAuthorizedKey(stdin)
+		if err != nil {
+			return nil, fmt.Errorf("exit status 1: no key: %w", err)
+		}
+		p.users[AccountName] = &pretendUser{keys: []ssh.PublicKey{key}, sudo: true}
+		return nil, nil
+	case sudoCheck:
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		return nil, nil
+	}
+	return nil, fmt.Errorf("the pretend machine does not know the script %q", script)
+}
+
+func (s *pretendSession) HostKey() ssh.PublicKey { return s.hostKey }
+func (s *pretendSession) Close() error           { return nil }
+
+// fakeApprovers lets one admin approve with one code.
+type fakeApprovers struct{ admin int64 }
+
+func (a fakeApprovers) IsActiveAdmin(_ context.Context, personID int64) (bool, error) {
+	return personID == a.admin, nil
+}
+
+func (a fakeApprovers) ConfirmSecondFactor(_ context.Context, personID int64, code string) error {
+	if personID != a.admin || code != "123456" {
+		return errors.New("the code is wrong")
+	}
+	return nil
+}
+
+func newSSHKey(t *testing.T) (ssh.Signer, []byte) {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate a key: %v", err)
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatalf("make a signer: %v", err)
+	}
+	block, err := ssh.MarshalPrivateKey(private, "")
+	if err != nil {
+		t.Fatalf("encode the key: %v", err)
+	}
+	return signer, pem.EncodeToMemory(block)
+}
+
+// clock is a time that moves only when a test moves it.
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+type fixture struct {
+	db       *recordtest.DB
+	clock    *clock
+	machines *Service
+	engine   *changes.Engine
+	lab1     *pretendMachine
+	givenKey []byte // The private key of lab-1's debian user.
+	grace    int64  // An admin.
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	db := recordtest.New(t)
+	key := make([]byte, secrets.KeySize)
+	_, _ = rand.Read(key)
+	box, err := secrets.New(key)
+	if err != nil {
+		t.Fatalf("new box: %v", err)
+	}
+	signer, private := newSSHKey(t)
+	lab1 := newPretendMachine(t, "192.168.150.11", "lab-1", signer.PublicKey())
+	dialer := &pretendDialer{machines: map[string]*pretendMachine{lab1.address: lab1}}
+
+	f := &fixture{db: db, clock: &clock{now: time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)}, lab1: lab1, givenKey: private}
+	f.machines = New(db.Core, box, dialer)
+	f.machines.now = f.clock.Now
+	if err := db.Core.QueryRow(t.Context(),
+		"INSERT INTO accounts.people (name) VALUES ('Grace Example') RETURNING id").Scan(&f.grace); err != nil {
+		t.Fatalf("add Grace: %v", err)
+	}
+	f.engine = changes.New(db.Core, fakeApprovers{admin: f.grace}, f.machines.Kinds())
+	return f
+}
+
+// give keeps lab-1's debian credentials and returns their handle.
+func (f *fixture) give(t *testing.T, c Credentials) string {
+	t.Helper()
+	handle, err := f.machines.GiveCredentials(t.Context(), c)
+	if err != nil {
+		t.Fatalf("give credentials: %v", err)
+	}
+	return handle
+}
+
+func (f *fixture) debianKey() Credentials {
+	return Credentials{Username: "debian", PrivateKey: f.givenKey}
+}
+
+// previewConnect previews connecting lab-1 with the given handle.
+func (f *fixture) previewConnect(t *testing.T, handle string) (changes.Preview, error) {
+	t.Helper()
+	return f.engine.Preview(t.Context(), f.grace, ConnectKind, ConnectParameters{Address: f.lab1.address, Credentials: handle})
+}
+
+// connect previews, approves and starts connecting lab-1.
+func (f *fixture) connect(t *testing.T, c Credentials) changes.Report {
+	t.Helper()
+	p, err := f.previewConnect(t, f.give(t, c))
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if err := f.engine.Approve(t.Context(), p.ChangeID, f.grace, "123456", "connecting the lab"); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	report, err := f.engine.Start(t.Context(), p.ChangeID, f.grace)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	return report
+}
+
+func (f *fixture) count(t *testing.T, sql string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := f.db.Superuser.QueryRow(t.Context(), sql, args...).Scan(&n); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	return n
+}
