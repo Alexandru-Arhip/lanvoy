@@ -33,78 +33,74 @@ func migrateCommand(ctx context.Context, getenv func(string) string, t *terminal
 	return nil
 }
 
-func createAdminCommand(ctx context.Context, getenv func(string) string, t *terminal) error {
+// openRecord connects to the record as the core's role and opens its
+// secrets, for a command that needs both.
+func openRecord(ctx context.Context, getenv func(string) string, t *terminal) (*pgxpool.Pool, []byte, *secrets.Box, error) {
 	url := getenv(databaseURLVariable)
 	if url == "" {
-		return fmt.Errorf("%s is not set", databaseURLVariable)
+		return nil, nil, nil, fmt.Errorf("%s is not set", databaseURLVariable)
 	}
 	key, err := dataKey(getenv, t.warn)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	box, err := secrets.New(key)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
-		return fmt.Errorf("connect to the database: %w", err)
+		return nil, nil, nil, fmt.Errorf("connect to the database: %w", err)
 	}
-	defer pool.Close()
-	return createAdmin(ctx, access.New(pool, box), t)
+	return pool, key, box, nil
 }
 
-// createAdmin asks for the first admin's details, sets up their
-// authenticator app, and saves the account once a code from the app proves
-// it holds the secret.
-func createAdmin(ctx context.Context, svc *access.Service, t *terminal) error {
-	if err := svc.FirstAdminAllowed(ctx); err != nil {
-		return err
+// askAccount asks for a new account's name, user name and password, typed
+// twice.
+func askAccount(t *terminal) (name, username, password string, err error) {
+	if name, err = t.ask("Full name"); err != nil {
+		return "", "", "", err
 	}
-	t.show("Create Lanvoy's first admin.\n")
-	name, err := t.ask("Full name")
-	if err != nil {
-		return err
+	if username, err = t.ask("User name"); err != nil {
+		return "", "", "", err
 	}
-	username, err := t.ask("User name")
+	password, err = askPassword(t, "Password")
+	return name, username, password, err
+}
+
+// askPassword asks for a password twice, so a mistyped one is caught.
+func askPassword(t *terminal, question string) (string, error) {
+	password, err := t.askHidden(question)
 	if err != nil {
-		return err
+		return "", err
 	}
-	password, err := t.askHidden("Password")
+	again, err := t.askHidden(question + " again")
 	if err != nil {
-		return err
-	}
-	again, err := t.askHidden("Password again")
-	if err != nil {
-		return err
+		return "", err
 	}
 	if password != again {
-		return errors.New("the two passwords differ")
+		return "", errors.New("the two passwords differ")
 	}
+	return password, nil
+}
 
-	admin, err := svc.StartFirstAdmin(ctx, name, username, password)
-	if err != nil {
-		return err
-	}
+// confirmAuthenticator shows the secret an enrollment chose, and gives finish
+// codes from the app until one is right, codeAttempts at most.
+func confirmAuthenticator(t *terminal, e *access.Enrollment, finish func(code string) error) error {
 	t.show("\nAdd the account to an authenticator app by typing in this secret:\n\n    %s\n\n"+
 		"or by opening this link on the device that runs the app:\n\n    %s\n\n",
-		admin.AuthenticatorText(), admin.AuthenticatorURI())
-
+		e.AuthenticatorText(), e.AuthenticatorURI())
 	for range codeAttempts {
 		code, err := t.ask("Code from the app")
 		if err != nil {
 			return err
 		}
-		err = svc.FinishFirstAdmin(ctx, admin, code)
+		err = finish(code)
 		if errors.Is(err, access.ErrWrongCode) {
 			t.show("That code is wrong; check the app's clock and try again.\n")
 			continue
 		}
-		if err != nil {
-			return err
-		}
-		t.show("Admin %s is created. Sign in with the password and a code from the app.\n", username)
-		return nil
+		return err
 	}
 	return errors.New("no code matched; nothing was saved")
 }

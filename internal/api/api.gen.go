@@ -25,6 +25,7 @@ const (
 	EntryKindMachineLost     EntryKind = "machine lost"
 	EntryKindMachineRegained EntryKind = "machine regained"
 	EntryKindOutsideChange   EntryKind = "outside change"
+	EntryKindRecovery        EntryKind = "recovery"
 	EntryKindRun             EntryKind = "run"
 	EntryKindSelfApproval    EntryKind = "self-approval"
 	EntryKindSignInLock      EntryKind = "sign-in lock"
@@ -46,6 +47,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindMachineRegained:
 		return true
 	case EntryKindOutsideChange:
+		return true
+	case EntryKindRecovery:
 		return true
 	case EntryKindRun:
 		return true
@@ -91,6 +94,24 @@ func (e MachineState) Valid() bool {
 	case Built:
 		return true
 	case Observed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NoticeKind.
+const (
+	Created  NoticeKind = "created"
+	Restored NoticeKind = "restored"
+)
+
+// Valid indicates whether the value is a known member of the NoticeKind enum.
+func (e NoticeKind) Valid() bool {
+	switch e {
+	case Created:
+		return true
+	case Restored:
 		return true
 	default:
 		return false
@@ -233,7 +254,7 @@ type Entry struct {
 	Person      *int64    `json:"person,omitempty"`
 	Summary     string    `json:"summary"`
 
-	// Who Who acted, by name; or Lanvoy, its command line, or outside Lanvoy.
+	// Who Who acted, by name; or Lanvoy, its console, or outside Lanvoy.
 	Who string `json:"who"`
 }
 
@@ -277,6 +298,18 @@ type Machine struct {
 
 // MachineState defines model for Machine.State.
 type MachineState string
+
+// Notice A recovery at the Lanvoy machine's console, with the recovery key:
+// an admin's access restored, or a new admin created.
+type Notice struct {
+	At     time.Time  `json:"at"`
+	Id     int64      `json:"id"`
+	Kind   NoticeKind `json:"kind"`
+	Person Person     `json:"person"`
+}
+
+// NoticeKind defines model for Notice.Kind.
+type NoticeKind string
 
 // Person defines model for Person.
 type Person struct {
@@ -324,7 +357,10 @@ type ReportState string
 
 // Session defines model for Session.
 type Session struct {
-	Name      string      `json:"name"`
+	Name string `json:"name"`
+
+	// Notices The recoveries the person is yet to be shown, oldest first.
+	Notices   []Notice    `json:"notices"`
 	Person    int64       `json:"person"`
 	Role      SessionRole `json:"role"`
 	StartedAt time.Time   `json:"startedAt"`
@@ -476,6 +512,9 @@ type ServerInterface interface {
 	// SignIn Sign in
 	// (POST /session)
 	SignIn(w http.ResponseWriter, r *http.Request)
+	// DismissNotice Dismiss a notice
+	// (DELETE /session/notices/{notice})
+	DismissNotice(w http.ResponseWriter, r *http.Request, notice int64)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -905,6 +944,32 @@ func (siw *ServerInterfaceWrapper) SignIn(w http.ResponseWriter, r *http.Request
 	handler.ServeHTTP(w, r)
 }
 
+// DismissNotice operation middleware
+func (siw *ServerInterfaceWrapper) DismissNotice(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "notice" -------------
+	var notice int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "notice", r.PathValue("notice"), &notice, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "notice", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissNotice(w, r, notice)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -1028,6 +1093,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/session", wrapper.SignOut)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/session", wrapper.GetSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/session", wrapper.SignIn)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/session/notices/{notice}", wrapper.DismissNotice)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/credentials", wrapper.GiveCredentials)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines", wrapper.ListMachines)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect", wrapper.PreviewConnect)
@@ -2003,6 +2069,50 @@ func (response SignIn429JSONResponse) VisitSignInResponse(w http.ResponseWriter)
 	return err
 }
 
+type DismissNoticeRequestObject struct {
+	Notice int64 `json:"notice"`
+}
+
+type DismissNoticeResponseObject interface {
+	VisitDismissNoticeResponse(w http.ResponseWriter) error
+}
+
+type DismissNotice204Response struct {
+}
+
+func (response DismissNotice204Response) VisitDismissNoticeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DismissNotice401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DismissNotice401JSONResponse) VisitDismissNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DismissNotice404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DismissNotice404JSONResponse) VisitDismissNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// GetChange A change's report
@@ -2056,6 +2166,9 @@ type StrictServerInterface interface {
 	// SignIn Sign in
 	// (POST /session)
 	SignIn(ctx context.Context, request SignInRequestObject) (SignInResponseObject, error)
+	// DismissNotice Dismiss a notice
+	// (DELETE /session/notices/{notice})
+	DismissNotice(ctx context.Context, request DismissNoticeRequestObject) (DismissNoticeResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -2561,6 +2674,32 @@ func (sh *strictHandler) SignIn(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SignInResponseObject); ok {
 		if err := validResponse.VisitSignInResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DismissNotice operation middleware
+func (sh *strictHandler) DismissNotice(w http.ResponseWriter, r *http.Request, notice int64) {
+	var request DismissNoticeRequestObject
+
+	request.Notice = notice
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DismissNotice(ctx, request.(DismissNoticeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DismissNotice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DismissNoticeResponseObject); ok {
+		if err := validResponse.VisitDismissNoticeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

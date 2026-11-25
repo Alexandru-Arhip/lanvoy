@@ -24,6 +24,7 @@ const (
 	MachineRegained = "machine regained"
 	AccountCreated  = "account created"
 	SignInLock      = "sign-in lock"
+	Recovery        = "recovery"
 )
 
 // Entry is one event in the history.
@@ -32,7 +33,7 @@ type Entry struct {
 	Kind string
 
 	// PersonID is who acted, or zero: Lanvoy itself, the Lanvoy machine's
-	// command line, or someone outside Lanvoy. Names are looked up when
+	// console, or someone outside Lanvoy. Names are looked up when
 	// listing, so a replaced name shows its label.
 	PersonID   int64
 	PersonName string
@@ -55,8 +56,8 @@ func (e Entry) Who() string {
 		return e.PersonName
 	case e.Kind == OutsideChange:
 		return "outside Lanvoy"
-	case e.Kind == AccountCreated:
-		return "the Lanvoy machine's command line"
+	case e.Kind == AccountCreated, e.Kind == Recovery:
+		return "the Lanvoy machine's console"
 	}
 	return "Lanvoy"
 }

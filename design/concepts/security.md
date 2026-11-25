@@ -39,7 +39,9 @@ The terminal in the browser is the one way to change the infrastructure through 
 
 - The Lanvoy machine needs a TPM 2.0, built into its hardware or firmware, or virtual for evaluation. Lanvoy does not run without one.
 - The key that encrypts Lanvoy's secrets is sealed to the TPM, so a copied disk reveals nothing. It is sealed to the machine's TPM alone, not yet to the state the machine boots in ([#64](https://github.com/Alexandru-Arhip/lanvoy/issues/64)).
+- The machine's screen shows Lanvoy's console in place of a login prompt. Setup happens there; afterwards the console shows the address to open Lanvoy at, with its certificate's fingerprint, and offers recovery.
 - At setup, Lanvoy creates a recovery key and shows it once; the company keeps it offline. It decrypts the backups and the secrets on a fresh Lanvoy machine. Without it, a lost machine means lost secrets and history.
+- The recovery key is the private half of an [age](https://age-encryption.org) key pair, shown as one line of characters with a checksum that catches typos. The Lanvoy machine keeps only the public half, and a copy of the data key encrypted to it; the company can read a backup with the `age` tool, without Lanvoy.
 
 ## Updates and backups
 
@@ -53,6 +55,7 @@ The terminal in the browser is the one way to change the infrastructure through 
 - A person who loses their second factor is reset by another admin, as an access change, and registers a new factor at their next sign-in.
 - Each person can register two second factors, so losing one is not an emergency.
 - When the only admin loses access, recovery happens at the Lanvoy machine's own console, with the recovery key. It enters the history and is shown to everyone at their next sign-in.
+- A recovery either restores an admin's access, with a new password and second factor, for an admin who lost theirs; or creates a new admin, for when no admin is left, so the history never credits a successor's actions to the person who left.
 - No one outside the company can get into an installation, Lanvoy's maker included.
 
 ## Personal data

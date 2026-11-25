@@ -1,0 +1,9 @@
+[Unit]
+Description=Start Lanvoy once the machine is set up at its console
+
+[Path]
+PathExists=/var/lib/lanvoy/set-up
+Unit=lanvoy.service
+
+[Install]
+WantedBy=multi-user.target

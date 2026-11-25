@@ -47,8 +47,8 @@ func TestRunRejectsOtherArguments(t *testing.T) {
 func TestCommandsNeedTheirSettings(t *testing.T) {
 	t.Parallel()
 	for command, variable := range map[string]string{
-		"migrate":      migrationURLVariable,
-		"create-admin": databaseURLVariable,
+		"migrate": migrationURLVariable,
+		"console": databaseURLVariable,
 	} {
 		t.Run(command, func(t *testing.T) {
 			var out bytes.Buffer

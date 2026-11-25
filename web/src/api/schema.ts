@@ -28,6 +28,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/session/notices/{notice}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The recovery the notice tells of. */
+                notice: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Dismiss a notice
+         * @description Stops showing the signed-in person a recovery.
+         */
+        delete: operations["dismissNotice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/credentials": {
         parameters: {
             query?: never;
@@ -330,6 +353,21 @@ export interface components {
             role: "engineer" | "admin";
             /** Format: date-time */
             startedAt: string;
+            /** @description The recoveries the person is yet to be shown, oldest first. */
+            notices: components["schemas"]["Notice"][];
+        };
+        /**
+         * @description A recovery at the Lanvoy machine's console, with the recovery key:
+         *     an admin's access restored, or a new admin created.
+         */
+        Notice: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            kind: "restored" | "created";
+            person: components["schemas"]["Person"];
         };
         Error: {
             message: string;
@@ -453,8 +491,8 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock";
-            /** @description Who acted, by name; or Lanvoy, its command line, or outside Lanvoy. */
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock" | "recovery";
+            /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
             person?: number;
@@ -625,6 +663,29 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    dismissNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The recovery the notice tells of. */
+                notice: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dismissed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     giveCredentials: {

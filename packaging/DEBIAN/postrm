@@ -3,8 +3,12 @@
 # its database and roles.
 set -eu
 
+# Once Lanvoy is removed, the login prompt takes the machine's screen back.
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload
+	if [ "$1" = remove ]; then
+		systemctl try-restart getty@tty1.service
+	fi
 fi
 
 if [ "$1" = purge ]; then

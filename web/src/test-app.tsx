@@ -71,5 +71,6 @@ export const session = {
     name: "Grace Example",
     role: "admin",
     startedAt: "2026-11-25T09:00:00Z",
+    notices: [],
   },
 };

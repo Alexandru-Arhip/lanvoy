@@ -3,6 +3,7 @@ import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 
 import { $api } from "../api/client";
 import { useLiveState } from "../live";
+import { Notices } from "./Notices";
 
 export function Layout() {
   useLiveState();
@@ -41,6 +42,7 @@ export function Layout() {
         )}
       </header>
       <main>
+        {session.data && <Notices notices={session.data.notices} />}
         <Outlet />
       </main>
     </>

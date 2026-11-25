@@ -104,3 +104,39 @@ describe("a change", () => {
     expect(screen.getByText(/Approved by Ada Example/)).toBeDefined();
   });
 });
+
+describe("notices", () => {
+  test("a recovery is shown after sign-in until dismissed", async () => {
+    const requests = renderApp("/", [
+      {
+        ...session,
+        body: {
+          ...session.body,
+          notices: [
+            {
+              id: 3,
+              at: "2026-11-25T10:00:00Z",
+              kind: "created",
+              person: { id: 2, name: "Ada Example" },
+            },
+          ],
+        },
+      },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      { method: "DELETE", path: "/session/notices/3", status: 204 },
+    ]);
+    const notice = await screen.findByRole("status", { name: "Notices" });
+    expect(notice.textContent).toContain(
+      "Ada Example was created as a new admin.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) =>
+            r.method === "DELETE" && r.path === "/api/v1/session/notices/3",
+        ),
+      ).toBe(true);
+    });
+  });
+});
