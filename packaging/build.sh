@@ -30,6 +30,8 @@ chmod 0755 "$root"
 install -D -m 0755 "$binary" "$root/usr/bin/lanvoy"
 install -D -m 0644 "$here/lanvoy.env" "$root/etc/lanvoy/lanvoy.env"
 install -D -m 0644 "$here/lanvoy.service" "$root/usr/lib/systemd/system/lanvoy.service"
+install -D -m 0644 "$here/lanvoy.path" "$root/usr/lib/systemd/system/lanvoy.path"
+install -D -m 0644 "$here/lanvoy-console.conf" "$root/usr/lib/systemd/system/getty@tty1.service.d/lanvoy-console.conf"
 install -D -m 0644 "$here/lanvoy.sysusers" "$root/usr/lib/sysusers.d/lanvoy.conf"
 
 install -d -m 0755 "$root/DEBIAN"

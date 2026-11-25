@@ -39,12 +39,9 @@ The command line takes its settings from the environment:
 
 The interface is built into the binary with the `webui` build tag, so `make build` and `make serve` build it first; a binary without it answers its pages with a note. `api/openapi.yaml` describes the API. The Go types and server, and the interface's types, are generated from it; edit the description, then run `make generate`. Lanvoy makes a self-signed certificate the first time it serves without one, in `.dev/tls/` during development.
 
-`packaging/` holds the Debian package: its control file, maintainer scripts, systemd service and default settings, which `make package` assembles around a release build with `dpkg-deb`. The package runs Lanvoy as the system user `lanvoy` on Debian's PostgreSQL, reached over its local socket without a password, and brings the record up to date at every upgrade. It installs only on a machine with a TPM 2.0 and seals a new data key to that TPM, bound to no boot state yet ([#64](https://github.com/Alexandru-Arhip/lanvoy/issues/64)); systemd unseals the key for the service alone. Its settings live in `/etc/lanvoy/lanvoy.env`, which the `lanvoy` command reads too. A command that needs the data key runs through systemd, which unseals it; the first admin is created with:
+`packaging/` holds the Debian package: its control file, maintainer scripts, systemd service and default settings, which `make package` assembles around a release build with `dpkg-deb`. The package runs Lanvoy as the system user `lanvoy` on Debian's PostgreSQL, reached over its local socket without a password, and brings the record up to date at every upgrade. It installs only on a machine with a TPM 2.0 and seals a new data key to that TPM, bound to no boot state yet ([#64](https://github.com/Alexandru-Arhip/lanvoy/issues/64)); systemd unseals the key for the service alone. Its settings live in `/etc/lanvoy/lanvoy.env`, which the `lanvoy` command reads too.
 
-```sh
-sudo systemd-run --pty --wait --quiet --collect --property=User=lanvoy \
-  --property=LoadCredentialEncrypted=data-key:/var/lib/lanvoy/data-key.cred lanvoy create-admin
-```
+Once installed, the machine's screen shows Lanvoy's console, `lanvoy console`, in place of the login prompt: setup there shows the recovery key once, makes the certificate and creates the first admin, and only then does Lanvoy's service start. Afterwards the console shows the address and the certificate's fingerprint, and recovers access with the recovery key. `make create-admin` creates a first admin without a recovery key, which only development builds can do.
 
 The package's version, `0.1.0~dev.<commit time>.<commit>`, rises with every commit, so a newer build always upgrades an older one.
 

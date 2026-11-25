@@ -36,9 +36,10 @@ func (c *clock) Advance(d time.Duration) {
 }
 
 type fixture struct {
-	db    *recordtest.DB
-	svc   *Service
-	clock *clock
+	db      *recordtest.DB
+	svc     *Service
+	clock   *clock
+	dataKey []byte
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -53,7 +54,7 @@ func newFixture(t *testing.T) *fixture {
 	c := &clock{now: time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)}
 	svc := New(db.Core, box)
 	svc.now = c.Now
-	return &fixture{db: db, svc: svc, clock: c}
+	return &fixture{db: db, svc: svc, clock: c, dataKey: key}
 }
 
 // createFirstAdmin creates the first admin the way the command line does,

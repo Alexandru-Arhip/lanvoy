@@ -49,12 +49,37 @@ func (s *Server) GetSession(ctx context.Context, _ GetSessionRequestObject) (Get
 	if !ok {
 		return nil, errors.New("no session in a request that needs one")
 	}
+	notices, err := s.Access.Notices(ctx, session.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Notice, len(notices))
+	for i, n := range notices {
+		out[i] = Notice{Id: n.RecoveryID, At: n.At, Kind: NoticeKind(n.Kind), Person: Person{Id: n.PersonID, Name: n.PersonName}}
+	}
 	return GetSession200JSONResponse{
 		Person:    session.PersonID,
 		Name:      session.Name,
 		Role:      SessionRole(session.Role),
 		StartedAt: session.StartedAt,
+		Notices:   out,
 	}, nil
+}
+
+// DismissNotice stops showing the signed-in person a recovery.
+func (s *Server) DismissNotice(ctx context.Context, request DismissNoticeRequestObject) (DismissNoticeResponseObject, error) {
+	session, ok := ctx.Value(sessionKey).(access.Session)
+	if !ok {
+		return nil, errors.New("no session in a request that needs one")
+	}
+	err := s.Access.DismissNotice(ctx, session.AccountID, request.Notice)
+	if errors.Is(err, access.ErrNoNotice) {
+		return nil, fail(http.StatusNotFound, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return DismissNotice204Response{}, nil
 }
 
 // SignOut ends the session and clears the cookie.

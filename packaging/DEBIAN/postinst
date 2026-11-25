@@ -30,8 +30,11 @@ SELECT 'CREATE DATABASE lanvoy' WHERE NOT EXISTS (SELECT FROM pg_database WHERE 
 SQL
 runuser -u postgres -- env LANVOY_MIGRATION_DATABASE_URL="$database" /usr/bin/lanvoy migrate
 
+# Lanvoy starts once the machine is set up; the console takes the machine's
+# screen, or runs the new version.
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload
-	systemctl enable lanvoy.service
-	systemctl restart lanvoy.service
+	systemctl enable lanvoy.path
+	systemctl start lanvoy.path
+	systemctl try-restart getty@tty1.service
 fi

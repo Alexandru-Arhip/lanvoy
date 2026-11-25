@@ -120,7 +120,7 @@ func TestTheHistoryListsEverythingNewestFirst(t *testing.T) {
 	if outside.Who() != "outside Lanvoy" || outside.MachineName != "lab-2" || outside.Summary != "time zone: Etc/UTC → America/New_York" {
 		t.Errorf("the outside change reads %q by %q on %q", outside.Summary, outside.Who(), outside.MachineName)
 	}
-	if first := entries[len(entries)-1]; first.Who() != "the Lanvoy machine's command line" || first.AboutPersonName != "Grace Example" {
+	if first := entries[len(entries)-1]; first.Who() != "the Lanvoy machine's console" || first.AboutPersonName != "Grace Example" {
 		t.Errorf("the first admin's creation reads %q about %q", first.Who(), first.AboutPersonName)
 	}
 }
@@ -191,5 +191,19 @@ func TestAReplacedNameShowsItsLabelEverywhere(t *testing.T) {
 		if e.PersonID == w.ada && e.PersonName != "former engineer 7" {
 			t.Errorf("a %s entry names %q, want the label", e.Kind, e.PersonName)
 		}
+	}
+}
+
+func TestARecoveryIsTheConsolesDoing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	if _, err := w.db.Core.Exec(t.Context(),
+		"INSERT INTO history.recoveries (person_id, kind) VALUES ($1, 'restored')", w.grace); err != nil {
+		t.Fatalf("record a recovery: %v", err)
+	}
+	e := w.list(t, Filter{Person: w.grace})[0]
+	if e.Kind != Recovery || e.Who() != "the Lanvoy machine's console" || e.AboutPersonName != "Grace Example" ||
+		e.Summary != "restored an admin's access" {
+		t.Errorf("the recovery reads %q, %q by %q about %q", e.Kind, e.Summary, e.Who(), e.AboutPersonName)
 	}
 }

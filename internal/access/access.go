@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/recovery"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/totp"
 )
@@ -68,25 +69,37 @@ func (s *Service) SetClock(now func() time.Time) {
 	s.now = now
 }
 
-// FirstAdmin is the first admin's account while it is created on the Lanvoy
-// machine's command line: the authenticator secret is chosen, and nothing is
-// saved until a code from the app proves it holds the secret.
-type FirstAdmin struct {
+// Enrollment is an account while it gets a new authenticator at the Lanvoy
+// machine's console: the first admin, or an admin a recovery restores or
+// creates. The secret is chosen, and nothing is saved until a code from the
+// app proves it holds the secret.
+type Enrollment struct {
+	kind         enrollmentKind
+	accountID    int64 // The account a recovery restores.
+	personID     int64
 	name         string
 	username     string
 	passwordHash string
 	secret       []byte
 }
 
+type enrollmentKind int
+
+const (
+	firstAdmin enrollmentKind = iota
+	restoredAdmin
+	newAdmin
+)
+
 // AuthenticatorText returns the secret to type into an authenticator app.
-func (f *FirstAdmin) AuthenticatorText() string {
-	return totp.Text(f.secret)
+func (e *Enrollment) AuthenticatorText() string {
+	return totp.Text(e.secret)
 }
 
 // AuthenticatorURI returns the link that adds the secret to an authenticator
 // app.
-func (f *FirstAdmin) AuthenticatorURI() string {
-	return totp.URI(f.secret, Issuer, f.username)
+func (e *Enrollment) AuthenticatorURI() string {
+	return totp.URI(e.secret, Issuer, e.username)
 }
 
 // FirstAdminAllowed returns ErrAdminExists once an admin exists, so the
@@ -105,24 +118,35 @@ func (s *Service) FirstAdminAllowed(ctx context.Context) error {
 // StartFirstAdmin checks the first admin's name, user name and password, and
 // chooses their authenticator secret. It returns ErrAdminExists once an
 // admin exists.
-func (s *Service) StartFirstAdmin(ctx context.Context, name, username, password string) (*FirstAdmin, error) {
-	if err := checkName(name); err != nil {
-		return nil, err
-	}
-	if err := checkUsername(username); err != nil {
-		return nil, err
-	}
-	if err := checkPasswordRules(password); err != nil {
+func (s *Service) StartFirstAdmin(ctx context.Context, name, username, password string) (*Enrollment, error) {
+	if err := checkAccount(name, username, password); err != nil {
 		return nil, err
 	}
 	if err := s.FirstAdminAllowed(ctx); err != nil {
 		return nil, err
 	}
+	return enroll(ctx, firstAdmin, name, username, password)
+}
+
+// checkAccount checks a new account's name, user name and password.
+func checkAccount(name, username, password string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	if err := checkUsername(username); err != nil {
+		return err
+	}
+	return checkPasswordRules(password)
+}
+
+// enroll hashes the password and chooses the authenticator secret.
+func enroll(ctx context.Context, kind enrollmentKind, name, username, password string) (*Enrollment, error) {
 	hash, err := hashPassword(ctx, password)
 	if err != nil {
 		return nil, err
 	}
-	return &FirstAdmin{
+	return &Enrollment{
+		kind:         kind,
 		name:         strings.TrimSpace(name),
 		username:     username,
 		passwordHash: hash,
@@ -132,8 +156,26 @@ func (s *Service) StartFirstAdmin(ctx context.Context, name, username, password 
 
 // FinishFirstAdmin saves the first admin, once code shows that their
 // authenticator app holds the secret. The account's creation enters the
-// history.
-func (s *Service) FinishFirstAdmin(ctx context.Context, f *FirstAdmin, code string) error {
+// history. It saves no recovery key, which only development builds may skip;
+// the Lanvoy machine's setup calls FinishSetup.
+func (s *Service) FinishFirstAdmin(ctx context.Context, f *Enrollment, code string) error {
+	return s.finishFirstAdmin(ctx, f, code, nil)
+}
+
+// FinishSetup ends the Lanvoy machine's setup: it saves the first admin and
+// the recovery key's public half together, once code shows that the admin's
+// authenticator app holds the secret.
+func (s *Service) FinishSetup(ctx context.Context, f *Enrollment, code string, key *recovery.Key) error {
+	if key == nil {
+		return errors.New("setup needs a recovery key")
+	}
+	return s.finishFirstAdmin(ctx, f, code, key)
+}
+
+func (s *Service) finishFirstAdmin(ctx context.Context, f *Enrollment, code string, key *recovery.Key) error {
+	if f.kind != firstAdmin {
+		return errors.New("this enrollment is not the first admin's")
+	}
 	now := s.now()
 	step, ok := totp.Verify(f.secret, code, now)
 	if !ok {
@@ -151,29 +193,53 @@ func (s *Service) FinishFirstAdmin(ctx context.Context, f *FirstAdmin, code stri
 			return ErrAdminExists
 		}
 
-		var personID, accountID int64
-		if err := tx.QueryRow(ctx,
-			"INSERT INTO accounts.people (name) VALUES ($1) RETURNING id", f.name).Scan(&personID); err != nil {
+		if _, err := s.createAdmin(ctx, tx, f, step, now); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO accounts.accounts (person_id, username, role, password_hash, created_at)
-			VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-			personID, f.username, Admin, f.passwordHash, now).Scan(&accountID); err != nil {
-			return err
+		if key != nil {
+			return key.Save(ctx, tx, now)
 		}
-		// The code just given counts as used.
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO accounts.authenticators (account_id, secret, last_used_step, created_at)
-			VALUES ($1, $2, $3, $4)`,
-			accountID, s.box.Seal(f.secret, authenticatorPlace(accountID)), step, now); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx,
-			"INSERT INTO history.account_creations (person_id, role) VALUES ($1, $2)", personID, Admin)
-		return err
+		return nil
 	})
+	return usernameTaken(err)
+}
 
+// createAdmin saves a new admin's person, account and authenticator, with
+// the code at step counting as used, and enters the account's creation in
+// the history as the console's doing.
+func (s *Service) createAdmin(ctx context.Context, tx pgx.Tx, e *Enrollment, step int64, now time.Time) (int64, error) {
+	var personID, accountID int64
+	if err := tx.QueryRow(ctx,
+		"INSERT INTO accounts.people (name) VALUES ($1) RETURNING id", e.name).Scan(&personID); err != nil {
+		return 0, err
+	}
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO accounts.accounts (person_id, username, role, password_hash, created_at)
+		VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		personID, e.username, Admin, e.passwordHash, now).Scan(&accountID); err != nil {
+		return 0, err
+	}
+	if err := s.addAuthenticator(ctx, tx, accountID, e.secret, step, now); err != nil {
+		return 0, err
+	}
+	_, err := tx.Exec(ctx,
+		"INSERT INTO history.account_creations (person_id, role) VALUES ($1, $2)", personID, Admin)
+	return personID, err
+}
+
+// addAuthenticator saves an authenticator, with the code at step counting as
+// used.
+func (s *Service) addAuthenticator(ctx context.Context, tx pgx.Tx, accountID int64, secret []byte, step int64, now time.Time) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO accounts.authenticators (account_id, secret, last_used_step, created_at)
+		VALUES ($1, $2, $3, $4)`,
+		accountID, s.box.Seal(secret, authenticatorPlace(accountID)), step, now)
+	return err
+}
+
+// usernameTaken turns the database's refusal of a taken user name into
+// ErrUsernameTaken.
+func usernameTaken(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "accounts_username_key" {
 		return ErrUsernameTaken

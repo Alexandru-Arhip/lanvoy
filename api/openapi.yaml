@@ -64,6 +64,26 @@ paths:
                 type: string
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /session/notices/{notice}:
+    parameters:
+      - name: notice
+        in: path
+        required: true
+        description: The recovery the notice tells of.
+        schema:
+          type: integer
+          format: int64
+    delete:
+      operationId: dismissNotice
+      summary: Dismiss a notice
+      description: Stops showing the signed-in person a recovery.
+      responses:
+        "204":
+          description: Dismissed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /credentials:
     post:
       operationId: giveCredentials
@@ -455,7 +475,7 @@ components:
           description: Six digits from the authenticator app.
     Session:
       type: object
-      required: [person, name, role, startedAt]
+      required: [person, name, role, startedAt, notices]
       properties:
         person:
           type: integer
@@ -468,6 +488,29 @@ components:
         startedAt:
           type: string
           format: date-time
+        notices:
+          description: The recoveries the person is yet to be shown, oldest first.
+          type: array
+          items:
+            $ref: "#/components/schemas/Notice"
+    Notice:
+      description: |
+        A recovery at the Lanvoy machine's console, with the recovery key:
+        an admin's access restored, or a new admin created.
+      type: object
+      required: [id, at, kind, person]
+      properties:
+        id:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+        kind:
+          type: string
+          enum: [restored, created]
+        person:
+          $ref: "#/components/schemas/Person"
     Error:
       type: object
       required: [message]
@@ -709,10 +752,10 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery]
         who:
           type: string
-          description: Who acted, by name; or Lanvoy, its command line, or outside Lanvoy.
+          description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.
         person:
           type: integer
           format: int64

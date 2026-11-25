@@ -6,10 +6,11 @@ set -eu
 if [ -d /run/systemd/system ]; then
 	case "$1" in
 	remove)
-		systemctl disable --now lanvoy.service
+		systemctl disable --now lanvoy.path
+		systemctl stop lanvoy.service
 		;;
 	upgrade | deconfigure | failed-upgrade)
-		systemctl stop lanvoy.service
+		systemctl stop lanvoy.path lanvoy.service
 		;;
 	esac
 fi

@@ -5,18 +5,14 @@
 package packaging
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/base32"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,8 +20,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Alexandru-Arhip/lanvoy/internal/totp"
 )
 
 // lab2 is the lab machine the package is installed on; the connector's lab
@@ -33,14 +27,14 @@ import (
 const lab2 = "192.168.150.12"
 
 const (
-	adminName     = "Grace Example"
-	adminUsername = "grace"
-	adminPassword = "correct horse battery"
+	firstPassword  = "correct horse battery"
+	secondPassword = "staple battery horse correct"
 )
 
 // TestLabPackage installs the package on a fresh Debian 13 machine with a TPM,
-// signs in over HTTPS, restarts the machine, upgrades the package, moves its
-// disk to a machine with another TPM and then to one without, and purges it.
+// sets it up at its console, restarts the machine, upgrades the package,
+// recovers access with the recovery key, moves the disk to a machine with
+// another TPM and then to one without, and purges the package.
 func TestLabPackage(t *testing.T) {
 	first := os.Getenv("LANVOY_PACKAGE")
 	if first == "" {
@@ -54,23 +48,37 @@ func TestLabPackage(t *testing.T) {
 	m.copy(newer, "/var/tmp/lanvoy-newer.deb")
 	t.Cleanup(func() { m.runQuietly("sudo apt-get purge -y -q lanvoy; rm -f /var/tmp/lanvoy-*.deb") })
 
-	// Installing gives a Lanvoy that answers over HTTPS, as its own user, with
-	// its data key sealed to the TPM and nowhere in the clear.
+	// Installing puts Lanvoy's console on the machine's screen, seals the data
+	// key to the TPM, and leaves Lanvoy waiting for setup.
 	m.run("", "sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q /var/tmp/lanvoy-first.deb")
-	waitForHTTPS(t)
-	if user := m.run("", "ps -o user= -C lanvoy"); strings.TrimSpace(user) != "lanvoy" {
-		t.Errorf("the service runs as %q, want lanvoy", user)
+	if command := m.run("", "systemctl show -p ExecStart --value getty@tty1.service"); !strings.Contains(command, "/usr/bin/lanvoy console") {
+		t.Errorf("the machine's screen runs %q, want Lanvoy's console", command)
 	}
+	m.waitForScreen("Set up this Lanvoy machine.")
 	if files := m.run("", "sudo ls /var/lib/lanvoy"); files != "data-key.cred" {
 		t.Errorf("/var/lib/lanvoy holds %q, want only the sealed key", files)
 	}
-	a := createAdmin(t, m)
-	a.signIn(t)
+	m.notServing()
 
-	// The TPM unseals the key after a restart.
+	// Setup at the console starts Lanvoy, with the certificate the console
+	// shows the fingerprint of, as its own user.
+	grace := newAdmin("grace", firstPassword)
+	recoveryKey, shownFingerprint := m.setUp(grace)
+	waitForHTTPS(t)
+	if served := servedFingerprint(t); served != shownFingerprint {
+		t.Errorf("Lanvoy serves the certificate %s, the console shows %s", served, shownFingerprint)
+	}
+	if user := m.run("", "ps -o user= -C lanvoy | sort -u"); user != "lanvoy" {
+		t.Errorf("Lanvoy runs as %q, want lanvoy alone", user)
+	}
+	grace.signIn(t)
+
+	// The TPM unseals the key after a restart, and the screen shows where to
+	// open Lanvoy.
 	m.restart()
 	waitForHTTPS(t)
-	a.signIn(t)
+	m.waitForScreen("Open Lanvoy in a browser at:")
+	grace.signIn(t)
 
 	// Upgrading keeps the record, the data key and the edited settings.
 	m.run("", "echo '# kept across upgrades' | sudo tee -a /etc/lanvoy/lanvoy.env >/dev/null")
@@ -82,7 +90,40 @@ func TestLabPackage(t *testing.T) {
 		t.Error("the upgrade replaced the edited settings")
 	}
 	waitForHTTPS(t)
-	a.signIn(t)
+	grace.signIn(t)
+
+	// The recovery key restores Grace's access, then creates a new admin.
+	before := *grace
+	m.restore(recoveryKey, grace, secondPassword)
+	if status := before.trySignIn(t); status != http.StatusUnauthorized {
+		t.Errorf("the password and authenticator from before the recovery: %d, want 401", status)
+	}
+	grace.signIn(t)
+	ada := newAdmin("ada", secondPassword)
+	m.createAdmin(recoveryKey, ada)
+	ada.signIn(t)
+
+	// Each recovery is in the history, and shown at the next sign-in until
+	// dismissed.
+	var entries []struct{ Kind, Who string }
+	grace.get(t, "/history", &entries)
+	recoveries := 0
+	for _, e := range entries {
+		if e.Kind == "recovery" && e.Who == "the Lanvoy machine's console" {
+			recoveries++
+		}
+	}
+	if recoveries != 2 {
+		t.Errorf("the history lists %d recoveries by the console, want 2", recoveries)
+	}
+	notices := grace.notices(t)
+	if len(notices) != 2 || notices[0].Kind != "restored" || notices[1].Kind != "created" {
+		t.Fatalf("Grace's notices are %+v, want her access restored, then Ada created", notices)
+	}
+	grace.dismiss(t, notices[0].ID)
+	if left := grace.notices(t); len(left) != 1 {
+		t.Errorf("Grace's notices after dismissing one are %+v, want one", left)
+	}
 
 	// The same disk in a machine with another TPM reveals no secret: the key
 	// stays sealed, Lanvoy does not start, and the record holds the
@@ -92,10 +133,10 @@ func TestLabPackage(t *testing.T) {
 	if _, err := m.try("sudo systemd-creds decrypt --name=data-key /var/lib/lanvoy/data-key.cred - >/dev/null"); err == nil {
 		t.Error("another TPM unsealed the data key")
 	}
-	m.refusesToStart()
+	m.notServing()
 	dump := m.run("", "sudo -u postgres pg_dump --data-only lanvoy")
-	if strings.Contains(strings.ToLower(dump), hex.EncodeToString(a.secret)) ||
-		strings.Contains(dump, base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(a.secret)) {
+	if strings.Contains(strings.ToLower(dump), hex.EncodeToString(grace.secret)) ||
+		strings.Contains(dump, base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(grace.secret)) {
 		t.Error("the record holds the authenticator secret in the clear")
 	}
 
@@ -104,9 +145,10 @@ func TestLabPackage(t *testing.T) {
 	if _, err := m.try("test -e /sys/class/tpm/tpm0"); err == nil {
 		t.Fatal("the machine still has a TPM")
 	}
-	m.refusesToStart()
+	m.notServing()
 
-	// Purging deletes the settings, the data, the database and its roles.
+	// Purging deletes the settings, the data, the database and its roles, and
+	// gives the screen back to the login prompt.
 	m.run("", "sudo apt-get purge -y -q lanvoy")
 	if left := m.run("", "ls -d /etc/lanvoy /var/lib/lanvoy 2>/dev/null || true"); left != "" {
 		t.Errorf("purging left %q", left)
@@ -114,6 +156,9 @@ func TestLabPackage(t *testing.T) {
 	left := m.run("", `sudo -u postgres psql -At -c "SELECT (SELECT count(*) FROM pg_database WHERE datname = 'lanvoy') + (SELECT count(*) FROM pg_roles WHERE rolname LIKE 'lanvoy%')"`)
 	if left != "0" {
 		t.Errorf("purging left %s of the database and its roles", left)
+	}
+	if command := m.run("", "systemctl show -p ExecStart --value getty@tty1.service"); !strings.Contains(command, "agetty") {
+		t.Errorf("after purging, the machine's screen runs %q, want the login prompt", command)
 	}
 
 	out, err := m.try("sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q /var/tmp/lanvoy-first.deb 2>&1")
@@ -316,11 +361,11 @@ func (m *machine) stop() {
 	m.virsh("destroy", domain)
 }
 
-// refusesToStart checks that Lanvoy's service does not run and nothing
-// answers over HTTPS.
-func (m *machine) refusesToStart() {
+// notServing checks that Lanvoy's service does not run and nothing answers
+// over HTTPS.
+func (m *machine) notServing() {
 	m.t.Helper()
-	time.Sleep(15 * time.Second) // Long enough for the service to start, were it able.
+	time.Sleep(15 * time.Second) // Long enough for the service to start, were it about to.
 	if state, _ := m.try("systemctl is-active lanvoy"); state == "active" {
 		m.t.Error("Lanvoy runs")
 	}
@@ -360,72 +405,19 @@ func waitForHTTPS(t *testing.T) {
 	}
 }
 
-// admin is the first admin, and the last time step whose code was used.
-type admin struct {
-	secret   []byte
-	lastStep int64
-}
-
-// code returns a code no one used yet, waiting for the next step if needed.
-func (a *admin) code() string {
-	for totp.Step(time.Now()) <= a.lastStep {
-		time.Sleep(time.Second)
-	}
-	a.lastStep = totp.Step(time.Now())
-	return totp.Code(a.secret, a.lastStep)
-}
-
-// createAdmin creates the first admin as the machine's command line does.
-func createAdmin(t *testing.T, m *machine) *admin {
-	t.Helper()
-	// The command needs the data key, which only systemd unseals.
-	cmd := exec.CommandContext(t.Context(), "ssh", m.ssh("debian@"+lab2, "sudo systemd-run --pipe --wait --quiet --collect "+
-		"--property=User=lanvoy --property=LoadCredentialEncrypted=data-key:/var/lib/lanvoy/data-key.cred lanvoy create-admin")...)
-	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start create-admin: %v", err)
-	}
-	_, _ = fmt.Fprintf(stdin, "%s\n%s\n%s\n%s\n", adminName, adminUsername, adminPassword, adminPassword)
-
-	a := &admin{}
-	lines := bufio.NewScanner(stdout)
-	for lines.Scan() {
-		link, err := url.Parse(strings.TrimSpace(lines.Text()))
-		if err != nil || link.Scheme != "otpauth" {
-			continue
+// waitForScreen waits until the machine's screen shows text.
+func (m *machine) waitForScreen(text string) {
+	m.t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		// The screen's text, 80 columns to a row, without line breaks.
+		screen, err := m.try("sudo cat /dev/vcs1")
+		if err == nil && strings.Contains(screen, text) {
+			return
 		}
-		a.secret, err = base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(link.Query().Get("secret"))
-		if err != nil {
-			t.Fatalf("read the secret: %v", err)
+		if time.Now().After(deadline) {
+			m.t.Fatalf("the machine's screen does not show %q: %v", text, err)
 		}
-		_, _ = fmt.Fprintf(stdin, "%s\n", a.code())
-		_ = stdin.Close()
-	}
-	_, _ = io.Copy(io.Discard, stdout)
-	if err := cmd.Wait(); err != nil || a.secret == nil {
-		t.Fatalf("create-admin: %v\n%s", err, stderr.String())
-	}
-	return a
-}
-
-// signIn signs in over HTTPS as Lanvoy's own pages do.
-func (a *admin) signIn(t *testing.T) {
-	t.Helper()
-	body, _ := json.Marshal(map[string]string{"username": adminUsername, "password": adminPassword, "code": a.code()})
-	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+lab2+"/api/v1/session", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "https://"+lab2)
-	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("sign in: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusNoContent {
-		out, _ := io.ReadAll(resp.Body)
-		t.Fatalf("sign in: %d %s", resp.StatusCode, out)
+		time.Sleep(2 * time.Second)
 	}
 }
