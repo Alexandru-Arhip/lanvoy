@@ -38,7 +38,7 @@ The terminal in the browser is the one way to change the infrastructure through 
 ## The Lanvoy machine
 
 - The Lanvoy machine needs a TPM 2.0, built into its hardware or firmware, or virtual for evaluation. Lanvoy does not run without one.
-- The key that encrypts Lanvoy's secrets is sealed to the TPM, so a copied disk reveals nothing.
+- The key that encrypts Lanvoy's secrets is sealed to the TPM, so a copied disk reveals nothing. It is sealed to the machine's TPM alone, not yet to the state the machine boots in ([#64](https://github.com/Alexandru-Arhip/lanvoy/issues/64)).
 - At setup, Lanvoy creates a recovery key and shows it once; the company keeps it offline. It decrypts the backups and the secrets on a fresh Lanvoy machine. Without it, a lost machine means lost secrets and history.
 
 ## Updates and backups

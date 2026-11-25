@@ -52,6 +52,10 @@
     </interface>
     <serial type='pty'/>
     <console type='pty'/>
+    <!-- A virtual TPM 2.0, emulated by swtpm, as the Lanvoy machine needs. -->
+    <tpm model='tpm-crb'>
+      <backend type='emulator' version='2.0'/>
+    </tpm>
     <rng model='virtio'>
       <backend model='random'>/dev/urandom</backend>
     </rng>

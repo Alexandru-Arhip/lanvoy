@@ -1,5 +1,3 @@
-//go:build dev
-
 package main
 
 import (
@@ -16,8 +14,8 @@ import (
 )
 
 // certificate loads the certificate Lanvoy serves. When both files are
-// missing, a development build makes a self-signed one for this computer;
-// step 2's setup does the same on the Lanvoy machine.
+// missing, it makes a self-signed one, until the Lanvoy machine's setup at its
+// console makes the certificate or takes the company's own.
 func certificate(certFile, keyFile string, warn io.Writer) (tls.Certificate, error) {
 	if certFile == "" || keyFile == "" {
 		return tls.Certificate{}, fmt.Errorf("%s and %s must both be set", certVariable, tlsKeyVariable)
@@ -38,7 +36,7 @@ func certificate(certFile, keyFile string, warn io.Writer) (tls.Certificate, err
 		if err := os.WriteFile(certFile, certPEM, 0o644); err != nil { //nolint:gosec // A certificate is public.
 			return tls.Certificate{}, err
 		}
-		_, _ = fmt.Fprintf(warn, "lanvoy: development build: made a self-signed certificate in %s; the browser asks once to trust it\n", certFile)
+		_, _ = fmt.Fprintf(warn, "lanvoy: made a self-signed certificate in %s; the browser asks once to trust it\n", certFile)
 	}
 	return tls.LoadX509KeyPair(certFile, keyFile)
 }

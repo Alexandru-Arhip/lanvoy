@@ -9,6 +9,10 @@ Type=exec
 User=lanvoy
 Group=lanvoy
 ExecStart=/usr/bin/lanvoy serve
+
+# The data key, which systemd unseals from the TPM and hands to the service
+# alone; the service itself never reaches the TPM.
+LoadCredentialEncrypted=data-key:/var/lib/lanvoy/data-key.cred
 Restart=on-failure
 RestartSec=5s
 
