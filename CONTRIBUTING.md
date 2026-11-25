@@ -4,17 +4,28 @@
 
 Building Lanvoy needs Go 1.27.4 or later and Node.js 26, the version in `.nvmrc`. The tests also need Docker, which runs their PostgreSQL. The Makefile runs the common tasks:
 
-| Command        | Purpose                                                                  |
-| -------------- | ------------------------------------------------------------------------ |
-| `make fmt`     | Formats the Go code and the interface                                    |
-| `make lint`    | Verifies formatting, lints, checks types and finds known vulnerabilities |
-| `make test`    | Runs the tests                                                           |
-| `make build`   | Builds the interface and `bin/lanvoy`                                    |
-| `make check`   | Does what GitHub Actions verifies on each pull request                   |
-| `make db-up`   | Starts PostgreSQL for development and the tests, with its data in memory |
-| `make db-down` | Stops PostgreSQL and discards its data                                   |
+| Command             | Purpose                                                                  |
+| ------------------- | ------------------------------------------------------------------------ |
+| `make fmt`          | Formats the Go code and the interface                                    |
+| `make lint`         | Verifies formatting, lints, checks types and finds known vulnerabilities |
+| `make test`         | Runs the tests                                                           |
+| `make build`        | Builds the interface and `bin/lanvoy`                                    |
+| `make check`        | Does what GitHub Actions verifies on each pull request                   |
+| `make db-up`        | Starts PostgreSQL for development and the tests, with its data in memory |
+| `make db-down`      | Stops PostgreSQL and discards its data                                   |
+| `make create-admin` | Creates the first admin in the development database                      |
 
 golangci-lint and govulncheck are pinned in `tools/go.mod`, the interface's tools in `web/package-lock.json`.
+
+Until the TPM is supported, builds carry the `dev` tag and read their data key from a file: `make db-up` creates one in `.dev/`, outside git. A build without the tag cannot read secrets.
+
+The command line takes its settings from the environment:
+
+| Variable                        | Holds                                                |
+| ------------------------------- | ---------------------------------------------------- |
+| `LANVOY_DATABASE_URL`           | The database URL of the core's own role, `lanvoy`    |
+| `LANVOY_MIGRATION_DATABASE_URL` | The database URL that migrations use, as a superuser |
+| `LANVOY_DEV_KEY_FILE`           | The data key file of a development build             |
 
 ## Branches
 
