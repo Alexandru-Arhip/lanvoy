@@ -1,0 +1,14 @@
+#cloud-config
+# A lab machine starts exactly as the image is: nothing is installed or
+# upgraded. The debian user, with the lab's SSH key, holds the credentials
+# given to Lanvoy when it connects the machine. lab.sh fills in {{key}}.
+users:
+  - name: debian
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: true
+    ssh_authorized_keys:
+      - {{key}}
+ssh_pwauth: false
+package_update: false
+package_upgrade: false

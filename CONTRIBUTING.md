@@ -14,6 +14,8 @@ Building Lanvoy needs Go 1.27.4 or later and Node.js 26, the version in `.nvmrc`
 | `make db-up`        | Starts PostgreSQL for development and the tests, with its data in memory |
 | `make db-down`      | Stops PostgreSQL and discards its data                                   |
 | `make create-admin` | Creates the first admin in the development database                      |
+| `make lab-up`       | Creates the two lab machines in libvirt                                  |
+| `make lab-down`     | Destroys the lab machines; the verified image stays                      |
 
 golangci-lint and govulncheck are pinned in `tools/go.mod`, the interface's tools in `web/package-lock.json`.
 
@@ -26,6 +28,17 @@ The command line takes its settings from the environment:
 | `LANVOY_DATABASE_URL`           | The database URL of the core's own role, `lanvoy`    |
 | `LANVOY_MIGRATION_DATABASE_URL` | The database URL that migrations use, as a superuser |
 | `LANVOY_DEV_KEY_FILE`           | The data key file of a development build             |
+
+## Lab
+
+The lab is two Debian 13 machines in libvirt on the developer's own computer, made from Debian's official cloud image the same way every time. It needs libvirt with KVM, membership in the `libvirt` group and `genisoimage`; nothing runs with sudo.
+
+`make lab-up` creates, and `make lab-down` removes:
+
+- the network `lanvoy-lab`, 192.168.150.0/24 behind NAT, with `lab-1` at .11 and `lab-2` at .12;
+- the machines `lanvoy-lab-1` and `lanvoy-lab-2`, each with 2 CPUs, 2 GiB of memory and a 20 GiB disk over the shared image.
+
+Each machine starts as the image is, with nothing installed or upgraded, and a new system UUID each time it is created. Its `debian` user, with sudo and the lab's SSH key in `.dev/`, holds the credentials given to Lanvoy when it connects the machine. The storage pool `lanvoy-lab` keeps the verified image between runs; `lab/network.xml` names the machines.
 
 ## Branches
 
