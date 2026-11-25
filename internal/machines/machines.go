@@ -66,7 +66,12 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 
 // Kinds returns the actions this package provides, for the change engine.
 func (s *Service) Kinds() map[string]changes.Kind {
-	return map[string]changes.Kind{ConnectKind: s.connectAction}
+	return map[string]changes.Kind{
+		ConnectKind:       s.connectAction,
+		EmergencyKeysKind: s.emergencyKeysAction,
+		AdoptKind:         s.adoptAction,
+		TimeZoneKind:      s.timeZoneAction,
+	}
 }
 
 // Credentials are what a person gives Lanvoy to connect a machine: an
@@ -246,4 +251,48 @@ func newHandle() string {
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// machineTarget names a machine as the target of a change, locked while the
+// change runs.
+func machineTarget(id int64) string {
+	return fmt.Sprintf("machine:%d", id)
+}
+
+// operable returns a machine a change can act on now. It must answer, since a
+// preview on old data would mislead; a change through its operating system
+// also needs it adopted or built, as design/concepts/model.md says.
+func (s *Service) operable(ctx context.Context, id int64, throughOS bool) (Machine, error) {
+	m, err := s.Machine(ctx, id)
+	if err != nil {
+		return Machine{}, err
+	}
+	if !m.Reachable {
+		return Machine{}, fmt.Errorf("%s has been unreachable since %s; a change on it waits until it answers",
+			m.HostName, m.ReadAt.Format(time.RFC3339))
+	}
+	if throughOS && m.State == Observed {
+		return Machine{}, fmt.Errorf("%s is only observed; adopt it before changing its operating system", m.HostName)
+	}
+	return m, nil
+}
+
+// readNow signs in to a machine with Lanvoy's own account and reads it.
+func (s *Service) readNow(ctx context.Context, m Machine) (Facts, error) {
+	session, err := s.dialAsLanvoy(ctx, m)
+	if err != nil {
+		return Facts{}, err
+	}
+	defer func() { _ = session.Close() }()
+	return read(ctx, session)
+}
+
+// runAsLanvoy signs in with Lanvoy's own account and runs one script.
+func (s *Service) runAsLanvoy(ctx context.Context, m Machine, script string, stdin []byte) ([]byte, error) {
+	session, err := s.dialAsLanvoy(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = session.Close() }()
+	return session.Run(ctx, script, stdin)
 }

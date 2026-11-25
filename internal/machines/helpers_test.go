@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -153,18 +154,51 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 		f := p.facts
 		return fmt.Appendf(nil, "system_uuid=%s\nhost_name=%s\ndistribution=%s\nversion=%s\nkernel=%s\nstarted=%d\ntime_zone=%s\n",
 			strings.ToUpper(f.SystemUUID), f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt.Unix(), f.TimeZone), nil
-	case asRoot(s.username, accountScript):
+	case asRoot(s.username, lanvoyAccountScript), asRoot(s.username, emergencyAccountScript):
 		if !privileged {
 			return nil, errors.New("exit status 1: sudo: a password is required")
 		}
 		if p.breakAcc {
 			return nil, errors.New("exit status 1: useradd: cannot lock /etc/passwd")
 		}
-		key, _, _, _, err := ssh.ParseAuthorizedKey(stdin)
-		if err != nil {
-			return nil, fmt.Errorf("exit status 1: no key: %w", err)
+		name := AccountName
+		if script == asRoot(s.username, emergencyAccountScript) {
+			name = EmergencyAccount
 		}
-		p.users[AccountName] = &pretendUser{keys: []ssh.PublicKey{key}, sudo: true}
+		var keys []ssh.PublicKey
+		for line := range strings.Lines(string(stdin)) {
+			key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+			if err != nil {
+				return nil, fmt.Errorf("exit status 1: no key: %w", err)
+			}
+			keys = append(keys, key)
+		}
+		p.users[name] = &pretendUser{keys: keys, sudo: true}
+		return nil, nil
+	case emergencyStateScript:
+		e, ok := p.users[EmergencyAccount]
+		if !ok {
+			return nil, nil
+		}
+		out := "nosudo\n"
+		if e.sudo {
+			out = "sudo\n"
+		}
+		for _, k := range e.keys {
+			out += string(ssh.MarshalAuthorizedKey(k))
+		}
+		return []byte(out), nil
+	case zoneKnownScript:
+		zone := strings.TrimSpace(string(stdin))
+		if !slices.Contains([]string{"Etc/UTC", "Europe/Bucharest", "America/New_York"}, zone) {
+			return nil, errors.New("exit status 1")
+		}
+		return nil, nil
+	case setZoneScript:
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		p.facts.TimeZone = strings.TrimSpace(string(stdin))
 		return nil, nil
 	case sudoCheck:
 		if !privileged {

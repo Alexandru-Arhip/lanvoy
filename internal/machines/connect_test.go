@@ -248,13 +248,15 @@ func TestGivenCredentialsNeedAUserAndASecret(t *testing.T) {
 
 func TestTheAccountScriptFitsInSingleQuotes(t *testing.T) {
 	t.Parallel()
-	if strings.Contains(accountScript, "'") {
-		t.Error("the account script holds a single quote, which would break asRoot")
-	}
-	// Found on the lab: a machine stopped hard seconds after being
-	// connected came back with Lanvoy's key and sudo rule empty.
-	if lines := strings.Split(strings.TrimSpace(accountScript), "\n"); lines[len(lines)-1] != "sync" {
-		t.Error("the account script does not end by writing everything to disk")
+	for _, script := range []string{lanvoyAccountScript, emergencyAccountScript} {
+		if strings.Contains(script, "'") {
+			t.Error("an account script holds a single quote, which would break asRoot")
+		}
+		// Found on the lab: a machine stopped hard seconds after being
+		// connected came back with Lanvoy's key and sudo rule empty.
+		if lines := strings.Split(strings.TrimSpace(script), "\n"); lines[len(lines)-1] != "sync" {
+			t.Error("an account script does not end by writing everything to disk")
+		}
 	}
 	// A recorded host key reads back as the key itself.
 	signer, _ := newSSHKey(t)
