@@ -18,6 +18,13 @@ linters:
     - nolintlint # Every exception names its linter and gives a reason.
     - rowserrcheck # Database row errors are checked.
     - sqlclosecheck # Database rows and statements are closed.
+  exclusions:
+    rules:
+      # Tests read files from their own temporary folders and send fake
+      # passwords.
+      - path: _test\.go
+        linters: [gosec]
+        text: "G304|G117"
   settings:
     misspell:
       locale: US

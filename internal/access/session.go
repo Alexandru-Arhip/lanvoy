@@ -24,6 +24,7 @@ var ErrNoSession = errors.New("the session has ended")
 type Session struct {
 	AccountID int64
 	PersonID  int64
+	Name      string
 	Role      Role
 	StartedAt time.Time
 }
@@ -38,10 +39,12 @@ func (s *Service) Session(ctx context.Context, token string) (Session, error) {
 	var lastActive time.Time
 	var disabled bool
 	err := s.db.QueryRow(ctx, `
-		SELECT s.account_id, a.person_id, a.role, s.started_at, s.last_active_at, a.disabled_at IS NOT NULL
-		FROM accounts.sessions s JOIN accounts.accounts a ON a.id = s.account_id
+		SELECT s.account_id, a.person_id, p.name, a.role, s.started_at, s.last_active_at, a.disabled_at IS NOT NULL
+		FROM accounts.sessions s
+		JOIN accounts.accounts a ON a.id = s.account_id
+		JOIN accounts.people p ON p.id = a.person_id
 		WHERE s.token_hash = $1`, hash).Scan(
-		&session.AccountID, &session.PersonID, &session.Role, &session.StartedAt, &lastActive, &disabled)
+		&session.AccountID, &session.PersonID, &session.Name, &session.Role, &session.StartedAt, &lastActive, &disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrNoSession
 	}

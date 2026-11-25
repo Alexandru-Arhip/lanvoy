@@ -13,13 +13,15 @@ TAGS := dev
 DEV_DATABASE_URL  := postgres://lanvoy@127.0.0.1:5432/lanvoy?sslmode=disable
 DEV_MIGRATION_URL := postgres://postgres@127.0.0.1:5432/lanvoy?sslmode=disable
 DEV_KEY_FILE      := .dev/data.key
+DEV_TLS_CERT      := .dev/tls/cert.pem
+DEV_TLS_KEY       := .dev/tls/key.pem
 
 # ShellCheck's official image, pinned by digest.
 SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build check clean db-up db-down create-admin lab-up lab-down lab-test \
+.PHONY: help fmt lint test build check clean generate serve db-up db-down create-admin lab-up lab-down lab-test \
 	go-check go-lint go-test go-build lab-lint \
 	web-check web-lint web-test web-build
 
@@ -41,6 +43,15 @@ check: go-check web-check lab-lint ## Do what GitHub Actions verifies on each pu
 
 clean: ## Remove what the build made
 	rm -rf bin web/dist
+
+generate: web/node_modules ## Generate the API's Go and TypeScript code from api/openapi.yaml
+	$(TOOLS) oapi-codegen -config api/oapi-codegen.yaml api/openapi.yaml
+	$(NPM) run generate:api
+
+serve: db-up ## Run Lanvoy on https://127.0.0.1:8443 with the development database
+	LANVOY_DATABASE_URL='$(DEV_DATABASE_URL)' LANVOY_DEV_KEY_FILE=$(DEV_KEY_FILE) \
+	LANVOY_TLS_CERT=$(DEV_TLS_CERT) LANVOY_TLS_KEY=$(DEV_TLS_KEY) \
+		go run -tags $(TAGS) ./cmd/lanvoy serve
 
 db-up: $(DEV_KEY_FILE) ## Start PostgreSQL, with a migrated development database
 	docker compose up --detach --wait
@@ -80,6 +91,11 @@ go-lint:
 	cd tools && go mod tidy -diff
 	$(TOOLS) golangci-lint run
 	go vet ./...
+	@# oapi-codegen writes where its settings say, so a copy points elsewhere.
+	@dir=$$(mktemp -d) && sed "s|^output:.*|output: $$dir/api.gen.go|" api/oapi-codegen.yaml > $$dir/settings.yaml && \
+		$(TOOLS) oapi-codegen -config $$dir/settings.yaml api/openapi.yaml && \
+		if cmp -s $$dir/api.gen.go internal/api/api.gen.go; then rm -rf $$dir; \
+		else rm -rf $$dir; echo "internal/api/api.gen.go is out of date: run make generate"; exit 1; fi
 	$(TOOLS) govulncheck -tags $(TAGS) ./...
 
 go-test: db-up
@@ -91,6 +107,7 @@ go-build:
 web-check: web-lint web-test web-build
 
 web-lint: web/node_modules
+	$(NPM) run --silent generate:api -- --check
 	$(NPM) run format:check
 	$(NPM) run lint
 	$(NPM) run typecheck

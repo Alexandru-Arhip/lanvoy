@@ -1,0 +1,8 @@
+# oapi-codegen's settings: types and a typed server for Go's own router, from
+# openapi.yaml. make generate runs it.
+package: api
+output: internal/api/api.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
