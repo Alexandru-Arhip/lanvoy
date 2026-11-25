@@ -37,6 +37,7 @@ func TestTheCoreRoleHasNoPowers(t *testing.T) {
 		"create a table in facts":    "CREATE TABLE facts.mine (id int)",
 		"create a table in history":  "CREATE TABLE history.mine (id int)",
 		"create a table in accounts": "CREATE TABLE accounts.mine (id int)",
+		"create a table in engine":   "CREATE TABLE engine.mine (id int)",
 		"read the migrations":        "SELECT * FROM migrations.applied",
 		"call the guard":             "CALL history.guard('accounts.people')",
 	} {

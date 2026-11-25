@@ -101,15 +101,15 @@ func TestMigrationsLeaveEverythingToTheOwner(t *testing.T) {
 
 	notOwned := queryStrings(t, db.Superuser, `
 		SELECT nspname FROM pg_namespace
-		WHERE nspname IN ('live', 'facts', 'history', 'accounts', 'migrations')
+		WHERE nspname IN ('live', 'facts', 'history', 'accounts', 'engine', 'migrations')
 		  AND pg_get_userbyid(nspowner) <> $1
 		UNION ALL
 		SELECT c.oid::regclass::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname IN ('live', 'facts', 'history', 'accounts', 'migrations')
+		WHERE n.nspname IN ('live', 'facts', 'history', 'accounts', 'engine', 'migrations')
 		  AND pg_get_userbyid(c.relowner) <> $1
 		UNION ALL
 		SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-		WHERE n.nspname IN ('live', 'facts', 'history', 'accounts', 'migrations')
+		WHERE n.nspname IN ('live', 'facts', 'history', 'accounts', 'engine', 'migrations')
 		  AND pg_get_userbyid(p.proowner) <> $1
 		UNION ALL
 		SELECT datname FROM pg_database
