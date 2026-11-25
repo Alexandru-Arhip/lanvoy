@@ -1,0 +1,155 @@
+package machines
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Observation, as design/architecture.md sets it.
+const (
+	// ReadInterval is how often every machine is read.
+	ReadInterval = 30 * time.Second
+
+	// ReadTimeout bounds one read, so a slow machine never delays the next
+	// round.
+	ReadTimeout = 20 * time.Second
+
+	// MissedReadsAllowed is how many reads in a row may fail before a
+	// machine counts as unreachable: about 90 seconds.
+	MissedReadsAllowed = 3
+
+	// observers is how many machines are read at a time.
+	observers = 16
+)
+
+// Observe reads every connected machine every ReadInterval, until ctx ends.
+func (s *Service) Observe(ctx context.Context) {
+	ticker := time.NewTicker(s.readInterval)
+	defer ticker.Stop()
+	for {
+		if err := s.ObserveOnce(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("observing machines", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// ObserveOnce reads every connected machine once, at most observers at a
+// time, and records what it found.
+func (s *Service) ObserveOnce(ctx context.Context) error {
+	rows, err := s.db.Query(ctx, "SELECT machine_id FROM live.machine_access ORDER BY machine_id")
+	if err != nil {
+		return fmt.Errorf("list the machines to read: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return fmt.Errorf("list the machines to read: %w", err)
+	}
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var errs []error
+	turns := make(chan struct{}, observers)
+	for _, id := range ids {
+		wg.Go(func() {
+			turns <- struct{}{}
+			defer func() { <-turns }()
+			if err := s.observe(ctx, id); err != nil {
+				mu.Lock()
+				errs = append(errs, fmt.Errorf("machine %d: %w", id, err))
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+// observe reads one machine and records the result: its facts, or one more
+// missed read.
+func (s *Service) observe(ctx context.Context, id int64) error {
+	m, err := s.Machine(ctx, id)
+	if err != nil {
+		return err
+	}
+	facts, readErr := s.readMachine(ctx, m)
+	if ctx.Err() != nil {
+		// Lanvoy is stopping: that is no missed read.
+		return nil
+	}
+	now := s.now()
+
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var reachable bool
+		var missed int
+		if err := tx.QueryRow(ctx,
+			"SELECT reachable, missed_reads FROM live.machines WHERE id = $1 FOR UPDATE", id).Scan(&reachable, &missed); err != nil {
+			return err
+		}
+
+		if readErr == nil {
+			if _, err := tx.Exec(ctx, `
+				UPDATE live.machines
+				SET read_at = $2, host_name = $3, distribution = $4, version = $5, kernel = $6,
+				    started_at = $7, time_zone = $8, reachable = true, missed_reads = 0, read_error = ''
+				WHERE id = $1`,
+				id, now, facts.HostName, facts.Distribution, facts.Version, facts.Kernel,
+				facts.StartedAt, facts.TimeZone); err != nil {
+				return err
+			}
+			if !reachable {
+				return recordReachability(ctx, tx, id, "regained", "")
+			}
+			return nil
+		}
+
+		missed++
+		stillReachable := reachable && missed < MissedReadsAllowed
+		if _, err := tx.Exec(ctx, `
+			UPDATE live.machines SET missed_reads = $2, reachable = $3, read_error = $4 WHERE id = $1`,
+			id, missed, stillReachable, readErr.Error()); err != nil {
+			return err
+		}
+		if reachable && !stillReachable {
+			return recordReachability(ctx, tx, id, "lost", readErr.Error())
+		}
+		return nil
+	})
+}
+
+// readMachine reads a machine with Lanvoy's own account, within the read
+// timeout, and checks that the machine is still the one connected.
+func (s *Service) readMachine(ctx context.Context, m Machine) (Facts, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.readTimeout)
+	defer cancel()
+	session, err := s.dialAsLanvoy(ctx, m)
+	if err != nil {
+		return Facts{}, err
+	}
+	defer func() { _ = session.Close() }()
+	facts, err := read(ctx, session)
+	if err != nil {
+		return Facts{}, err
+	}
+	if facts.SystemUUID != m.SystemUUID {
+		return Facts{}, fmt.Errorf("another machine answers at %s: system UUID %s", m.Address, facts.SystemUUID)
+	}
+	return facts, nil
+}
+
+func recordReachability(ctx context.Context, tx pgx.Tx, machineID int64, event, reason string) error {
+	_, err := tx.Exec(ctx,
+		"INSERT INTO history.machine_reachability (machine_id, event, reason) VALUES ($1, $2, $3)",
+		machineID, event, reason)
+	return err
+}

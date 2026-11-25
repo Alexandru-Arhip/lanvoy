@@ -49,12 +49,19 @@ type Service struct {
 	box    *secrets.Box
 	dialer sshconn.Dialer
 	now    func() time.Time
+
+	// How often and how long Observe reads; tests shorten them.
+	readInterval time.Duration
+	readTimeout  time.Duration
 }
 
 // New returns a Service that keeps its record in db, connected as the core's
 // role, encrypts secrets with box, and reaches machines through dialer.
 func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
-	return &Service{db: db, box: box, dialer: dialer, now: time.Now}
+	return &Service{
+		db: db, box: box, dialer: dialer, now: time.Now,
+		readInterval: ReadInterval, readTimeout: ReadTimeout,
+	}
 }
 
 // Kinds returns the actions this package provides, for the change engine.
@@ -152,7 +159,9 @@ const (
 	Built    State = "built"
 )
 
-// Machine is a machine as the record holds it.
+// Machine is a machine as the record holds it. Its facts are the last ones
+// read, at ReadAt; an unreachable machine keeps them, so old data is never
+// shown as current.
 type Machine struct {
 	ID          int64
 	Address     string
@@ -160,6 +169,10 @@ type Machine struct {
 	ConnectedAt time.Time
 	ReadAt      time.Time
 	Facts
+
+	Reachable   bool
+	MissedReads int
+	ReadError   string
 }
 
 // Machine returns the machine with the given id.
@@ -181,10 +194,12 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 	var m Machine
 	err := s.db.QueryRow(ctx, `
 		SELECT id, system_uuid::text, address, state, connected_at, read_at,
-		       host_name, distribution, version, kernel, started_at, time_zone
+		       host_name, distribution, version, kernel, started_at, time_zone,
+		       reachable, missed_reads, read_error
 		FROM live.machines WHERE `+where, arg).Scan(
 		&m.ID, &m.SystemUUID, &m.Address, &m.State, &m.ConnectedAt, &m.ReadAt,
-		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone)
+		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone,
+		&m.Reachable, &m.MissedReads, &m.ReadError)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Machine{}, ErrNoMachine
 	}

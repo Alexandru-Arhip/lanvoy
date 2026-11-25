@@ -6,11 +6,14 @@
 package machines
 
 import (
+	"context"
 	"crypto/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
@@ -111,5 +114,104 @@ func TestLabConnectAMachine(t *testing.T) {
 
 	if _, kept, err := svc.credentials(ctx, handle); err != nil || kept {
 		t.Errorf("the given credentials are kept: %t, %v; want them forgotten", kept, err)
+	}
+}
+
+// labConnect connects the real lab-1 and returns it.
+func labConnect(t *testing.T) (*Service, Machine) {
+	t.Helper()
+	svc, engine, grace, given := labFixture(t)
+	ctx := t.Context()
+	handle, err := svc.GiveCredentials(ctx, given)
+	if err != nil {
+		t.Fatalf("give credentials: %v", err)
+	}
+	p, err := engine.Preview(ctx, grace, ConnectKind, ConnectParameters{Address: labAddress, Credentials: handle})
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if err := engine.Approve(ctx, p.ChangeID, grace, "123456", "connecting the lab"); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if report, err := engine.Start(ctx, p.ChangeID, grace); err != nil || report.State != changes.Succeeded {
+		t.Fatalf("connect: %s, %v", report.State, err)
+	}
+	m, err := svc.machineAt(ctx, labAddress)
+	if err != nil {
+		t.Fatalf("find the machine: %v", err)
+	}
+	return svc, m
+}
+
+// virsh runs a libvirt command on the lab.
+func virsh(t *testing.T, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "virsh", append([]string{"--connect", "qemu:///system"}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("virsh %s: %v: %s", strings.Join(args, " "), err, out)
+	}
+}
+
+// waitFor reads the machine every few seconds until it is as wanted.
+func waitFor(t *testing.T, svc *Service, id int64, reachable bool, within time.Duration) time.Duration {
+	t.Helper()
+	began := time.Now()
+	for time.Since(began) < within {
+		m, err := svc.Machine(t.Context(), id)
+		if err != nil {
+			t.Fatalf("machine: %v", err)
+		}
+		if m.Reachable == reachable {
+			return time.Since(began)
+		}
+		time.Sleep(5 * time.Second)
+	}
+	m, _ := svc.Machine(t.Context(), id)
+	t.Fatalf("the machine did not become reachable=%t within %s: read at %s, %d missed, error %q",
+		reachable, within, m.ReadAt, m.MissedReads, m.ReadError)
+	return 0
+}
+
+func TestLabObserveAMachineStopAndStartAgain(t *testing.T) {
+	svc, m := labConnect(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go svc.Observe(ctx)
+
+	// The first round reads the machine right away.
+	time.Sleep(5 * time.Second)
+	if got, err := svc.Machine(ctx, m.ID); err != nil || !got.ReadAt.After(m.ReadAt) || !got.Reachable {
+		t.Fatalf("the first read: %+v, %v", got, err)
+	}
+
+	stopped := time.Now()
+	virsh(t, "destroy", "lanvoy-lab-1")
+	t.Cleanup(func() {
+		cmd := exec.Command("virsh", "--connect", "qemu:///system", "start", "lanvoy-lab-1")
+		_ = cmd.Run() // Already running when the test got that far.
+	})
+	waitFor(t, svc, m.ID, false, 3*time.Minute)
+	got, _ := svc.Machine(ctx, m.ID)
+	t.Logf("unreachable %s after the machine stopped, after %d missed reads: %s",
+		time.Since(stopped).Round(time.Second), got.MissedReads, got.ReadError)
+
+	started := time.Now()
+	virsh(t, "start", "lanvoy-lab-1")
+	waitFor(t, svc, m.ID, true, 4*time.Minute)
+	t.Logf("reachable again %s after the machine started", time.Since(started).Round(time.Second))
+
+	rows, err := svc.db.Query(ctx, "SELECT event FROM history.machine_reachability WHERE machine_id = $1 ORDER BY id", m.ID)
+	if err != nil {
+		t.Fatalf("read the history: %v", err)
+	}
+	var events []string
+	for rows.Next() {
+		var e string
+		_ = rows.Scan(&e)
+		events = append(events, e)
+	}
+	rows.Close()
+	if strings.Join(events, ",") != "lost,regained" {
+		t.Errorf("the history holds %v, want the machine lost, then regained", events)
 	}
 }

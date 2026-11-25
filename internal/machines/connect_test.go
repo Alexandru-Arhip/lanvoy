@@ -251,6 +251,11 @@ func TestTheAccountScriptFitsInSingleQuotes(t *testing.T) {
 	if strings.Contains(accountScript, "'") {
 		t.Error("the account script holds a single quote, which would break asRoot")
 	}
+	// Found on the lab: a machine stopped hard seconds after being
+	// connected came back with Lanvoy's key and sudo rule empty.
+	if lines := strings.Split(strings.TrimSpace(accountScript), "\n"); lines[len(lines)-1] != "sync" {
+		t.Error("the account script does not end by writing everything to disk")
+	}
 	// A recorded host key reads back as the key itself.
 	signer, _ := newSSHKey(t)
 	parsed, _, _, _, err := ssh.ParseAuthorizedKey(ssh.MarshalAuthorizedKey(signer.PublicKey()))

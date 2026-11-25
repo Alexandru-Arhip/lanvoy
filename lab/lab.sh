@@ -132,13 +132,15 @@ create() {
 }
 
 # wait_ready waits until the machine answers over SSH with its host name and
-# cloud-init has finished.
+# cloud-init has finished, then has it write what it holds in memory to its
+# disk: the host keys cloud-init makes at first boot would otherwise be lost
+# if the machine is stopped hard within the next half minute.
 wait_ready() {
 	local name=$1 address=$2 deadline=$((SECONDS + READY_TIMEOUT))
 	# shellcheck disable=SC2016 # $(hostname) runs on the machine.
 	until ssh -n -q -i "$KEY" -o BatchMode=yes -o ConnectTimeout=3 \
 		-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KNOWN_HOSTS" \
-		"debian@$address" 'cloud-init status --wait >/dev/null; [ "$(hostname)" = '"$name"' ]' 2>/dev/null; do
+		"debian@$address" 'cloud-init status --wait >/dev/null && sync && [ "$(hostname)" = '"$name"' ]' 2>/dev/null; do
 		if ((SECONDS > deadline)); then
 			die "lanvoy-$name did not answer at $address within $READY_TIMEOUT seconds"
 		fi

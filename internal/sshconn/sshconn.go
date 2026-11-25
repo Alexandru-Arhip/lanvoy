@@ -92,10 +92,21 @@ func (Client) Dial(ctx context.Context, address, username string, auth Auth, hos
 	if err != nil {
 		return nil, fmt.Errorf("reach %s: %w", address, err)
 	}
+	// The handshake gets the same bounds as the connection: a machine still
+	// starting may accept it and then say nothing.
+	deadline := time.Now().Add(ConnectTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	c, chans, reqs, err := ssh.NewClientConn(conn, address, config)
+	stop()
 	if err != nil {
 		_ = conn.Close()
 		switch {
+		case ctx.Err() != nil:
+			return nil, fmt.Errorf("sign in to %s: %w", address, ctx.Err())
 		case errors.Is(err, ErrHostKeyChanged):
 			return nil, ErrHostKeyChanged
 		case strings.Contains(err.Error(), "unable to authenticate"):
@@ -103,6 +114,7 @@ func (Client) Dial(ctx context.Context, address, username string, auth Auth, hos
 		}
 		return nil, fmt.Errorf("sign in to %s: %w", address, err)
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return &machine{client: ssh.NewClient(c, chans, reqs), hostKey: shown}, nil
 }
 

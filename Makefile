@@ -62,7 +62,7 @@ lab-down: ## Destroy the lab machines; the verified image stays
 	lab/lab.sh down
 
 lab-test: db-up ## Prove the connector on the lab machines; run make lab-up first
-	go test -tags '$(TAGS) lab' -count=1 -v -run '^TestLab' ./internal/machines/
+	go test -tags '$(TAGS) lab' -count=1 -timeout 20m -v -run '^TestLab' ./internal/machines/
 
 lab-lint:
 	$(TOOLS) shfmt -d lab
