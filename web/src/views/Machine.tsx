@@ -1,0 +1,129 @@
+import { useNavigate } from "@tanstack/react-router";
+import { type SubmitEvent, useState } from "react";
+
+import { $api, message } from "../api/client";
+import { when } from "../format";
+import { machineRoute } from "../router";
+import { HistoryTable } from "./HistoryTable";
+
+export function Machine() {
+  const { machine: id } = machineRoute.useParams();
+  const navigate = useNavigate();
+  const path = { params: { path: { machine: id } } };
+  const machine = $api.useQuery("get", "/machines/{machine}", path);
+  const history = $api.useQuery("get", "/history", {
+    params: { query: { machine: id, limit: 50 } },
+  });
+  const toChange = (p: { change: number }) =>
+    navigate({ to: "/changes/$change", params: { change: p.change } });
+  const adopt = $api.useMutation("post", "/machines/{machine}/adopt", {
+    onSuccess: toChange,
+  });
+  const timeZone = $api.useMutation("post", "/machines/{machine}/time-zone", {
+    onSuccess: toChange,
+  });
+  const [zone, setZone] = useState("");
+
+  if (machine.isError) {
+    return <p role="alert">{message(machine.error)}</p>;
+  }
+  const m = machine.data;
+  if (!m) {
+    return <p>Loading…</p>;
+  }
+  const previewZone = (event: SubmitEvent) => {
+    event.preventDefault();
+    timeZone.mutate({ ...path, body: { zone } });
+  };
+
+  return (
+    <>
+      <h1>{m.hostName}</h1>
+      {!m.reachable && (
+        <p role="status">
+          Unreachable: the facts below were read on {when(m.readAt)}.{" "}
+          {m.readError}
+        </p>
+      )}
+      <table>
+        <tbody>
+          <tr>
+            <th>State</th>
+            <td data-testid="machine-state">{m.state}</td>
+          </tr>
+          <tr>
+            <th>System</th>
+            <td>
+              {m.distribution} {m.version}, kernel {m.kernel}
+            </td>
+          </tr>
+          <tr>
+            <th>Time zone</th>
+            <td data-testid="time-zone">{m.timeZone}</td>
+          </tr>
+          <tr>
+            <th>Address</th>
+            <td>{m.address}</td>
+          </tr>
+          <tr>
+            <th>System UUID</th>
+            <td>{m.systemUuid}</td>
+          </tr>
+          <tr>
+            <th>Started</th>
+            <td>{when(m.startedAt)}</td>
+          </tr>
+          <tr>
+            <th>Read</th>
+            <td>{when(m.readAt)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      {m.state === "observed" ? (
+        <section>
+          <h2>Adopt</h2>
+          <p>
+            Adds the company&apos;s emergency keys and lets Lanvoy operate the
+            machine.
+          </p>
+          <button
+            type="button"
+            disabled={adopt.isPending}
+            onClick={() => {
+              adopt.mutate(path);
+            }}
+          >
+            Preview adopting
+          </button>
+          {adopt.isError && <p role="alert">{message(adopt.error)}</p>}
+        </section>
+      ) : (
+        <section>
+          <h2>Time zone</h2>
+          <form onSubmit={previewZone}>
+            <label>
+              New time zone
+              <input
+                name="zone"
+                placeholder="Europe/Bucharest"
+                value={zone}
+                onChange={(e) => {
+                  setZone(e.target.value);
+                }}
+                required
+              />
+            </label>
+            <button type="submit" disabled={timeZone.isPending}>
+              Preview the change
+            </button>
+          </form>
+          {timeZone.isError && <p role="alert">{message(timeZone.error)}</p>}
+        </section>
+      )}
+
+      <h2>History</h2>
+      {history.data && <HistoryTable entries={history.data} />}
+    </>
+  );
+}

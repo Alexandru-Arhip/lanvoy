@@ -1,0 +1,54 @@
+/* A plain stylesheet: the visual design is #42. */
+:root {
+  font-family: system-ui, sans-serif;
+  line-height: 1.4;
+  color-scheme: light dark;
+}
+body {
+  margin: 0;
+}
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid currentColor;
+}
+nav {
+  display: flex;
+  gap: 1rem;
+}
+main {
+  padding: 1rem;
+}
+main.narrow {
+  max-width: 24rem;
+  margin: 4rem auto;
+}
+form {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 36rem;
+}
+form.filters {
+  grid-template-columns: repeat(5, auto);
+  align-items: end;
+  max-width: none;
+}
+label {
+  display: grid;
+  gap: 0.2rem;
+}
+table {
+  border-collapse: collapse;
+  margin: 0.5rem 0 1rem;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.25rem 0.75rem 0.25rem 0;
+  vertical-align: top;
+}
+[role="alert"] {
+  font-weight: bold;
+}

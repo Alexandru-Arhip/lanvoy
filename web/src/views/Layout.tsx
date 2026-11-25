@@ -1,0 +1,48 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, Outlet, useNavigate } from "@tanstack/react-router";
+
+import { $api } from "../api/client";
+import { useLiveState } from "../live";
+
+export function Layout() {
+  useLiveState();
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const session = $api.useQuery("get", "/session");
+  const signOut = $api.useMutation("delete", "/session", {
+    onSuccess: async () => {
+      client.clear();
+      await navigate({ to: "/sign-in" });
+    },
+  });
+
+  return (
+    <>
+      <header>
+        <nav>
+          <strong>Lanvoy</strong>
+          <Link to="/">Machines</Link>
+          <Link to="/connect">Connect a machine</Link>
+          <Link to="/emergency-keys">Emergency keys</Link>
+          <Link to="/history">History</Link>
+        </nav>
+        {session.data && (
+          <span>
+            {session.data.name}, {session.data.role}{" "}
+            <button
+              type="button"
+              onClick={() => {
+                signOut.mutate({});
+              }}
+            >
+              Sign out
+            </button>
+          </span>
+        )}
+      </header>
+      <main>
+        <Outlet />
+      </main>
+    </>
+  );
+}
