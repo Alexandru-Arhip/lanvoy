@@ -7,7 +7,7 @@ NPM   := npm --prefix web
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build check clean \
+.PHONY: help fmt lint test build check clean db-up db-down \
 	go-check go-lint go-test go-build \
 	web-check web-lint web-test web-build
 
@@ -29,6 +29,12 @@ check: go-check web-check ## Do what GitHub Actions verifies on each pull reques
 clean: ## Remove what the build made
 	rm -rf bin web/dist
 
+db-up: ## Start PostgreSQL for development and the tests
+	docker compose up --detach --wait
+
+db-down: ## Stop PostgreSQL and discard its data
+	docker compose down
+
 go-check: go-lint go-build go-test
 
 go-lint:
@@ -37,7 +43,7 @@ go-lint:
 	$(TOOLS) golangci-lint run
 	$(TOOLS) govulncheck ./...
 
-go-test:
+go-test: db-up
 	go test -race -shuffle=on ./...
 
 go-build:

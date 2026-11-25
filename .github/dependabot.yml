@@ -29,6 +29,19 @@ updates:
       - dependency-name: typescript
         versions: [">=6.1.0"]
 
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+    ignore:
+      # PostgreSQL's major version follows the one Debian stable ships.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
