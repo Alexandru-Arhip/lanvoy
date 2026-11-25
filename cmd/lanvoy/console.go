@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,9 +15,11 @@ import (
 	"strings"
 	"time"
 
+	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/backups"
 	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/recovery"
 )
@@ -53,6 +57,9 @@ func consoleCommand(ctx context.Context, getenv func(string) string, t *terminal
 		listen:   getenv(listenVariable),
 		stateDir: getenv(stateDirectoryVariable),
 		pause:    2 * time.Second,
+
+		restoreDir:    restoreDir,
+		restoreSocket: restoreSocket,
 	}
 	return c.run(ctx)
 }
@@ -68,6 +75,9 @@ type console struct {
 	listen   string
 	stateDir string
 	pause    time.Duration // Between a round that failed and the next.
+
+	restoreDir    string // Where a backup to restore is downloaded.
+	restoreSocket string // Where the restore helper listens.
 }
 
 // run goes round until the terminal closes: setup while the machine is not
@@ -90,7 +100,7 @@ func (c *console) run(ctx context.Context) error {
 func (c *console) round(ctx context.Context) error {
 	switch err := c.access.FirstAdminAllowed(ctx); {
 	case err == nil:
-		if err := c.setUp(ctx); err != nil {
+		if err := c.setUpOrRestore(ctx); err != nil {
 			return err
 		}
 	case !errors.Is(err, access.ErrAdminExists):
@@ -106,6 +116,163 @@ func (c *console) round(ctx context.Context) error {
 		return err
 	}
 	return c.recover(ctx)
+}
+
+// setUpOrRestore sets a fresh machine up, or restores it from a backup.
+func (c *console) setUpOrRestore(ctx context.Context) error {
+	c.t.show("This Lanvoy machine is not set up.\n\n" +
+		"1. Set up a new Lanvoy machine\n" +
+		"2. Restore a Lanvoy machine from a backup, with its recovery key\n\n")
+	choice, err := c.t.ask("Choose 1 or 2")
+	if err != nil {
+		return err
+	}
+	switch strings.TrimSpace(choice) {
+	case "1":
+		return c.setUp(ctx)
+	case "2":
+		return c.restoreFromBackup(ctx)
+	}
+	return errors.New("the choice is 1 or 2")
+}
+
+// restoreFromBackup finds a backup in the company's storage, downloads it still
+// encrypted, checks that the recovery key opens it, and hands both to the
+// restore helper, which restores the record as root and seals the data key
+// to this machine's TPM.
+func (c *console) restoreFromBackup(ctx context.Context) error {
+	c.t.show("\nRestore a Lanvoy machine from a backup.\n\nWhere the backups are:\n\n")
+	var d backups.Destination
+	var err error
+	for _, q := range []struct {
+		question string
+		answer   *string
+	}{
+		{"Endpoint, such as https://s3.example.com", &d.Endpoint},
+		{"Bucket", &d.Bucket},
+		{"Prefix, such as lanvoy/, or Enter for none", &d.Prefix},
+		{"Access key", &d.AccessKey},
+	} {
+		if *q.answer, err = c.t.ask(q.question); err != nil {
+			return err
+		}
+		*q.answer = strings.TrimSpace(*q.answer)
+	}
+	if d.SecretKey, err = c.t.askHidden("Its secret"); err != nil {
+		return err
+	}
+	if err := d.Validate(); err != nil {
+		return err
+	}
+
+	found, err := backups.List(ctx, d)
+	if backups.UnknownAuthority(err) {
+		fp, fpErr := backups.PeerFingerprint(ctx, d.Endpoint)
+		if fpErr != nil {
+			return fpErr
+		}
+		c.t.show("\nNo authority this machine knows signed the storage's certificate. Its SHA-256 fingerprint is:\n\n"+
+			"    %s\n    %s\n\n", fp[:47], fp[48:])
+		answer, askErr := c.t.ask("Type yes to trust this certificate for the restore")
+		if askErr != nil {
+			return askErr
+		}
+		if strings.TrimSpace(answer) != "yes" {
+			return errors.New("the storage's certificate is not trusted")
+		}
+		d.Fingerprint = fp
+		found, err = backups.List(ctx, d)
+	}
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		return fmt.Errorf("the bucket %s holds no backups under the prefix %q", d.Bucket, d.Prefix)
+	}
+	found = found[:min(len(found), 10)]
+	c.t.show("\nThe latest backups:\n\n")
+	for i, o := range found {
+		c.t.show("%d. %s, %d bytes\n", i+1, o.Name, o.Size)
+	}
+	c.t.show("\n")
+	choice, err := c.t.ask("Choose a backup")
+	if err != nil {
+		return err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(choice))
+	if err != nil || n < 1 || n > len(found) {
+		return fmt.Errorf("the choice is a number from 1 to %d", len(found))
+	}
+	key, err := c.t.askHidden("Recovery key")
+	if err != nil {
+		return err
+	}
+	identity, err := age.ParseX25519Identity(recovery.Normalize(key))
+	if err != nil {
+		return recovery.ErrMistyped
+	}
+
+	c.t.show("\nDownloading %s.\n", found[n-1].Name)
+	if err := os.MkdirAll(c.restoreDir, 0o700); err != nil {
+		return err
+	}
+	path := filepath.Join(c.restoreDir, "backup.tar.age")
+	f, err := os.Create(path) //nolint:gosec // A fixed name in the console's own folder.
+	if err != nil {
+		return err
+	}
+	err = backups.Download(ctx, d, found[n-1].Name, f)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err := opens(path, identity); err != nil {
+		return err
+	}
+	return c.askHelper(ctx, restoreRequest{Backup: path, RecoveryKey: recovery.Normalize(key)})
+}
+
+// opens checks that the recovery key opens the downloaded backup.
+func opens(path string, identity age.Identity) error {
+	f, err := os.Open(path) //nolint:gosec // The console's own download.
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	_, err = backups.Open(f, identity)
+	return err
+}
+
+// askHelper hands the restore to the helper and shows its steps.
+func (c *console) askHelper(ctx context.Context, req restoreRequest) error {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.restoreSocket)
+	if err != nil {
+		return fmt.Errorf("reach the restore helper: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	line, _ := json.Marshal(req)
+	if _, err := conn.Write(append(line, '\n')); err != nil {
+		return fmt.Errorf("reach the restore helper: %w", err)
+	}
+	replies := bufio.NewScanner(conn)
+	for replies.Scan() {
+		var r restoreReply
+		if err := json.Unmarshal(replies.Bytes(), &r); err != nil {
+			return fmt.Errorf("read the restore helper: %w", err)
+		}
+		switch {
+		case r.Error != "":
+			return errors.New(r.Error)
+		case r.Done:
+			c.t.show("\nThis Lanvoy machine is restored, and Lanvoy starts. Its admins sign in as before.\n")
+			return nil
+		default:
+			c.t.show("%s.\n", r.Step)
+		}
+	}
+	return errors.New("the restore helper stopped before it finished")
 }
 
 // setUp shows the recovery key once, makes the certificate, and creates the
