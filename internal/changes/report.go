@@ -44,8 +44,14 @@ type Report struct {
 	ChangeID    int64
 	RequestedBy int64
 	State       State
-	Runs        []Run
-	Steps       []StepReport
+
+	// ApprovalReasons says why the change needs approval, and Approval
+	// holds it once given.
+	ApprovalReasons []string
+	Approval        *Approval
+
+	Runs  []Run
+	Steps []StepReport
 }
 
 // Run is one run of a change: the first, or a retry.
@@ -90,8 +96,8 @@ func (e *Engine) load(ctx context.Context, db querier, changeID int64) (storedCh
 	c := storedChange{report: Report{ChangeID: changeID}}
 	c.preview.ChangeID = changeID
 	err := db.QueryRow(ctx,
-		"SELECT action, parameters, targets, requested_by FROM history.changes WHERE id = $1", changeID).Scan(
-		&c.kind, &c.parameters, &c.preview.Targets, &c.report.RequestedBy)
+		"SELECT action, parameters, targets, access, requested_by FROM history.changes WHERE id = $1", changeID).Scan(
+		&c.kind, &c.parameters, &c.preview.Targets, &c.preview.Access, &c.report.RequestedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedChange{}, ErrNoChange
 	}
@@ -112,6 +118,20 @@ func (e *Engine) load(ctx context.Context, db querier, changeID int64) (storedCh
 	})
 	if err != nil {
 		return storedChange{}, fmt.Errorf("read the steps of change %d: %w", changeID, err)
+	}
+
+	c.preview.ApprovalReasons = approvalReasons(c.preview.Access, c.preview.Targets, c.preview.Steps)
+	c.report.ApprovalReasons = c.preview.ApprovalReasons
+	var approval Approval
+	err = db.QueryRow(ctx, `
+		SELECT approved_by, recorded_at, self_approval, reason
+		FROM history.approvals WHERE change_id = $1`, changeID).Scan(
+		&approval.ApprovedBy, &approval.ApprovedAt, &approval.SelfApproval, &approval.Reason)
+	switch {
+	case err == nil:
+		c.report.Approval = &approval
+	case !errors.Is(err, pgx.ErrNoRows):
+		return storedChange{}, fmt.Errorf("read the approval of change %d: %w", changeID, err)
 	}
 
 	rows, err = db.Query(ctx, `

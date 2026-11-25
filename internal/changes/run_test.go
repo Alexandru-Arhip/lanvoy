@@ -153,7 +153,7 @@ func TestAChangeCutOffByStoppingLanvoyIsInterrupted(t *testing.T) {
 	}
 
 	// Lanvoy starts again: nothing resumes on its own.
-	restarted := New(f.db.Core, map[string]Kind{"fake": f.world.kind})
+	restarted := f.newEngine()
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("recover: %v", err)
 	}
@@ -268,9 +268,8 @@ func TestAChangedPreviewDoesNotStart(t *testing.T) {
 		t.Errorf("a change that gained a step returned %v, want ErrPreviewChanged", err)
 	}
 
-	f.world.set("c", behavior{undoable: true})
 	effects := f.preview(t, []string{"machine:2"}, "c")
-	f.world.set("c", behavior{undoable: true, stops: []string{"the web server"}})
+	f.world.set("c", behavior{stops: []string{"the web server"}})
 	if _, err := f.engine.Start(ctx, effects.ChangeID, f.grace); !errors.Is(err, ErrPreviewChanged) {
 		t.Errorf("a change whose effects changed returned %v, want ErrPreviewChanged", err)
 	}

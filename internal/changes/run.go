@@ -65,12 +65,15 @@ func (e *Engine) Retry(ctx context.Context, changeID, startedBy int64) (Report, 
 // the given position.
 func (e *Engine) run(ctx context.Context, stored storedChange, startedBy int64, from int) (Report, error) {
 	changeID := stored.preview.ChangeID
+	if len(stored.preview.ApprovalReasons) > 0 && stored.report.Approval == nil {
+		return Report{}, ErrNeedsApproval
+	}
 	action, steps, err := e.expand(ctx, stored.kind, stored.parameters)
 	if err != nil {
 		return Report{}, err
 	}
 	targets := action.Targets()
-	if !samePreview(stored.preview, targets, describe(steps)) {
+	if !samePreview(stored.preview, action, describe(steps)) {
 		return Report{}, ErrPreviewChanged
 	}
 
