@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/http"
+	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,9 +19,11 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
 	"github.com/Alexandru-Arhip/lanvoy/internal/api"
+	"github.com/Alexandru-Arhip/lanvoy/internal/backups"
 	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
+	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
@@ -74,8 +80,13 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	acc := access.New(pool, box)
 	mach := machines.New(pool, box, sshconn.Client{})
 	mach.OnMachine(func(id int64) { broker.Publish(events.Event{Kind: events.Machine, ID: id}) })
+	fl := flags.New(pool)
+	fl.OnChange(func() { broker.Publish(events.Event{Kind: events.Flag}) })
+	backup := backups.New(pool, box, fl, backups.Options{Dump: pgDump(url), Settings: settingsFile, Version: version})
+	backup.OnChange(func() { broker.Publish(events.Event{Kind: events.Backup}) })
 	kinds := mach.Kinds()
 	maps.Copy(kinds, certs.Kinds())
+	maps.Copy(kinds, backup.Kinds())
 	engine := changes.New(pool, acc, kinds)
 	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })
 	if err := engine.Recover(ctx); err != nil {
@@ -95,7 +106,8 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	background, stop := context.WithCancel(context.WithoutCancel(ctx))
 	defer stop()
 	apiServer := api.New(api.Options{
-		DB: pool, Access: acc, Machines: mach, Certificates: certs, Engine: engine, Events: broker, Background: background,
+		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl,
+		Engine: engine, Events: broker, Background: background,
 	})
 	routes := http.NewServeMux()
 	routes.Handle(api.BasePath+"/", apiServer.Handler())
@@ -110,6 +122,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	var wg sync.WaitGroup
 	wg.Go(func() { mach.Observe(background) })
 	wg.Go(func() { sweep(background, mach, certs) })
+	wg.Go(func() { backup.Run(background) })
 
 	served := make(chan error, 1)
 	go func() { served <- server.ServeTLS(listener, "", "") }()
@@ -130,6 +143,21 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	}
 	t.show("Lanvoy stopped.\n")
 	return nil
+}
+
+// pgDump dumps the record with pg_dump, in its archive format, as the
+// core's role, which reads every table.
+func pgDump(url string) backups.Dumper {
+	return func(ctx context.Context, w io.Writer) error {
+		cmd := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--dbname="+url) //nolint:gosec // The operator's own database setting.
+		cmd.Stdout = w
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return nil
+	}
 }
 
 // sweep forgets the credentials and the certificates that waited too long,

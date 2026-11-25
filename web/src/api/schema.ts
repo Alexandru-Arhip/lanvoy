@@ -192,6 +192,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What someone should act on
+         * @description The raised flags, those to act on now first.
+         */
+        get: operations["listFlags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where backups go, and the latest */
+        get: operations["getBackups"];
+        put?: never;
+        /**
+         * Back up now
+         * @description Only admins may. The backup runs in the background; its outcome enters the history.
+         */
+        post: operations["backUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backups/destination": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview setting where backups go
+         * @description Only admins may. Lanvoy checks the storage takes a write and gives it
+         *     back, keeps the secret encrypted, and previews the access change that
+         *     sets the destination.
+         */
+        post: operations["previewBackupDestination"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/emergency-keys": {
         parameters: {
             query?: never;
@@ -380,6 +443,53 @@ export interface components {
             /** @description The recoveries the person is yet to be shown, oldest first. */
             notices: components["schemas"]["Notice"][];
         };
+        Flag: {
+            subject: string;
+            /** @enum {string} */
+            level: "act now" | "attention";
+            message: string;
+            /** Format: date-time */
+            raisedAt: string;
+        };
+        Destination: {
+            endpoint: string;
+            bucket: string;
+            prefix: string;
+            accessKey: string;
+            /** @description Whether the company's own authority certificate is trusted for the storage. */
+            hasAuthority: boolean;
+        };
+        NewDestination: {
+            /** @description The storage's HTTPS address, such as https://s3.example.com. */
+            endpoint: string;
+            bucket: string;
+            /** @description What starts every object's name, such as lanvoy/. */
+            prefix?: string;
+            accessKey: string;
+            /** @description The access key's secret; Lanvoy never sends it back. */
+            secretKey: string;
+            /** @description The company's own authority certificate, in PEM, for storage whose certificate it signed. */
+            authority?: string;
+        };
+        Backup: {
+            /** Format: date-time */
+            at: string;
+            /** @description Who asked for it; absent for the daily backup. */
+            startedBy?: string;
+            endpoint: string;
+            bucket: string;
+            object: string;
+            succeeded: boolean;
+            /** Format: int64 */
+            size?: number;
+            sha256?: string;
+            /** @description Why it failed. */
+            reason?: string;
+        };
+        Backups: {
+            destination?: components["schemas"]["Destination"];
+            backups: components["schemas"]["Backup"][];
+        };
         Certificate: {
             /** @description The SHA-256 fingerprint, as browsers show it. */
             fingerprint: string;
@@ -532,7 +642,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock" | "recovery";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock" | "recovery" | "backup";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -548,7 +658,7 @@ export interface components {
         /** @description Something changed; fetch it again. */
         Event: {
             /** @enum {string} */
-            kind: "machine" | "change";
+            kind: "machine" | "change" | "backup" | "flag";
             /** Format: int64 */
             id: number;
         };
@@ -895,6 +1005,89 @@ export interface operations {
             201: components["responses"]["Previewed"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    listFlags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The flags. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Flag"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The destination, without its secret, and the latest backups, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Backups"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    backUp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backup started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    previewBackupDestination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDestination"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["Unprocessable"];
         };
     };

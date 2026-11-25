@@ -9,6 +9,8 @@ import "sync"
 const (
 	Machine = "machine"
 	Change  = "change"
+	Backup  = "backup" // A backup ended; its ID is zero.
+	Flag    = "flag"   // A flag was raised, changed or cleared; its ID is zero.
 )
 
 // Event names something that changed; subscribers fetch it again.

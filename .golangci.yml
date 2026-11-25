@@ -26,6 +26,11 @@ linters:
       - path: _test\.go
         linters: [gosec]
         text: "G304|G117|G204|G702"
+      # The lab tests' helpers run the lab's own commands, with its throwaway
+      # credentials.
+      - path: internal/labtest/
+        linters: [gosec]
+        text: "G101|G204|G702"
   settings:
     misspell:
       locale: US

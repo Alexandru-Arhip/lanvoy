@@ -116,6 +116,21 @@ func (a *Admin) Get(t *testing.T, path string, v any) {
 	}
 }
 
+// Flag is something someone should act on.
+type Flag struct {
+	Subject string
+	Level   string
+	Message string
+}
+
+// Flags lists the raised flags.
+func (a *Admin) Flags(t *testing.T) []Flag {
+	t.Helper()
+	var list []Flag
+	a.Get(t, "/flags", &list)
+	return list
+}
+
 // Notice is a recovery the signed-in admin is yet to be shown.
 type Notice struct {
 	ID   int64 `json:"id"`

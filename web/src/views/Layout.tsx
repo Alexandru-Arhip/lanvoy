@@ -3,6 +3,7 @@ import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 
 import { $api } from "../api/client";
 import { useLiveState } from "../live";
+import { Flags } from "./Flags";
 import { Notices } from "./Notices";
 
 export function Layout() {
@@ -26,6 +27,7 @@ export function Layout() {
           <Link to="/connect">Connect a machine</Link>
           <Link to="/emergency-keys">Emergency keys</Link>
           <Link to="/certificate">Certificate</Link>
+          <Link to="/backups">Backups</Link>
           <Link to="/history">History</Link>
         </nav>
         {session.data && (
@@ -43,6 +45,7 @@ export function Layout() {
         )}
       </header>
       <main>
+        {session.data && <Flags />}
         {session.data && <Notices notices={session.data.notices} />}
         <Outlet />
       </main>

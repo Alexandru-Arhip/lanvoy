@@ -50,7 +50,9 @@ The terminal in the browser is the one way to change the infrastructure through 
 
 - Lanvoy installs only packages signed by its own repository.
 - Security updates install automatically, in a window the admins choose and never while a change runs. Feature updates wait for an admin to apply them. Every update enters the history.
-- Backups run daily and before every update, encrypted with the recovery key, to a location the company chooses. The company decides how long they are kept.
+- Backups run daily and before every update, encrypted with the recovery key, to a location the company chooses: S3-compatible storage, over HTTPS. Setting where they go is an access change, since it is where Lanvoy's data leaves the machine.
+- The company decides how long backups are kept, with the storage's own rules. Lanvoy never deletes a backup, so its access key needs only to write and read, and whoever takes over the machine cannot erase them.
+- Lanvoy raises a flag, to act on now, when no destination is set, when the last backup failed, or when none has succeeded in 26 hours.
 - Each backup is checked against its checksum after it is written, without being decrypted; a backup that fails the check is flagged.
 
 ## Recovery
