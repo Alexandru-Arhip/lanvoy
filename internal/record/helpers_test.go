@@ -17,14 +17,14 @@ func addHistoryTable(t *testing.T, db *recordtest.DB) {
 	t.Helper()
 	err := db.AsOwner(t.Context(), `
 		CREATE TABLE facts.things (id bigint PRIMARY KEY);
-		CREATE TABLE history.entries (
+		CREATE TABLE history.test_entries (
 		    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 		    recorded_at timestamptz NOT NULL,
 		    person_id   bigint NOT NULL REFERENCES accounts.people,
 		    thing_id    bigint REFERENCES facts.things ON DELETE CASCADE,
 		    what        text NOT NULL
 		);
-		CALL history.guard('history.entries');`)
+		CALL history.guard('history.test_entries');`)
 	if err != nil {
 		t.Fatalf("add a history table: %v", err)
 	}
@@ -46,7 +46,7 @@ func addEntry(t *testing.T, db *recordtest.DB, personID int64, thingID *int64, w
 	t.Helper()
 	var id int64
 	err := db.Core.QueryRow(t.Context(),
-		"INSERT INTO history.entries (person_id, thing_id, what) VALUES ($1, $2, $3) RETURNING id",
+		"INSERT INTO history.test_entries (person_id, thing_id, what) VALUES ($1, $2, $3) RETURNING id",
 		personID, thingID, what).Scan(&id)
 	if err != nil {
 		t.Fatalf("add a history entry: %v", err)
@@ -59,7 +59,7 @@ func addEntry(t *testing.T, db *recordtest.DB, personID int64, thingID *int64, w
 func entryAsText(t *testing.T, db *recordtest.DB, id int64) string {
 	t.Helper()
 	var text string
-	err := db.Superuser.QueryRow(t.Context(), "SELECT e::text FROM history.entries e WHERE id = $1", id).Scan(&text)
+	err := db.Superuser.QueryRow(t.Context(), "SELECT e::text FROM history.test_entries e WHERE id = $1", id).Scan(&text)
 	if err != nil {
 		t.Fatalf("read history entry %d: %v", id, err)
 	}

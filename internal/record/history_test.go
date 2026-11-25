@@ -31,7 +31,7 @@ func TestTheCoreAddsAndReadsHistory(t *testing.T) {
 	addEntry(t, db, person, nil, "changed the time zone")
 
 	var what string
-	if err := db.Core.QueryRow(t.Context(), "SELECT what FROM history.entries").Scan(&what); err != nil {
+	if err := db.Core.QueryRow(t.Context(), "SELECT what FROM history.test_entries").Scan(&what); err != nil {
 		t.Fatalf("read the entry: %v", err)
 	}
 	if what != "changed the time zone" {
@@ -53,17 +53,17 @@ func TestTheCoreCannotEditHistory(t *testing.T) {
 	}
 
 	for name, sql := range map[string]string{
-		"update":   "UPDATE history.entries SET what = 'edited'",
-		"delete":   "DELETE FROM history.entries",
-		"truncate": "TRUNCATE history.entries",
-		"upsert": `INSERT INTO history.entries (id, person_id, what) OVERRIDING SYSTEM VALUE
+		"update":   "UPDATE history.test_entries SET what = 'edited'",
+		"delete":   "DELETE FROM history.test_entries",
+		"truncate": "TRUNCATE history.test_entries",
+		"upsert": `INSERT INTO history.test_entries (id, person_id, what) OVERRIDING SYSTEM VALUE
 		           VALUES (1, 1, 'edited') ON CONFLICT (id) DO UPDATE SET what = 'edited'`,
-		"disable the guard": "ALTER TABLE history.entries DISABLE TRIGGER refuse_edit",
-		"drop the guard":    "DROP TRIGGER refuse_edit ON history.entries",
+		"disable the guard": "ALTER TABLE history.test_entries DISABLE TRIGGER refuse_edit",
+		"drop the guard":    "DROP TRIGGER refuse_edit ON history.test_entries",
 		"replace the guard": `CREATE OR REPLACE FUNCTION history.refuse_edit() RETURNS trigger
 		                      LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$`,
-		"rename the table": "ALTER TABLE history.entries RENAME TO old_entries",
-		"drop the table":   "DROP TABLE history.entries",
+		"rename the table": "ALTER TABLE history.test_entries RENAME TO old_entries",
+		"drop the table":   "DROP TABLE history.test_entries",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := db.Core.Exec(t.Context(), sql)
@@ -85,9 +85,9 @@ func TestTheGuardRefusesTheOwnerToo(t *testing.T) {
 	before := entryAsText(t, db, entry)
 
 	for name, sql := range map[string]string{
-		"update":   "UPDATE history.entries SET what = 'edited'",
-		"delete":   "DELETE FROM history.entries",
-		"truncate": "TRUNCATE history.entries",
+		"update":   "UPDATE history.test_entries SET what = 'edited'",
+		"delete":   "DELETE FROM history.test_entries",
+		"truncate": "TRUNCATE history.test_entries",
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := db.AsOwner(t.Context(), sql)
@@ -119,7 +119,7 @@ func TestACascadingDeleteCannotRemoveHistory(t *testing.T) {
 	wantRefused(t, err)
 
 	var left int
-	if err := db.Superuser.QueryRow(ctx, "SELECT count(*) FROM history.entries WHERE id = $1", entry).Scan(&left); err != nil {
+	if err := db.Superuser.QueryRow(ctx, "SELECT count(*) FROM history.test_entries WHERE id = $1", entry).Scan(&left); err != nil {
 		t.Fatalf("count the entries: %v", err)
 	}
 	if left != 1 {
@@ -136,7 +136,7 @@ func TestTheDatabaseSetsTheRecordedTime(t *testing.T) {
 
 	var current bool
 	err := db.Core.QueryRow(ctx, `
-		INSERT INTO history.entries (recorded_at, person_id, what)
+		INSERT INTO history.test_entries (recorded_at, person_id, what)
 		VALUES ('2001-01-01 00:00:00+00', $1, 'backdated')
 		RETURNING recorded_at = now()`, person).Scan(&current)
 	if err != nil {

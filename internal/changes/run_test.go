@@ -283,3 +283,32 @@ func TestAChangedPreviewDoesNotStart(t *testing.T) {
 		t.Errorf("steps %v acted, want none", acted)
 	}
 }
+
+// stepWithChange records the change it runs in.
+type stepWithChange struct {
+	fakeStep
+	seen *int64
+}
+
+func (s *stepWithChange) Do(ctx context.Context) error {
+	if id, ok := ChangeID(ctx); ok {
+		*s.seen = id
+	}
+	return nil
+}
+
+func TestAStepKnowsItsChange(t *testing.T) {
+	t.Parallel()
+	var seen int64
+	step := &stepWithChange{fakeStep: fakeStep{world: newWorld(), name: "record"}, seen: &seen}
+	ctx := context.WithValue(t.Context(), changeKey{}, int64(42))
+	if _, err := runStep(ctx, step); err != nil {
+		t.Fatalf("run the step: %v", err)
+	}
+	if seen != 42 {
+		t.Errorf("the step saw change %d, want 42", seen)
+	}
+	if _, ok := ChangeID(t.Context()); ok {
+		t.Error("a context outside any change names one")
+	}
+}
