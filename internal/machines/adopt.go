@@ -157,6 +157,7 @@ func (s *adoptedStep) Done(ctx context.Context) (bool, error) {
 
 func (s *adoptedStep) Do(ctx context.Context) error {
 	_, err := s.s.db.Exec(ctx, "UPDATE live.machines SET state = $2 WHERE id = $1 AND state = $3", s.m.ID, Adopted, Observed)
+	s.s.notify(s.m.ID)
 	return err
 }
 

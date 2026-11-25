@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -310,5 +311,65 @@ func TestAStepKnowsItsChange(t *testing.T) {
 	}
 	if _, ok := ChangeID(t.Context()); ok {
 		t.Error("a context outside any change names one")
+	}
+}
+
+func TestBeginRefusesBeforeAnythingRunsAndLocksUntilExecuteEnds(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := t.Context()
+	f.world.set("wipe", behavior{irreversible: true})
+
+	risky := f.preview(t, machine1, "wipe")
+	if _, err := f.engine.Begin(ctx, risky.ChangeID, f.grace); !errors.Is(err, ErrNeedsApproval) {
+		t.Errorf("beginning an unapproved risky change returned %v, want ErrNeedsApproval", err)
+	}
+
+	p := f.preview(t, machine1, "a")
+	execution, err := f.engine.Begin(ctx, p.ChangeID, f.grace)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if execution.ChangeID() != p.ChangeID || f.locks(t) != 1 || len(f.world.acted()) != 0 {
+		t.Errorf("after Begin: change %d, %d locks, steps %v acted; want the target locked and nothing run",
+			execution.ChangeID(), f.locks(t), f.world.acted())
+	}
+	other := f.preview(t, machine1, "b")
+	var locked *LockedError
+	if _, err := f.engine.Begin(ctx, other.ChangeID, f.ada); !errors.As(err, &locked) {
+		t.Errorf("beginning a change on the locked target returned %v, want LockedError", err)
+	}
+
+	if report, err := execution.Execute(ctx); err != nil || report.State != Succeeded {
+		t.Fatalf("execute: %s, %v", report.State, err)
+	}
+	if f.locks(t) != 0 {
+		t.Error("the lock remains after Execute ended")
+	}
+}
+
+func TestTheEngineReportsEachMove(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	var mu sync.Mutex
+	var moves []int64
+	f.engine.OnChange(func(id int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		moves = append(moves, id)
+	})
+	f.world.set("wipe", behavior{irreversible: true})
+
+	p := f.preview(t, machine1, "wipe")
+	if err := f.engine.Approve(t.Context(), p.ChangeID, f.ada, f.approvers.codeOf(f.ada), ""); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	f.start(t, t.Context(), p.ChangeID)
+
+	mu.Lock()
+	defer mu.Unlock()
+	// The preview, the approval, the start, two step events and the end.
+	if len(moves) != 6 || slices.ContainsFunc(moves, func(id int64) bool { return id != p.ChangeID }) {
+		t.Errorf("the engine reported %v, want change %d six times", moves, p.ChangeID)
 	}
 }

@@ -37,59 +37,101 @@ func (e *LockedError) Error() string {
 // Start runs a previewed change, step by step, until it succeeds or a step
 // stops it, and returns its report.
 func (e *Engine) Start(ctx context.Context, changeID, startedBy int64) (Report, error) {
-	stored, err := e.load(ctx, e.db, changeID)
+	run, err := e.Begin(ctx, changeID, startedBy)
 	if err != nil {
 		return Report{}, err
 	}
-	if stored.report.State != Previewed {
-		return Report{}, ErrAlreadyStarted
-	}
-	return e.run(ctx, stored, startedBy, 1)
+	return run.Execute(ctx)
 }
 
 // Retry runs a failed or interrupted change again from the step it stopped
 // at, once the cause is fixed. A step whose work is already done finds it so
 // and moves on.
 func (e *Engine) Retry(ctx context.Context, changeID, startedBy int64) (Report, error) {
-	stored, err := e.load(ctx, e.db, changeID)
+	run, err := e.BeginRetry(ctx, changeID, startedBy)
 	if err != nil {
 		return Report{}, err
 	}
-	if stored.report.State != Failed && stored.report.State != Interrupted {
-		return Report{}, ErrNotRetryable
-	}
-	return e.run(ctx, stored, startedBy, stored.report.stoppedAt())
+	return run.Execute(ctx)
 }
 
-// run checks the preview again, locks the targets, and runs the steps from
-// the given position.
-func (e *Engine) run(ctx context.Context, stored storedChange, startedBy int64, from int) (Report, error) {
+// Execution is a run that has begun: its checks passed, it is recorded, and
+// its targets are locked until Execute ends. Splitting the two lets a caller
+// answer a refusal at once and run the steps in the background.
+type Execution struct {
+	e        *Engine
+	changeID int64
+	attempt  int
+	steps    []Step
+	from     int
+}
+
+// ChangeID returns the change the run belongs to.
+func (r *Execution) ChangeID() int64 {
+	return r.changeID
+}
+
+// Begin makes every check before a previewed change runs, records the run
+// and locks its targets.
+func (e *Engine) Begin(ctx context.Context, changeID, startedBy int64) (*Execution, error) {
+	stored, err := e.load(ctx, e.db, changeID)
+	if err != nil {
+		return nil, err
+	}
+	if stored.report.State != Previewed {
+		return nil, ErrAlreadyStarted
+	}
+	return e.begin(ctx, stored, startedBy, 1)
+}
+
+// BeginRetry is Begin for a failed or interrupted change, from the step it
+// stopped at.
+func (e *Engine) BeginRetry(ctx context.Context, changeID, startedBy int64) (*Execution, error) {
+	stored, err := e.load(ctx, e.db, changeID)
+	if err != nil {
+		return nil, err
+	}
+	if stored.report.State != Failed && stored.report.State != Interrupted {
+		return nil, ErrNotRetryable
+	}
+	return e.begin(ctx, stored, startedBy, stored.report.stoppedAt())
+}
+
+// begin checks the approval and the preview again, then records the run and
+// locks the targets.
+func (e *Engine) begin(ctx context.Context, stored storedChange, startedBy int64, from int) (*Execution, error) {
 	changeID := stored.preview.ChangeID
 	if len(stored.preview.ApprovalReasons) > 0 && stored.report.Approval == nil {
-		return Report{}, ErrNeedsApproval
+		return nil, ErrNeedsApproval
 	}
 	action, steps, err := e.expand(ctx, stored.kind, stored.parameters)
 	if err != nil {
-		return Report{}, err
+		return nil, err
 	}
-	targets := action.Targets()
 	if !samePreview(stored.preview, action, describe(steps)) {
-		return Report{}, ErrPreviewChanged
+		return nil, ErrPreviewChanged
 	}
-
 	attempt := len(stored.report.Runs) + 1
-	if err := e.begin(ctx, changeID, attempt, startedBy, targets); err != nil {
-		return Report{}, err
+	if err := e.lock(ctx, changeID, attempt, startedBy, action.Targets()); err != nil {
+		return nil, err
 	}
-	// The locks go when the run ends, however it ends.
+	e.notify(changeID)
+	return &Execution{e: e, changeID: changeID, attempt: attempt, steps: steps, from: from}, nil
+}
+
+// Execute runs the steps and returns the change's report. The locks go when
+// it ends, however it ends.
+func (r *Execution) Execute(ctx context.Context) (Report, error) {
+	e, changeID, attempt := r.e, r.changeID, r.attempt
 	defer func() {
 		_, _ = e.db.Exec(context.WithoutCancel(ctx),
 			"DELETE FROM engine.locks WHERE change_id = $1 AND attempt = $2", changeID, attempt)
+		e.notify(changeID)
 	}()
 
 	// Steps learn which change they belong to, to record it.
 	ctx = context.WithValue(ctx, changeKey{}, changeID)
-	for i := from - 1; i < len(steps); i++ {
+	for i := r.from - 1; i < len(r.steps); i++ {
 		position := i + 1
 		if ctx.Err() != nil {
 			// Lanvoy is stopping between steps: the next one never starts.
@@ -101,7 +143,7 @@ func (e *Engine) run(ctx context.Context, stored storedChange, startedBy int64, 
 		if err := e.record(ctx, changeID, attempt, position, "started", ""); err != nil {
 			return Report{}, err
 		}
-		alreadyDone, stepErr := runStep(ctx, steps[i])
+		alreadyDone, stepErr := runStep(ctx, r.steps[i])
 		event, reason := "succeeded", ""
 		switch {
 		case stepErr != nil && ctx.Err() != nil:
@@ -121,9 +163,9 @@ func (e *Engine) run(ctx context.Context, stored storedChange, startedBy int64, 
 	return e.Report(context.WithoutCancel(ctx), changeID)
 }
 
-// begin records the run and locks its targets, or records nothing when a
+// lock records the run and locks its targets, or records nothing when a
 // running change holds one of them.
-func (e *Engine) begin(ctx context.Context, changeID int64, attempt int, startedBy int64, targets []string) error {
+func (e *Engine) lock(ctx context.Context, changeID int64, attempt int, startedBy int64, targets []string) error {
 	var locked *LockedError
 	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx,
@@ -175,6 +217,7 @@ func (e *Engine) record(ctx context.Context, changeID int64, attempt, position i
 	if err != nil {
 		return fmt.Errorf("record step %d of change %d: %w", position, changeID, err)
 	}
+	e.notify(changeID)
 	return nil
 }
 

@@ -62,6 +62,12 @@ func New(db *pgxpool.Pool, box *secrets.Box) *Service {
 	return &Service{db: db, box: box, now: time.Now}
 }
 
+// SetClock makes the service read the time from now. It exists for tests in
+// other packages, which need codes from an authenticator they control.
+func (s *Service) SetClock(now func() time.Time) {
+	s.now = now
+}
+
 // FirstAdmin is the first admin's account while it is created on the Lanvoy
 // machine's command line: the authenticator secret is chosen, and nothing is
 // saved until a code from the app proves it holds the secret.

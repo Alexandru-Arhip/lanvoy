@@ -65,6 +65,20 @@ func (s *Service) Session(ctx context.Context, token string) (Session, error) {
 	return session, nil
 }
 
+// SessionLasts reports whether the session that token belongs to has not
+// ended, without counting the check as activity: an open page waiting for
+// live state is no activity.
+func (s *Service) SessionLasts(ctx context.Context, token string) (bool, error) {
+	var lasts bool
+	err := s.db.QueryRow(ctx, `
+		SELECT EXISTS (
+		    SELECT FROM accounts.sessions s JOIN accounts.accounts a ON a.id = s.account_id
+		    WHERE s.token_hash = $1 AND a.disabled_at IS NULL
+		      AND s.last_active_at > $2 AND s.started_at > $3)`,
+		hashToken(token), s.now().Add(-IdleTimeout), s.now().Add(-SessionLimit)).Scan(&lasts)
+	return lasts, err
+}
+
 // SignOut ends the session that token belongs to.
 func (s *Service) SignOut(ctx context.Context, token string) error {
 	_, err := s.db.Exec(ctx, "DELETE FROM accounts.sessions WHERE token_hash = $1", hashToken(token))

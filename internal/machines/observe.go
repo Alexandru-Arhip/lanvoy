@@ -90,6 +90,7 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 	}
 	now := s.now()
 
+	defer s.notify(id)
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var reachable, changing bool
 		var missed int

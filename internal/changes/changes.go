@@ -71,6 +71,19 @@ type Engine struct {
 	db        *pgxpool.Pool
 	approvers Approvers
 	kinds     map[string]Kind
+	notified  func(changeID int64)
+}
+
+// OnChange has the engine call f whenever a change is previewed, approved or
+// makes progress, for live state. Set it before the engine is used.
+func (e *Engine) OnChange(f func(changeID int64)) {
+	e.notified = f
+}
+
+func (e *Engine) notify(changeID int64) {
+	if e.notified != nil {
+		e.notified(changeID)
+	}
 }
 
 // New returns an Engine that keeps its record in db, connected as the core's
@@ -142,6 +155,7 @@ func (e *Engine) preview(ctx context.Context, requestedBy int64, kind string, pa
 	if err != nil {
 		return Preview{}, fmt.Errorf("record the change: %w", err)
 	}
+	e.notify(preview.ChangeID)
 	return preview, nil
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
 	"github.com/Alexandru-Arhip/lanvoy/internal/api"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/events"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
@@ -63,9 +64,13 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 		return fmt.Errorf("connect to the database: %w", err)
 	}
 
+	// Observation and the engine publish what changed, for live state.
+	broker := events.NewBroker()
 	acc := access.New(pool, box)
 	mach := machines.New(pool, box, sshconn.Client{})
+	mach.OnMachine(func(id int64) { broker.Publish(events.Event{Kind: events.Machine, ID: id}) })
 	engine := changes.New(pool, acc, mach.Kinds())
+	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })
 	if err := engine.Recover(ctx); err != nil {
 		return err
 	}
@@ -78,8 +83,15 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", listen, err)
 	}
+	// The background ends after the last request, and with it the changes
+	// still running, which end interrupted.
+	background, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+	apiServer := api.New(api.Options{
+		DB: pool, Access: acc, Machines: mach, Engine: engine, Events: broker, Background: background,
+	})
 	routes := http.NewServeMux()
-	routes.Handle(api.BasePath+"/", api.New(acc).Handler())
+	routes.Handle(api.BasePath+"/", apiServer.Handler())
 	server := &http.Server{
 		Handler:           routes,
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
@@ -87,8 +99,6 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 		IdleTimeout:       2 * time.Minute,
 	}
 
-	background, stop := context.WithCancel(ctx)
-	defer stop()
 	var wg sync.WaitGroup
 	wg.Go(func() { mach.Observe(background) })
 	wg.Go(func() { sweep(background, mach) })
@@ -105,6 +115,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 		cancel()
 	}
 	stop()
+	apiServer.Wait()
 	wg.Wait()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

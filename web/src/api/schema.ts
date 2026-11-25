@@ -28,6 +28,289 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep credentials to connect a machine
+         * @description Keeps an account's credentials, encrypted, for the change that
+         *     connects a machine with them, and returns their handle. They are
+         *     deleted once Lanvoy's own account works, or after a day; they never
+         *     enter the history.
+         */
+        post: operations["giveCredentials"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The machines */
+        get: operations["listMachines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview connecting a machine
+         * @description An access change, which an admin approves.
+         */
+        post: operations["previewConnect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        /** One machine */
+        get: operations["getMachine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview adopting a machine */
+        post: operations["previewAdopt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/time-zone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview changing a machine's time zone */
+        post: operations["previewTimeZone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/emergency-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The company's emergency keys */
+        get: operations["listEmergencyKeys"];
+        put?: never;
+        /**
+         * Preview registering the company's emergency keys
+         * @description An access change, which replaces the keys registered before.
+         */
+        post: operations["previewEmergencyKeys"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/changes/{change}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                change: components["parameters"]["ChangeID"];
+            };
+            cookie?: never;
+        };
+        /** A change's report */
+        get: operations["getChange"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/changes/{change}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                change: components["parameters"]["ChangeID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a change
+         * @description An admin approves with a code from their authenticator app, and gives
+         *     a reason when the change is their own. Approving is done only by a
+         *     person in Lanvoy's interface.
+         */
+        post: operations["approveChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/changes/{change}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                change: components["parameters"]["ChangeID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a change
+         * @description Checks everything and locks the targets, then runs the steps in the background.
+         */
+        post: operations["startChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/changes/{change}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                change: components["parameters"]["ChangeID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry a failed or interrupted change from where it stopped */
+        post: operations["retryChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/changes/{change}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                change: components["parameters"]["ChangeID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview the change that undoes this one */
+        post: operations["previewUndo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The history
+         * @description Newest first, filtered by machine, person and time range.
+         */
+        get: operations["listHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live state, as a WebSocket
+         * @description Upgrades to a WebSocket that sends an Event, as JSON, whenever
+         *     something changes. An event only names what changed; fetch it again
+         *     through the other operations. From the same origin only.
+         */
+        get: operations["events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -50,6 +333,145 @@ export interface components {
         };
         Error: {
             message: string;
+        };
+        /** @description An account that is root, or may use sudo without a password, with its password or private key. */
+        Credentials: {
+            username: string;
+            /** Format: password */
+            password?: string;
+            /** @description In OpenSSH or PEM form. */
+            privateKey?: string;
+        };
+        CredentialsHandle: {
+            handle: string;
+        };
+        ConnectRequest: {
+            address: string;
+            /** @description The handle of credentials kept for this. */
+            credentials: string;
+        };
+        TimeZoneRequest: {
+            /** @example Europe/Bucharest */
+            zone: string;
+        };
+        EmergencyKeys: {
+            keys: string[];
+        };
+        ApprovalRequest: {
+            code: string;
+            /** @description Needed when the change is the approver's own. */
+            reason?: string;
+        };
+        Machine: {
+            /** Format: int64 */
+            id: number;
+            systemUuid: string;
+            address: string;
+            /** @enum {string} */
+            state: "observed" | "adopted" | "built";
+            /** Format: date-time */
+            connectedAt: string;
+            /**
+             * Format: date-time
+             * @description When its facts were read; an unreachable machine keeps its last ones.
+             */
+            readAt: string;
+            hostName: string;
+            distribution: string;
+            version: string;
+            kernel: string;
+            /** Format: date-time */
+            startedAt: string;
+            timeZone: string;
+            reachable: boolean;
+            missedReads: number;
+            readError: string;
+        };
+        PlannedStep: {
+            position: number;
+            name: string;
+            stops: string[];
+            destroys: string[];
+            undoable: boolean;
+        };
+        Preview: {
+            /** Format: int64 */
+            change: number;
+            targets: string[];
+            access: boolean;
+            steps: components["schemas"]["PlannedStep"][];
+            /** @description Why the change needs approval; none means it can start on its own. */
+            approvalReasons: string[];
+            /**
+             * Format: int64
+             * @description The change this one undoes, or 0.
+             */
+            undoes: number;
+        };
+        Person: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+        };
+        Approval: {
+            approvedBy: components["schemas"]["Person"];
+            /** Format: date-time */
+            approvedAt: string;
+            selfApproval: boolean;
+            reason: string;
+        };
+        ChangeRun: {
+            attempt: number;
+            startedBy: components["schemas"]["Person"];
+            /** Format: date-time */
+            startedAt: string;
+        };
+        StepReport: {
+            position: number;
+            name: string;
+            stops: string[];
+            destroys: string[];
+            undoable: boolean;
+            /** @enum {string} */
+            result: "not run" | "running" | "already done" | "succeeded" | "failed" | "interrupted";
+            reason: string;
+        };
+        Report: {
+            /** Format: int64 */
+            change: number;
+            requestedBy: components["schemas"]["Person"];
+            /** @enum {string} */
+            state: "previewed" | "running" | "succeeded" | "failed" | "interrupted";
+            /** Format: int64 */
+            undoes: number;
+            approvalReasons: string[];
+            approval?: components["schemas"]["Approval"];
+            runs: components["schemas"]["ChangeRun"][];
+            steps: components["schemas"]["StepReport"][];
+        };
+        Entry: {
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock";
+            /** @description Who acted, by name; or Lanvoy, its command line, or outside Lanvoy. */
+            who: string;
+            /** Format: int64 */
+            person?: number;
+            about?: components["schemas"]["Person"];
+            /** Format: int64 */
+            machine?: number;
+            machineName?: string;
+            /** Format: int64 */
+            change?: number;
+            summary: string;
+        };
+        /** @description Something changed; fetch it again. */
+        Event: {
+            /** @enum {string} */
+            kind: "machine" | "change";
+            /** Format: int64 */
+            id: number;
         };
     };
     responses: {
@@ -82,8 +504,56 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Not allowed to do this. */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Nothing has that id. */
+        NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Not in this state, such as a change waiting for approval or a locked target. */
+        Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The change cannot be previewed, and the message says why. */
+        Unprocessable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The change, previewed and recorded. */
+        Previewed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Preview"];
+            };
+        };
     };
-    parameters: never;
+    parameters: {
+        MachineID: number;
+        ChangeID: number;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -150,6 +620,338 @@ export interface operations {
             204: {
                 headers: {
                     "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    giveCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Credentials"];
+            };
+        };
+        responses: {
+            /** @description Kept. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialsHandle"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listMachines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every connected machine, with what was last read from it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Machine"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    previewConnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The machine. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Machine"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewAdopt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewTimeZone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimeZoneRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    listEmergencyKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registered keys, one authorized_keys line each. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmergencyKeys"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    previewEmergencyKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmergencyKeys"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                change: components["parameters"]["ChangeID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The change, its approval, its runs and each step's result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                change: components["parameters"]["ChangeID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description Approved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyAttempts"];
+        };
+    };
+    startChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                change: components["parameters"]["ChangeID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Started; events tell its progress. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    retryChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                change: components["parameters"]["ChangeID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Started again; events tell its progress. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    previewUndo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                change: components["parameters"]["ChangeID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listHistory: {
+        parameters: {
+            query?: {
+                machine?: number;
+                /** @description Who acted, or whom an entry concerns. */
+                person?: number;
+                from?: string;
+                /** @description Excluded. */
+                to?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entry"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket. */
+            101: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content?: never;

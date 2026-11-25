@@ -8,12 +8,121 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/oapi-codegen/runtime"
 )
+
+// Defines values for EntryKind.
+const (
+	EntryKindAccessChange    EntryKind = "access change"
+	EntryKindAccountCreated  EntryKind = "account created"
+	EntryKindApproval        EntryKind = "approval"
+	EntryKindChange          EntryKind = "change"
+	EntryKindMachineLost     EntryKind = "machine lost"
+	EntryKindMachineRegained EntryKind = "machine regained"
+	EntryKindOutsideChange   EntryKind = "outside change"
+	EntryKindRun             EntryKind = "run"
+	EntryKindSelfApproval    EntryKind = "self-approval"
+	EntryKindSignInLock      EntryKind = "sign-in lock"
+)
+
+// Valid indicates whether the value is a known member of the EntryKind enum.
+func (e EntryKind) Valid() bool {
+	switch e {
+	case EntryKindAccessChange:
+		return true
+	case EntryKindAccountCreated:
+		return true
+	case EntryKindApproval:
+		return true
+	case EntryKindChange:
+		return true
+	case EntryKindMachineLost:
+		return true
+	case EntryKindMachineRegained:
+		return true
+	case EntryKindOutsideChange:
+		return true
+	case EntryKindRun:
+		return true
+	case EntryKindSelfApproval:
+		return true
+	case EntryKindSignInLock:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventKind.
+const (
+	EventKindChange  EventKind = "change"
+	EventKindMachine EventKind = "machine"
+)
+
+// Valid indicates whether the value is a known member of the EventKind enum.
+func (e EventKind) Valid() bool {
+	switch e {
+	case EventKindChange:
+		return true
+	case EventKindMachine:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MachineState.
+const (
+	Adopted  MachineState = "adopted"
+	Built    MachineState = "built"
+	Observed MachineState = "observed"
+)
+
+// Valid indicates whether the value is a known member of the MachineState enum.
+func (e MachineState) Valid() bool {
+	switch e {
+	case Adopted:
+		return true
+	case Built:
+		return true
+	case Observed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReportState.
+const (
+	ReportStateFailed      ReportState = "failed"
+	ReportStateInterrupted ReportState = "interrupted"
+	ReportStatePreviewed   ReportState = "previewed"
+	ReportStateRunning     ReportState = "running"
+	ReportStateSucceeded   ReportState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the ReportState enum.
+func (e ReportState) Valid() bool {
+	switch e {
+	case ReportStateFailed:
+		return true
+	case ReportStateInterrupted:
+		return true
+	case ReportStatePreviewed:
+		return true
+	case ReportStateRunning:
+		return true
+	case ReportStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
 
 // Defines values for SessionRole.
 const (
@@ -33,10 +142,185 @@ func (e SessionRole) Valid() bool {
 	}
 }
 
+// Defines values for StepReportResult.
+const (
+	StepReportResultAlreadyDone StepReportResult = "already done"
+	StepReportResultFailed      StepReportResult = "failed"
+	StepReportResultInterrupted StepReportResult = "interrupted"
+	StepReportResultNotRun      StepReportResult = "not run"
+	StepReportResultRunning     StepReportResult = "running"
+	StepReportResultSucceeded   StepReportResult = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the StepReportResult enum.
+func (e StepReportResult) Valid() bool {
+	switch e {
+	case StepReportResultAlreadyDone:
+		return true
+	case StepReportResultFailed:
+		return true
+	case StepReportResultInterrupted:
+		return true
+	case StepReportResultNotRun:
+		return true
+	case StepReportResultRunning:
+		return true
+	case StepReportResultSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Approval defines model for Approval.
+type Approval struct {
+	ApprovedAt   time.Time `json:"approvedAt"`
+	ApprovedBy   Person    `json:"approvedBy"`
+	Reason       string    `json:"reason"`
+	SelfApproval bool      `json:"selfApproval"`
+}
+
+// ApprovalRequest defines model for ApprovalRequest.
+type ApprovalRequest struct {
+	Code string `json:"code"`
+
+	// Reason Needed when the change is the approver's own.
+	Reason *string `json:"reason,omitempty"`
+}
+
+// ChangeRun defines model for ChangeRun.
+type ChangeRun struct {
+	Attempt   int       `json:"attempt"`
+	StartedAt time.Time `json:"startedAt"`
+	StartedBy Person    `json:"startedBy"`
+}
+
+// ConnectRequest defines model for ConnectRequest.
+type ConnectRequest struct {
+	Address string `json:"address"`
+
+	// Credentials The handle of credentials kept for this.
+	Credentials string `json:"credentials"`
+}
+
+// Credentials An account that is root, or may use sudo without a password, with its password or private key.
+type Credentials struct {
+	Password *string `json:"password,omitempty"`
+
+	// PrivateKey In OpenSSH or PEM form.
+	PrivateKey *string `json:"privateKey,omitempty"`
+	Username   string  `json:"username"`
+}
+
+// CredentialsHandle defines model for CredentialsHandle.
+type CredentialsHandle struct {
+	Handle string `json:"handle"`
+}
+
+// EmergencyKeys defines model for EmergencyKeys.
+type EmergencyKeys struct {
+	Keys []string `json:"keys"`
+}
+
+// Entry defines model for Entry.
+type Entry struct {
+	About       *Person   `json:"about,omitempty"`
+	At          time.Time `json:"at"`
+	Change      *int64    `json:"change,omitempty"`
+	Kind        EntryKind `json:"kind"`
+	Machine     *int64    `json:"machine,omitempty"`
+	MachineName *string   `json:"machineName,omitempty"`
+	Person      *int64    `json:"person,omitempty"`
+	Summary     string    `json:"summary"`
+
+	// Who Who acted, by name; or Lanvoy, its command line, or outside Lanvoy.
+	Who string `json:"who"`
+}
+
+// EntryKind defines model for Entry.Kind.
+type EntryKind string
+
 // Error defines model for Error.
 type Error struct {
 	Message string `json:"message"`
 }
+
+// Event Something changed; fetch it again.
+type Event struct {
+	Id   int64     `json:"id"`
+	Kind EventKind `json:"kind"`
+}
+
+// EventKind defines model for Event.Kind.
+type EventKind string
+
+// Machine defines model for Machine.
+type Machine struct {
+	Address      string    `json:"address"`
+	ConnectedAt  time.Time `json:"connectedAt"`
+	Distribution string    `json:"distribution"`
+	HostName     string    `json:"hostName"`
+	Id           int64     `json:"id"`
+	Kernel       string    `json:"kernel"`
+	MissedReads  int       `json:"missedReads"`
+	Reachable    bool      `json:"reachable"`
+
+	// ReadAt When its facts were read; an unreachable machine keeps its last ones.
+	ReadAt     time.Time    `json:"readAt"`
+	ReadError  string       `json:"readError"`
+	StartedAt  time.Time    `json:"startedAt"`
+	State      MachineState `json:"state"`
+	SystemUuid string       `json:"systemUuid"`
+	TimeZone   string       `json:"timeZone"`
+	Version    string       `json:"version"`
+}
+
+// MachineState defines model for Machine.State.
+type MachineState string
+
+// Person defines model for Person.
+type Person struct {
+	Id   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// PlannedStep defines model for PlannedStep.
+type PlannedStep struct {
+	Destroys []string `json:"destroys"`
+	Name     string   `json:"name"`
+	Position int      `json:"position"`
+	Stops    []string `json:"stops"`
+	Undoable bool     `json:"undoable"`
+}
+
+// Preview defines model for Preview.
+type Preview struct {
+	Access bool `json:"access"`
+
+	// ApprovalReasons Why the change needs approval; none means it can start on its own.
+	ApprovalReasons []string      `json:"approvalReasons"`
+	Change          int64         `json:"change"`
+	Steps           []PlannedStep `json:"steps"`
+	Targets         []string      `json:"targets"`
+
+	// Undoes The change this one undoes, or 0.
+	Undoes int64 `json:"undoes"`
+}
+
+// Report defines model for Report.
+type Report struct {
+	Approval        *Approval    `json:"approval,omitempty"`
+	ApprovalReasons []string     `json:"approvalReasons"`
+	Change          int64        `json:"change"`
+	RequestedBy     Person       `json:"requestedBy"`
+	Runs            []ChangeRun  `json:"runs"`
+	State           ReportState  `json:"state"`
+	Steps           []StepReport `json:"steps"`
+	Undoes          int64        `json:"undoes"`
+}
+
+// ReportState defines model for Report.State.
+type ReportState string
 
 // Session defines model for Session.
 type Session struct {
@@ -57,8 +341,46 @@ type SignIn struct {
 	Username string `json:"username"`
 }
 
+// StepReport defines model for StepReport.
+type StepReport struct {
+	Destroys []string         `json:"destroys"`
+	Name     string           `json:"name"`
+	Position int              `json:"position"`
+	Reason   string           `json:"reason"`
+	Result   StepReportResult `json:"result"`
+	Stops    []string         `json:"stops"`
+	Undoable bool             `json:"undoable"`
+}
+
+// StepReportResult defines model for StepReport.Result.
+type StepReportResult string
+
+// TimeZoneRequest defines model for TimeZoneRequest.
+type TimeZoneRequest struct {
+	// Zone Example: Europe/Bucharest
+	Zone string `json:"zone"`
+}
+
+// ChangeID defines model for ChangeID.
+type ChangeID = int64
+
+// MachineID defines model for MachineID.
+type MachineID = int64
+
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
+
+// Conflict defines model for Conflict.
+type Conflict = Error
+
+// Forbidden defines model for Forbidden.
+type Forbidden = Error
+
+// NotFound defines model for NotFound.
+type NotFound = Error
+
+// Previewed defines model for Previewed.
+type Previewed = Preview
 
 // TooManyAttempts defines model for TooManyAttempts.
 type TooManyAttempts = Error
@@ -66,11 +388,85 @@ type TooManyAttempts = Error
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
 
+// Unprocessable defines model for Unprocessable.
+type Unprocessable = Error
+
+// ListHistoryParams defines parameters for ListHistory.
+type ListHistoryParams struct {
+	Machine *int64 `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// Person Who acted, or whom an entry concerns.
+	Person *int64     `form:"person,omitempty" json:"person,omitempty"`
+	From   *time.Time `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Excluded.
+	To     *time.Time `form:"to,omitempty" json:"to,omitempty"`
+	Limit  *int       `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *int       `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// ApproveChangeJSONRequestBody defines body for ApproveChange for application/json ContentType.
+type ApproveChangeJSONRequestBody = ApprovalRequest
+
+// GiveCredentialsJSONRequestBody defines body for GiveCredentials for application/json ContentType.
+type GiveCredentialsJSONRequestBody = Credentials
+
+// PreviewEmergencyKeysJSONRequestBody defines body for PreviewEmergencyKeys for application/json ContentType.
+type PreviewEmergencyKeysJSONRequestBody = EmergencyKeys
+
+// PreviewConnectJSONRequestBody defines body for PreviewConnect for application/json ContentType.
+type PreviewConnectJSONRequestBody = ConnectRequest
+
+// PreviewTimeZoneJSONRequestBody defines body for PreviewTimeZone for application/json ContentType.
+type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
+
 // SignInJSONRequestBody defines body for SignIn for application/json ContentType.
 type SignInJSONRequestBody = SignIn
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetChange A change's report
+	// (GET /changes/{change})
+	GetChange(w http.ResponseWriter, r *http.Request, change ChangeID)
+	// ApproveChange Approve a change
+	// (POST /changes/{change}/approval)
+	ApproveChange(w http.ResponseWriter, r *http.Request, change ChangeID)
+	// RetryChange Retry a failed or interrupted change from where it stopped
+	// (POST /changes/{change}/retry)
+	RetryChange(w http.ResponseWriter, r *http.Request, change ChangeID)
+	// StartChange Start a change
+	// (POST /changes/{change}/start)
+	StartChange(w http.ResponseWriter, r *http.Request, change ChangeID)
+	// PreviewUndo Preview the change that undoes this one
+	// (POST /changes/{change}/undo)
+	PreviewUndo(w http.ResponseWriter, r *http.Request, change ChangeID)
+	// GiveCredentials Keep credentials to connect a machine
+	// (POST /credentials)
+	GiveCredentials(w http.ResponseWriter, r *http.Request)
+	// ListEmergencyKeys The company's emergency keys
+	// (GET /emergency-keys)
+	ListEmergencyKeys(w http.ResponseWriter, r *http.Request)
+	// PreviewEmergencyKeys Preview registering the company's emergency keys
+	// (POST /emergency-keys)
+	PreviewEmergencyKeys(w http.ResponseWriter, r *http.Request)
+	// ListHistory The history
+	// (GET /history)
+	ListHistory(w http.ResponseWriter, r *http.Request, params ListHistoryParams)
+	// ListMachines The machines
+	// (GET /machines)
+	ListMachines(w http.ResponseWriter, r *http.Request)
+	// PreviewConnect Preview connecting a machine
+	// (POST /machines/connect)
+	PreviewConnect(w http.ResponseWriter, r *http.Request)
+	// GetMachine One machine
+	// (GET /machines/{machine})
+	GetMachine(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewAdopt Preview adopting a machine
+	// (POST /machines/{machine}/adopt)
+	PreviewAdopt(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewTimeZone Preview changing a machine's time zone
+	// (POST /machines/{machine}/time-zone)
+	PreviewTimeZone(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// SignOut Sign out
 	// (DELETE /session)
 	SignOut(w http.ResponseWriter, r *http.Request)
@@ -90,6 +486,382 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetChange operation middleware
+func (siw *ServerInterfaceWrapper) GetChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "change" -------------
+	var change ChangeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "change", r.PathValue("change"), &change, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "change", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetChange(w, r, change)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveChange operation middleware
+func (siw *ServerInterfaceWrapper) ApproveChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "change" -------------
+	var change ChangeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "change", r.PathValue("change"), &change, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "change", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveChange(w, r, change)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetryChange operation middleware
+func (siw *ServerInterfaceWrapper) RetryChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "change" -------------
+	var change ChangeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "change", r.PathValue("change"), &change, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "change", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetryChange(w, r, change)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartChange operation middleware
+func (siw *ServerInterfaceWrapper) StartChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "change" -------------
+	var change ChangeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "change", r.PathValue("change"), &change, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "change", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartChange(w, r, change)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewUndo operation middleware
+func (siw *ServerInterfaceWrapper) PreviewUndo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "change" -------------
+	var change ChangeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "change", r.PathValue("change"), &change, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "change", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewUndo(w, r, change)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GiveCredentials operation middleware
+func (siw *ServerInterfaceWrapper) GiveCredentials(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GiveCredentials(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListEmergencyKeys operation middleware
+func (siw *ServerInterfaceWrapper) ListEmergencyKeys(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListEmergencyKeys(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewEmergencyKeys operation middleware
+func (siw *ServerInterfaceWrapper) PreviewEmergencyKeys(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewEmergencyKeys(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListHistory operation middleware
+func (siw *ServerInterfaceWrapper) ListHistory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListHistoryParams
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "machine", r.URL.Query(), &params.Machine, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "machine"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "person" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "person", r.URL.Query(), &params.Person, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "person"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListHistory(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMachines operation middleware
+func (siw *ServerInterfaceWrapper) ListMachines(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMachines(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewConnect operation middleware
+func (siw *ServerInterfaceWrapper) PreviewConnect(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewConnect(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMachine operation middleware
+func (siw *ServerInterfaceWrapper) GetMachine(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMachine(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewAdopt operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAdopt(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewAdopt(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewTimeZone operation middleware
+func (siw *ServerInterfaceWrapper) PreviewTimeZone(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewTimeZone(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // SignOut operation middleware
 func (siw *ServerInterfaceWrapper) SignOut(w http.ResponseWriter, r *http.Request) {
@@ -256,11 +1028,33 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/session", wrapper.SignOut)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/session", wrapper.GetSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/session", wrapper.SignIn)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/credentials", wrapper.GiveCredentials)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines", wrapper.ListMachines)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect", wrapper.PreviewConnect)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}", wrapper.GetMachine)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/adopt", wrapper.PreviewAdopt)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/time-zone", wrapper.PreviewTimeZone)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/emergency-keys", wrapper.ListEmergencyKeys)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/emergency-keys", wrapper.PreviewEmergencyKeys)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/changes/{change}", wrapper.GetChange)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/changes/{change}/approval", wrapper.ApproveChange)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/changes/{change}/start", wrapper.StartChange)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/changes/{change}/retry", wrapper.RetryChange)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/changes/{change}/undo", wrapper.PreviewUndo)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/history", wrapper.ListHistory)
 
 	return m
 }
 
 type BadRequestJSONResponse Error
+
+type ConflictJSONResponse Error
+
+type ForbiddenJSONResponse Error
+
+type NotFoundJSONResponse Error
+
+type PreviewedJSONResponse Preview
 
 type TooManyAttemptsResponseHeaders struct {
 	RetryAfter *int
@@ -272,6 +1066,783 @@ type TooManyAttemptsJSONResponse struct {
 }
 
 type UnauthorizedJSONResponse Error
+
+type UnprocessableJSONResponse Error
+
+type GetChangeRequestObject struct {
+	Change ChangeID `json:"change"`
+}
+
+type GetChangeResponseObject interface {
+	VisitGetChangeResponse(w http.ResponseWriter) error
+}
+
+type GetChange200JSONResponse Report
+
+func (response GetChange200JSONResponse) VisitGetChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetChange401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetChange401JSONResponse) VisitGetChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetChange404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetChange404JSONResponse) VisitGetChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveChangeRequestObject struct {
+	Change ChangeID `json:"change"`
+	Body   *ApproveChangeJSONRequestBody
+}
+
+type ApproveChangeResponseObject interface {
+	VisitApproveChangeResponse(w http.ResponseWriter) error
+}
+
+type ApproveChange204Response struct {
+}
+
+func (response ApproveChange204Response) VisitApproveChangeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ApproveChange400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ApproveChange400JSONResponse) VisitApproveChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveChange401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ApproveChange401JSONResponse) VisitApproveChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveChange403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ApproveChange403JSONResponse) VisitApproveChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveChange404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ApproveChange404JSONResponse) VisitApproveChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveChange409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ApproveChange409JSONResponse) VisitApproveChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveChange429JSONResponse struct{ TooManyAttemptsJSONResponse }
+
+func (response ApproveChange429JSONResponse) VisitApproveChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryChangeRequestObject struct {
+	Change ChangeID `json:"change"`
+}
+
+type RetryChangeResponseObject interface {
+	VisitRetryChangeResponse(w http.ResponseWriter) error
+}
+
+type RetryChange202Response struct {
+}
+
+func (response RetryChange202Response) VisitRetryChangeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type RetryChange401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RetryChange401JSONResponse) VisitRetryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryChange404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RetryChange404JSONResponse) VisitRetryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryChange409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RetryChange409JSONResponse) VisitRetryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartChangeRequestObject struct {
+	Change ChangeID `json:"change"`
+}
+
+type StartChangeResponseObject interface {
+	VisitStartChangeResponse(w http.ResponseWriter) error
+}
+
+type StartChange202Response struct {
+}
+
+func (response StartChange202Response) VisitStartChangeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type StartChange401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response StartChange401JSONResponse) VisitStartChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartChange404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response StartChange404JSONResponse) VisitStartChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartChange409JSONResponse struct{ ConflictJSONResponse }
+
+func (response StartChange409JSONResponse) VisitStartChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewUndoRequestObject struct {
+	Change ChangeID `json:"change"`
+}
+
+type PreviewUndoResponseObject interface {
+	VisitPreviewUndoResponse(w http.ResponseWriter) error
+}
+
+type PreviewUndo201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewUndo201JSONResponse) VisitPreviewUndoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewUndo401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewUndo401JSONResponse) VisitPreviewUndoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewUndo404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewUndo404JSONResponse) VisitPreviewUndoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewUndo409JSONResponse struct{ ConflictJSONResponse }
+
+func (response PreviewUndo409JSONResponse) VisitPreviewUndoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GiveCredentialsRequestObject struct {
+	Body *GiveCredentialsJSONRequestBody
+}
+
+type GiveCredentialsResponseObject interface {
+	VisitGiveCredentialsResponse(w http.ResponseWriter) error
+}
+
+type GiveCredentials201JSONResponse CredentialsHandle
+
+func (response GiveCredentials201JSONResponse) VisitGiveCredentialsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GiveCredentials400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GiveCredentials400JSONResponse) VisitGiveCredentialsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GiveCredentials401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GiveCredentials401JSONResponse) VisitGiveCredentialsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEmergencyKeysRequestObject struct {
+}
+
+type ListEmergencyKeysResponseObject interface {
+	VisitListEmergencyKeysResponse(w http.ResponseWriter) error
+}
+
+type ListEmergencyKeys200JSONResponse EmergencyKeys
+
+func (response ListEmergencyKeys200JSONResponse) VisitListEmergencyKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEmergencyKeys401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListEmergencyKeys401JSONResponse) VisitListEmergencyKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewEmergencyKeysRequestObject struct {
+	Body *PreviewEmergencyKeysJSONRequestBody
+}
+
+type PreviewEmergencyKeysResponseObject interface {
+	VisitPreviewEmergencyKeysResponse(w http.ResponseWriter) error
+}
+
+type PreviewEmergencyKeys201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewEmergencyKeys201JSONResponse) VisitPreviewEmergencyKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewEmergencyKeys401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewEmergencyKeys401JSONResponse) VisitPreviewEmergencyKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewEmergencyKeys422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewEmergencyKeys422JSONResponse) VisitPreviewEmergencyKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListHistoryRequestObject struct {
+	Params ListHistoryParams
+}
+
+type ListHistoryResponseObject interface {
+	VisitListHistoryResponse(w http.ResponseWriter) error
+}
+
+type ListHistory200JSONResponse []Entry
+
+func (response ListHistory200JSONResponse) VisitListHistoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListHistory401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListHistory401JSONResponse) VisitListHistoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMachinesRequestObject struct {
+}
+
+type ListMachinesResponseObject interface {
+	VisitListMachinesResponse(w http.ResponseWriter) error
+}
+
+type ListMachines200JSONResponse []Machine
+
+func (response ListMachines200JSONResponse) VisitListMachinesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMachines401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListMachines401JSONResponse) VisitListMachinesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectRequestObject struct {
+	Body *PreviewConnectJSONRequestBody
+}
+
+type PreviewConnectResponseObject interface {
+	VisitPreviewConnectResponse(w http.ResponseWriter) error
+}
+
+type PreviewConnect201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewConnect201JSONResponse) VisitPreviewConnectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnect401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewConnect401JSONResponse) VisitPreviewConnectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnect422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewConnect422JSONResponse) VisitPreviewConnectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMachineRequestObject struct {
+	Machine MachineID `json:"machine"`
+}
+
+type GetMachineResponseObject interface {
+	VisitGetMachineResponse(w http.ResponseWriter) error
+}
+
+type GetMachine200JSONResponse Machine
+
+func (response GetMachine200JSONResponse) VisitGetMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMachine401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetMachine401JSONResponse) VisitGetMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMachine404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetMachine404JSONResponse) VisitGetMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAdoptRequestObject struct {
+	Machine MachineID `json:"machine"`
+}
+
+type PreviewAdoptResponseObject interface {
+	VisitPreviewAdoptResponse(w http.ResponseWriter) error
+}
+
+type PreviewAdopt201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewAdopt201JSONResponse) VisitPreviewAdoptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAdopt401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewAdopt401JSONResponse) VisitPreviewAdoptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAdopt404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewAdopt404JSONResponse) VisitPreviewAdoptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAdopt422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewAdopt422JSONResponse) VisitPreviewAdoptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTimeZoneRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewTimeZoneJSONRequestBody
+}
+
+type PreviewTimeZoneResponseObject interface {
+	VisitPreviewTimeZoneResponse(w http.ResponseWriter) error
+}
+
+type PreviewTimeZone201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewTimeZone201JSONResponse) VisitPreviewTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTimeZone401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewTimeZone401JSONResponse) VisitPreviewTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTimeZone404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewTimeZone404JSONResponse) VisitPreviewTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTimeZone422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewTimeZone422JSONResponse) VisitPreviewTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type SignOutRequestObject struct {
 }
@@ -434,6 +2005,48 @@ func (response SignIn429JSONResponse) VisitSignInResponse(w http.ResponseWriter)
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// GetChange A change's report
+	// (GET /changes/{change})
+	GetChange(ctx context.Context, request GetChangeRequestObject) (GetChangeResponseObject, error)
+	// ApproveChange Approve a change
+	// (POST /changes/{change}/approval)
+	ApproveChange(ctx context.Context, request ApproveChangeRequestObject) (ApproveChangeResponseObject, error)
+	// RetryChange Retry a failed or interrupted change from where it stopped
+	// (POST /changes/{change}/retry)
+	RetryChange(ctx context.Context, request RetryChangeRequestObject) (RetryChangeResponseObject, error)
+	// StartChange Start a change
+	// (POST /changes/{change}/start)
+	StartChange(ctx context.Context, request StartChangeRequestObject) (StartChangeResponseObject, error)
+	// PreviewUndo Preview the change that undoes this one
+	// (POST /changes/{change}/undo)
+	PreviewUndo(ctx context.Context, request PreviewUndoRequestObject) (PreviewUndoResponseObject, error)
+	// GiveCredentials Keep credentials to connect a machine
+	// (POST /credentials)
+	GiveCredentials(ctx context.Context, request GiveCredentialsRequestObject) (GiveCredentialsResponseObject, error)
+	// ListEmergencyKeys The company's emergency keys
+	// (GET /emergency-keys)
+	ListEmergencyKeys(ctx context.Context, request ListEmergencyKeysRequestObject) (ListEmergencyKeysResponseObject, error)
+	// PreviewEmergencyKeys Preview registering the company's emergency keys
+	// (POST /emergency-keys)
+	PreviewEmergencyKeys(ctx context.Context, request PreviewEmergencyKeysRequestObject) (PreviewEmergencyKeysResponseObject, error)
+	// ListHistory The history
+	// (GET /history)
+	ListHistory(ctx context.Context, request ListHistoryRequestObject) (ListHistoryResponseObject, error)
+	// ListMachines The machines
+	// (GET /machines)
+	ListMachines(ctx context.Context, request ListMachinesRequestObject) (ListMachinesResponseObject, error)
+	// PreviewConnect Preview connecting a machine
+	// (POST /machines/connect)
+	PreviewConnect(ctx context.Context, request PreviewConnectRequestObject) (PreviewConnectResponseObject, error)
+	// GetMachine One machine
+	// (GET /machines/{machine})
+	GetMachine(ctx context.Context, request GetMachineRequestObject) (GetMachineResponseObject, error)
+	// PreviewAdopt Preview adopting a machine
+	// (POST /machines/{machine}/adopt)
+	PreviewAdopt(ctx context.Context, request PreviewAdoptRequestObject) (PreviewAdoptResponseObject, error)
+	// PreviewTimeZone Preview changing a machine's time zone
+	// (POST /machines/{machine}/time-zone)
+	PreviewTimeZone(ctx context.Context, request PreviewTimeZoneRequestObject) (PreviewTimeZoneResponseObject, error)
 	// SignOut Sign out
 	// (DELETE /session)
 	SignOut(ctx context.Context, request SignOutRequestObject) (SignOutResponseObject, error)
@@ -485,6 +2098,395 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// GetChange operation middleware
+func (sh *strictHandler) GetChange(w http.ResponseWriter, r *http.Request, change ChangeID) {
+	var request GetChangeRequestObject
+
+	request.Change = change
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetChange(ctx, request.(GetChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetChangeResponseObject); ok {
+		if err := validResponse.VisitGetChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveChange operation middleware
+func (sh *strictHandler) ApproveChange(w http.ResponseWriter, r *http.Request, change ChangeID) {
+	var request ApproveChangeRequestObject
+
+	request.Change = change
+
+	var body ApproveChangeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ApproveChange(ctx, request.(ApproveChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveChangeResponseObject); ok {
+		if err := validResponse.VisitApproveChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RetryChange operation middleware
+func (sh *strictHandler) RetryChange(w http.ResponseWriter, r *http.Request, change ChangeID) {
+	var request RetryChangeRequestObject
+
+	request.Change = change
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RetryChange(ctx, request.(RetryChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RetryChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RetryChangeResponseObject); ok {
+		if err := validResponse.VisitRetryChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartChange operation middleware
+func (sh *strictHandler) StartChange(w http.ResponseWriter, r *http.Request, change ChangeID) {
+	var request StartChangeRequestObject
+
+	request.Change = change
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StartChange(ctx, request.(StartChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartChangeResponseObject); ok {
+		if err := validResponse.VisitStartChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewUndo operation middleware
+func (sh *strictHandler) PreviewUndo(w http.ResponseWriter, r *http.Request, change ChangeID) {
+	var request PreviewUndoRequestObject
+
+	request.Change = change
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewUndo(ctx, request.(PreviewUndoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewUndo")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewUndoResponseObject); ok {
+		if err := validResponse.VisitPreviewUndoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GiveCredentials operation middleware
+func (sh *strictHandler) GiveCredentials(w http.ResponseWriter, r *http.Request) {
+	var request GiveCredentialsRequestObject
+
+	var body GiveCredentialsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GiveCredentials(ctx, request.(GiveCredentialsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GiveCredentials")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GiveCredentialsResponseObject); ok {
+		if err := validResponse.VisitGiveCredentialsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListEmergencyKeys operation middleware
+func (sh *strictHandler) ListEmergencyKeys(w http.ResponseWriter, r *http.Request) {
+	var request ListEmergencyKeysRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListEmergencyKeys(ctx, request.(ListEmergencyKeysRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListEmergencyKeys")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListEmergencyKeysResponseObject); ok {
+		if err := validResponse.VisitListEmergencyKeysResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewEmergencyKeys operation middleware
+func (sh *strictHandler) PreviewEmergencyKeys(w http.ResponseWriter, r *http.Request) {
+	var request PreviewEmergencyKeysRequestObject
+
+	var body PreviewEmergencyKeysJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewEmergencyKeys(ctx, request.(PreviewEmergencyKeysRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewEmergencyKeys")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewEmergencyKeysResponseObject); ok {
+		if err := validResponse.VisitPreviewEmergencyKeysResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListHistory operation middleware
+func (sh *strictHandler) ListHistory(w http.ResponseWriter, r *http.Request, params ListHistoryParams) {
+	var request ListHistoryRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListHistory(ctx, request.(ListHistoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListHistory")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListHistoryResponseObject); ok {
+		if err := validResponse.VisitListHistoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMachines operation middleware
+func (sh *strictHandler) ListMachines(w http.ResponseWriter, r *http.Request) {
+	var request ListMachinesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListMachines(ctx, request.(ListMachinesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMachines")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMachinesResponseObject); ok {
+		if err := validResponse.VisitListMachinesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewConnect operation middleware
+func (sh *strictHandler) PreviewConnect(w http.ResponseWriter, r *http.Request) {
+	var request PreviewConnectRequestObject
+
+	var body PreviewConnectJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewConnect(ctx, request.(PreviewConnectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewConnect")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewConnectResponseObject); ok {
+		if err := validResponse.VisitPreviewConnectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMachine operation middleware
+func (sh *strictHandler) GetMachine(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request GetMachineRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMachine(ctx, request.(GetMachineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMachine")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMachineResponseObject); ok {
+		if err := validResponse.VisitGetMachineResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewAdopt operation middleware
+func (sh *strictHandler) PreviewAdopt(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewAdoptRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewAdopt(ctx, request.(PreviewAdoptRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewAdopt")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewAdoptResponseObject); ok {
+		if err := validResponse.VisitPreviewAdoptResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewTimeZone operation middleware
+func (sh *strictHandler) PreviewTimeZone(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewTimeZoneRequestObject
+
+	request.Machine = machine
+
+	var body PreviewTimeZoneJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewTimeZone(ctx, request.(PreviewTimeZoneRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewTimeZone")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewTimeZoneResponseObject); ok {
+		if err := validResponse.VisitPreviewTimeZoneResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // SignOut operation middleware

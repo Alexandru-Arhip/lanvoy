@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -227,5 +228,26 @@ func TestObserveReadsAgainAndAgain(t *testing.T) {
 	f.lab1.mu.Unlock()
 	if reads < 3 {
 		t.Errorf("Observe read the machine %d times in 300 ms at 20 ms intervals, want it to keep reading", reads)
+	}
+}
+
+func TestObservingReportsEachMachine(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	var mu sync.Mutex
+	var seen []int64
+	f.machines.OnMachine(func(id int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen = append(seen, id)
+	})
+	m := f.connected(t)
+	f.observeOnce(t)
+
+	mu.Lock()
+	defer mu.Unlock()
+	// Recorded when connected, then read once.
+	if len(seen) != 2 || seen[0] != m.ID || seen[1] != m.ID {
+		t.Errorf("the service reported %v, want machine %d twice", seen, m.ID)
 	}
 }

@@ -53,6 +53,20 @@ type Service struct {
 	// How often and how long Observe reads; tests shorten them.
 	readInterval time.Duration
 	readTimeout  time.Duration
+
+	notified func(machineID int64)
+}
+
+// OnMachine has the service call f whenever it records something about a
+// machine, for live state. Set it before the service is used.
+func (s *Service) OnMachine(f func(machineID int64)) {
+	s.notified = f
+}
+
+func (s *Service) notify(machineID int64) {
+	if s.notified != nil {
+		s.notified(machineID)
+	}
 }
 
 // New returns a Service that keeps its record in db, connected as the core's
@@ -178,6 +192,27 @@ type Machine struct {
 	Reachable   bool
 	MissedReads int
 	ReadError   string
+}
+
+// Machines returns every connected machine.
+func (s *Service) Machines(ctx context.Context) ([]Machine, error) {
+	rows, err := s.db.Query(ctx, "SELECT id FROM live.machines ORDER BY id")
+	if err != nil {
+		return nil, fmt.Errorf("list the machines: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("list the machines: %w", err)
+	}
+	machines := make([]Machine, 0, len(ids))
+	for _, id := range ids {
+		m, err := s.Machine(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		machines = append(machines, m)
+	}
+	return machines, nil
 }
 
 // Machine returns the machine with the given id.
