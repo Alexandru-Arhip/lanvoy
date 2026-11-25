@@ -1,5 +1,10 @@
 version: "2"
 
+run:
+  # Step 1 builds; go vet checks the build without the tag.
+  build-tags:
+    - dev
+
 linters:
   # errcheck, govet, ineffassign, staticcheck and unused.
   default: standard
