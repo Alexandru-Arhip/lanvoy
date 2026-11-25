@@ -6,3 +6,8 @@ generate:
   models: true
   std-http-server: true
   strict-server: true
+output-options:
+  # The WebSocket is served by hand; its Event schema is still generated.
+  exclude-tags: [websocket]
+  # Keep schemas no operation names, such as Event.
+  skip-prune: true

@@ -1,0 +1,167 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+)
+
+// GiveCredentials keeps credentials to connect a machine, and returns their
+// handle.
+func (s *Server) GiveCredentials(ctx context.Context, req GiveCredentialsRequestObject) (GiveCredentialsResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the credentials"))
+	}
+	c := machines.Credentials{Username: req.Body.Username}
+	if req.Body.Password != nil {
+		c.Password = *req.Body.Password
+	}
+	if req.Body.PrivateKey != nil {
+		c.PrivateKey = []byte(*req.Body.PrivateKey)
+	}
+	handle, err := s.Machines.GiveCredentials(ctx, c)
+	if err != nil {
+		return nil, fail(http.StatusBadRequest, err)
+	}
+	return GiveCredentials201JSONResponse{Handle: handle}, nil
+}
+
+// ListMachines returns every connected machine.
+func (s *Server) ListMachines(ctx context.Context, _ ListMachinesRequestObject) (ListMachinesResponseObject, error) {
+	list, err := s.Machines.Machines(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(ListMachines200JSONResponse, len(list))
+	for i, m := range list {
+		out[i] = machine(m)
+	}
+	return out, nil
+}
+
+// GetMachine returns one machine.
+func (s *Server) GetMachine(ctx context.Context, req GetMachineRequestObject) (GetMachineResponseObject, error) {
+	m, err := s.Machines.Machine(ctx, req.Machine)
+	if errors.Is(err, machines.ErrNoMachine) {
+		return nil, fail(http.StatusNotFound, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return GetMachine200JSONResponse(machine(m)), nil
+}
+
+// PreviewConnect previews connecting a machine with kept credentials.
+func (s *Server) PreviewConnect(ctx context.Context, req PreviewConnectRequestObject) (PreviewConnectResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the address and the credentials' handle"))
+	}
+	p, err := s.preview(ctx, machines.ConnectKind, machines.ConnectParameters{Address: req.Body.Address, Credentials: req.Body.Credentials})
+	if err != nil {
+		return nil, err
+	}
+	return PreviewConnect201JSONResponse{p}, nil
+}
+
+// PreviewAdopt previews adopting a machine.
+func (s *Server) PreviewAdopt(ctx context.Context, req PreviewAdoptRequestObject) (PreviewAdoptResponseObject, error) {
+	p, err := s.preview(ctx, machines.AdoptKind, machines.MachineParameters{Machine: req.Machine})
+	if err != nil {
+		return nil, err
+	}
+	return PreviewAdopt201JSONResponse{p}, nil
+}
+
+// PreviewTimeZone previews changing a machine's time zone, from the one it
+// has now.
+func (s *Server) PreviewTimeZone(ctx context.Context, req PreviewTimeZoneRequestObject) (PreviewTimeZoneResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the time zone"))
+	}
+	params, err := s.Machines.TimeZoneParameters(ctx, req.Machine, req.Body.Zone)
+	if err != nil {
+		return nil, previewError(err)
+	}
+	p, err := s.preview(ctx, machines.TimeZoneKind, params)
+	if err != nil {
+		return nil, err
+	}
+	return PreviewTimeZone201JSONResponse{p}, nil
+}
+
+// ListEmergencyKeys returns the company's registered emergency keys.
+func (s *Server) ListEmergencyKeys(ctx context.Context, _ ListEmergencyKeysRequestObject) (ListEmergencyKeysResponseObject, error) {
+	keys, err := s.Machines.EmergencyKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if keys == nil {
+		keys = []string{}
+	}
+	return ListEmergencyKeys200JSONResponse{Keys: keys}, nil
+}
+
+// PreviewEmergencyKeys previews registering the company's emergency keys.
+func (s *Server) PreviewEmergencyKeys(ctx context.Context, req PreviewEmergencyKeysRequestObject) (PreviewEmergencyKeysResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the keys"))
+	}
+	p, err := s.preview(ctx, machines.EmergencyKeysKind, machines.EmergencyKeysParameters{Keys: req.Body.Keys})
+	if err != nil {
+		return nil, err
+	}
+	return PreviewEmergencyKeys201JSONResponse{p}, nil
+}
+
+// preview records a change the signed-in person asks for.
+func (s *Server) preview(ctx context.Context, kind string, parameters any) (PreviewedJSONResponse, error) {
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, kind, parameters)
+	if err != nil {
+		return PreviewedJSONResponse{}, previewError(err)
+	}
+	return PreviewedJSONResponse(preview(p)), nil
+}
+
+func session(ctx context.Context) access.Session {
+	s, _ := ctx.Value(sessionKey).(access.Session)
+	return s
+}
+
+func machine(m machines.Machine) Machine {
+	return Machine{
+		Id: m.ID, SystemUuid: m.SystemUUID, Address: m.Address, State: MachineState(m.State),
+		ConnectedAt: m.ConnectedAt, ReadAt: m.ReadAt,
+		HostName: m.HostName, Distribution: m.Distribution, Version: m.Version, Kernel: m.Kernel,
+		StartedAt: m.StartedAt, TimeZone: m.TimeZone,
+		Reachable: m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
+	}
+}
+
+func preview(p changes.Preview) Preview {
+	steps := make([]PlannedStep, len(p.Steps))
+	for i, s := range p.Steps {
+		steps[i] = plannedStep(s)
+	}
+	return Preview{
+		Change: p.ChangeID, Targets: p.Targets, Access: p.Access, Steps: steps,
+		ApprovalReasons: nonNil(p.ApprovalReasons), Undoes: p.Undoes,
+	}
+}
+
+func plannedStep(s changes.PlannedStep) PlannedStep {
+	return PlannedStep{
+		Position: s.Position, Name: s.Name,
+		Stops: nonNil(s.Effects.Stops), Destroys: nonNil(s.Effects.Destroys), Undoable: s.Effects.Undoable,
+	}
+}
+
+func nonNil(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
+}

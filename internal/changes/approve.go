@@ -91,6 +91,7 @@ func (e *Engine) Approve(ctx context.Context, changeID, approver int64, code, re
 	if err != nil {
 		return fmt.Errorf("record the approval: %w", err)
 	}
+	e.notify(changeID)
 	return nil
 }
 

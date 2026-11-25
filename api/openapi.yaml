@@ -64,7 +64,322 @@ paths:
                 type: string
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /credentials:
+    post:
+      operationId: giveCredentials
+      summary: Keep credentials to connect a machine
+      description: |
+        Keeps an account's credentials, encrypted, for the change that
+        connects a machine with them, and returns their handle. They are
+        deleted once Lanvoy's own account works, or after a day; they never
+        enter the history.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Credentials"
+      responses:
+        "201":
+          description: Kept.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CredentialsHandle"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /machines:
+    get:
+      operationId: listMachines
+      summary: The machines
+      responses:
+        "200":
+          description: Every connected machine, with what was last read from it.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Machine"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /machines/connect:
+    post:
+      operationId: previewConnect
+      summary: Preview connecting a machine
+      description: An access change, which an admin approves.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      operationId: getMachine
+      summary: One machine
+      responses:
+        "200":
+          description: The machine.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /machines/{machine}/adopt:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewAdopt
+      summary: Preview adopting a machine
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/time-zone:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewTimeZone
+      summary: Preview changing a machine's time zone
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TimeZoneRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /emergency-keys:
+    get:
+      operationId: listEmergencyKeys
+      summary: The company's emergency keys
+      responses:
+        "200":
+          description: The registered keys, one authorized_keys line each.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmergencyKeys"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: previewEmergencyKeys
+      summary: Preview registering the company's emergency keys
+      description: An access change, which replaces the keys registered before.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmergencyKeys"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /changes/{change}:
+    parameters:
+      - $ref: "#/components/parameters/ChangeID"
+    get:
+      operationId: getChange
+      summary: A change's report
+      responses:
+        "200":
+          description: The change, its approval, its runs and each step's result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Report"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /changes/{change}/approval:
+    parameters:
+      - $ref: "#/components/parameters/ChangeID"
+    post:
+      operationId: approveChange
+      summary: Approve a change
+      description: |
+        An admin approves with a code from their authenticator app, and gives
+        a reason when the change is their own. Approving is done only by a
+        person in Lanvoy's interface.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalRequest"
+      responses:
+        "204":
+          description: Approved.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /changes/{change}/start:
+    parameters:
+      - $ref: "#/components/parameters/ChangeID"
+    post:
+      operationId: startChange
+      summary: Start a change
+      description: Checks everything and locks the targets, then runs the steps in the background.
+      responses:
+        "202":
+          description: Started; events tell its progress.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /changes/{change}/retry:
+    parameters:
+      - $ref: "#/components/parameters/ChangeID"
+    post:
+      operationId: retryChange
+      summary: Retry a failed or interrupted change from where it stopped
+      responses:
+        "202":
+          description: Started again; events tell its progress.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /changes/{change}/undo:
+    parameters:
+      - $ref: "#/components/parameters/ChangeID"
+    post:
+      operationId: previewUndo
+      summary: Preview the change that undoes this one
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /history:
+    get:
+      operationId: listHistory
+      summary: The history
+      description: Newest first, filtered by machine, person and time range.
+      parameters:
+        - name: machine
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: person
+          in: query
+          description: Who acted, or whom an entry concerns.
+          schema:
+            type: integer
+            format: int64
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Excluded.
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: A page of entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Entry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /events:
+    get:
+      operationId: events
+      tags: [websocket]
+      summary: Live state, as a WebSocket
+      description: |
+        Upgrades to a WebSocket that sends an Event, as JSON, whenever
+        something changes. An event only names what changed; fetch it again
+        through the other operations. From the same origin only.
+      responses:
+        "101":
+          description: Switching to the WebSocket.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 components:
+  parameters:
+    MachineID:
+      name: machine
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    ChangeID:
+      name: change
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
   securitySchemes:
     session:
       type: apiKey
@@ -94,6 +409,36 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: Not allowed to do this.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Nothing has that id.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: Not in this state, such as a change waiting for approval or a locked target.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unprocessable:
+      description: The change cannot be previewed, and the message says why.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Previewed:
+      description: The change, previewed and recorded.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Preview"
   schemas:
     SignIn:
       type: object
@@ -129,3 +474,268 @@ components:
       properties:
         message:
           type: string
+    Credentials:
+      type: object
+      additionalProperties: false
+      required: [username]
+      description: An account that is root, or may use sudo without a password, with its password or private key.
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+        privateKey:
+          type: string
+          description: In OpenSSH or PEM form.
+    CredentialsHandle:
+      type: object
+      required: [handle]
+      properties:
+        handle:
+          type: string
+    ConnectRequest:
+      type: object
+      additionalProperties: false
+      required: [address, credentials]
+      properties:
+        address:
+          type: string
+        credentials:
+          type: string
+          description: The handle of credentials kept for this.
+    TimeZoneRequest:
+      type: object
+      additionalProperties: false
+      required: [zone]
+      properties:
+        zone:
+          type: string
+          example: Europe/Bucharest
+    EmergencyKeys:
+      type: object
+      additionalProperties: false
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: string
+    ApprovalRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code:
+          type: string
+        reason:
+          type: string
+          description: Needed when the change is the approver's own.
+    Machine:
+      type: object
+      required: [id, systemUuid, address, state, connectedAt, readAt, hostName, distribution, version, kernel, startedAt, timeZone, reachable, missedReads, readError]
+      properties:
+        id:
+          type: integer
+          format: int64
+        systemUuid:
+          type: string
+        address:
+          type: string
+        state:
+          type: string
+          enum: [observed, adopted, built]
+        connectedAt:
+          type: string
+          format: date-time
+        readAt:
+          type: string
+          format: date-time
+          description: When its facts were read; an unreachable machine keeps its last ones.
+        hostName:
+          type: string
+        distribution:
+          type: string
+        version:
+          type: string
+        kernel:
+          type: string
+        startedAt:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+        reachable:
+          type: boolean
+        missedReads:
+          type: integer
+        readError:
+          type: string
+    PlannedStep:
+      type: object
+      required: [position, name, stops, destroys, undoable]
+      properties:
+        position:
+          type: integer
+        name:
+          type: string
+        stops:
+          type: array
+          items:
+            type: string
+        destroys:
+          type: array
+          items:
+            type: string
+        undoable:
+          type: boolean
+    Preview:
+      type: object
+      required: [change, targets, access, steps, approvalReasons, undoes]
+      properties:
+        change:
+          type: integer
+          format: int64
+        targets:
+          type: array
+          items:
+            type: string
+        access:
+          type: boolean
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlannedStep"
+        approvalReasons:
+          type: array
+          description: Why the change needs approval; none means it can start on its own.
+          items:
+            type: string
+        undoes:
+          type: integer
+          format: int64
+          description: The change this one undoes, or 0.
+    Person:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+    Approval:
+      type: object
+      required: [approvedBy, approvedAt, selfApproval, reason]
+      properties:
+        approvedBy:
+          $ref: "#/components/schemas/Person"
+        approvedAt:
+          type: string
+          format: date-time
+        selfApproval:
+          type: boolean
+        reason:
+          type: string
+    ChangeRun:
+      type: object
+      required: [attempt, startedBy, startedAt]
+      properties:
+        attempt:
+          type: integer
+        startedBy:
+          $ref: "#/components/schemas/Person"
+        startedAt:
+          type: string
+          format: date-time
+    StepReport:
+      type: object
+      required: [position, name, stops, destroys, undoable, result, reason]
+      properties:
+        position:
+          type: integer
+        name:
+          type: string
+        stops:
+          type: array
+          items:
+            type: string
+        destroys:
+          type: array
+          items:
+            type: string
+        undoable:
+          type: boolean
+        result:
+          type: string
+          enum: [not run, running, already done, succeeded, failed, interrupted]
+        reason:
+          type: string
+    Report:
+      type: object
+      required: [change, requestedBy, state, undoes, approvalReasons, runs, steps]
+      properties:
+        change:
+          type: integer
+          format: int64
+        requestedBy:
+          $ref: "#/components/schemas/Person"
+        state:
+          type: string
+          enum: [previewed, running, succeeded, failed, interrupted]
+        undoes:
+          type: integer
+          format: int64
+        approvalReasons:
+          type: array
+          items:
+            type: string
+        approval:
+          $ref: "#/components/schemas/Approval"
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChangeRun"
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/StepReport"
+    Entry:
+      type: object
+      required: [at, kind, who, summary]
+      properties:
+        at:
+          type: string
+          format: date-time
+        kind:
+          type: string
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock]
+        who:
+          type: string
+          description: Who acted, by name; or Lanvoy, its command line, or outside Lanvoy.
+        person:
+          type: integer
+          format: int64
+        about:
+          $ref: "#/components/schemas/Person"
+        machine:
+          type: integer
+          format: int64
+        machineName:
+          type: string
+        change:
+          type: integer
+          format: int64
+        summary:
+          type: string
+    Event:
+      type: object
+      required: [kind, id]
+      description: Something changed; fetch it again.
+      properties:
+        kind:
+          type: string
+          enum: [machine, change]
+        id:
+          type: integer
+          format: int64

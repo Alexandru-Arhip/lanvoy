@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/json"
@@ -10,12 +11,17 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/events"
+	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
+	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 	"github.com/Alexandru-Arhip/lanvoy/internal/totp"
 )
 
@@ -24,12 +30,34 @@ const (
 	testPassword = "correct horse battery"
 )
 
+// clock is a time that moves only when a test moves it.
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
 type fixture struct {
-	server *Server
-	https  *httptest.Server
-	client *http.Client
-	secret []byte // The admin's authenticator secret.
-	step   int64  // The last step whose code was used.
+	clock   *clock
+	release chan struct{} // Lets the slow test action's step finish.
+	stop    context.CancelFunc
+	db      *recordtest.DB
+	server  *Server
+	https   *httptest.Server
+	client  *http.Client
+	secret  []byte // The admin's authenticator secret.
+	grace   int64  // The admin's person.
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -42,6 +70,8 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("new box: %v", err)
 	}
 	acc := access.New(db.Core, box)
+	c := &clock{now: time.Now()}
+	acc.SetClock(c.Now)
 
 	admin, err := acc.StartFirstAdmin(t.Context(), "Grace Example", testUsername, testPassword)
 	if err != nil {
@@ -52,24 +82,41 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatalf("read the secret: %v", err)
 	}
-	step := totp.Step(time.Now())
-	if err := acc.FinishFirstAdmin(t.Context(), admin, totp.Code(secret, step)); err != nil {
+	if err := acc.FinishFirstAdmin(t.Context(), admin, totp.Code(secret, totp.Step(c.Now()))); err != nil {
 		t.Fatalf("finish the first admin: %v", err)
 	}
 
-	f := &fixture{server: New(acc), secret: secret, step: step}
+	broker := events.NewBroker()
+	mach := machines.New(db.Core, box, sshconn.Client{})
+	mach.OnMachine(func(id int64) { broker.Publish(events.Event{Kind: events.Machine, ID: id}) })
+	release := make(chan struct{})
+	kinds := mach.Kinds()
+	kinds[slowKind] = slowAction(release)
+	engine := changes.New(db.Core, acc, kinds)
+	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })
+	background, stop := context.WithCancel(context.WithoutCancel(t.Context()))
+
+	f := &fixture{clock: c, release: release, stop: stop, db: db, secret: secret}
+	f.server = New(Options{DB: db.Core, Access: acc, Machines: mach, Engine: engine, Events: broker, Background: background})
 	f.https = httptest.NewTLSServer(f.server.Handler())
-	t.Cleanup(f.https.Close)
+	t.Cleanup(func() {
+		f.https.Close()
+		stop()
+		f.server.Wait()
+	})
+	if err := db.Core.QueryRow(t.Context(), "SELECT person_id FROM accounts.accounts WHERE username = $1", testUsername).Scan(&f.grace); err != nil {
+		t.Fatalf("find the admin: %v", err)
+	}
 	f.client = f.https.Client()
 	f.client.Jar, _ = cookiejar.New(nil)
 	return f
 }
 
-// code returns a code not used before. Codes from the next step are
-// accepted, to allow for drifting clocks.
+// code moves the clock to the next 30-second step, since each code works
+// once, and returns the code for it.
 func (f *fixture) code() string {
-	f.step++
-	return totp.Code(f.secret, f.step)
+	f.clock.Advance(totp.Period)
+	return totp.Code(f.secret, totp.Step(f.clock.Now()))
 }
 
 // reply is a response, read and closed.
@@ -170,7 +217,8 @@ func TestFailedSignInsAreSlowed(t *testing.T) {
 	for range 3 {
 		f.signIn(t, testUsername, "wrong horse battery", f.code())
 	}
-	resp, body := f.signIn(t, testUsername, testPassword, f.code())
+	// Right after, without the clock moving: a code unused, yet too soon.
+	resp, body := f.signIn(t, testUsername, testPassword, totp.Code(f.secret, totp.Step(f.clock.Now())))
 	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
 		t.Errorf("an attempt right after three failures: %d %s, Retry-After %q; want 429 with a wait",
 			resp.StatusCode, body, resp.Header.Get("Retry-After"))

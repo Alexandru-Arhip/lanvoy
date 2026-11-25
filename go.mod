@@ -5,6 +5,7 @@ go 1.27.4
 ignore ./web/node_modules
 
 require (
+	github.com/coder/websocket v1.8.15
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/oapi-codegen/runtime v1.9.1
 	golang.org/x/crypto v0.59.0

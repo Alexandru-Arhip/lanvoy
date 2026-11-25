@@ -11,9 +11,15 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/events"
+	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 )
 
 const (
@@ -28,15 +34,35 @@ const (
 	maxBody = 1 << 20
 )
 
+// Options are the core's services the API serves.
+type Options struct {
+	DB       *pgxpool.Pool // Connected as the core's role.
+	Access   *access.Service
+	Machines *machines.Service
+	Engine   *changes.Engine
+	Events   *events.Broker
+
+	// Background bounds the changes the API starts: they run past the
+	// request that started them, until Lanvoy stops.
+	Background context.Context
+}
+
 // Server implements the API on the core's services.
 type Server struct {
-	access  *access.Service
+	Options
 	signIns *limiter
+	running sync.WaitGroup
 }
 
 // New returns a Server on the core's services.
-func New(acc *access.Service) *Server {
-	return &Server{access: acc, signIns: newLimiter(signInsPerMinute, time.Minute)}
+func New(o Options) *Server {
+	return &Server{Options: o, signIns: newLimiter(signInsPerMinute, time.Minute)}
+}
+
+// Wait waits for the changes the API started to end, as they do once
+// Background ends.
+func (s *Server) Wait() {
+	s.running.Wait()
 }
 
 // Handler returns the API: the routes of api/openapi.yaml, behind the session
@@ -45,9 +71,10 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	strict := NewStrictHandlerWithOptions(s, nil, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  badRequest,
-		ResponseErrorHandlerFunc: internalError,
+		ResponseErrorHandlerFunc: respondError,
 	})
 	HandlerWithOptions(strict, StdHTTPServerOptions{BaseURL: BasePath, BaseRouter: mux, ErrorHandlerFunc: badRequest})
+	mux.HandleFunc("GET "+BasePath+"/events", s.events)
 	return guard(s.withSession(mux))
 }
 
@@ -76,7 +103,7 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 				writeError(w, http.StatusUnauthorized, "sign in first")
 				return
 			}
-			session, err := s.access.Session(ctx, cookie.Value)
+			session, err := s.Access.Session(ctx, cookie.Value)
 			if errors.Is(err, access.ErrNoSession) {
 				writeError(w, http.StatusUnauthorized, "the session has ended; sign in again")
 				return

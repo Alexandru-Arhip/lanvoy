@@ -26,7 +26,7 @@ func (s *Server) SignIn(ctx context.Context, req SignInRequestObject) (SignInRes
 		return tooMany(wait, "too many sign-in attempts from this address"), nil
 	}
 
-	token, err := s.access.SignIn(ctx, req.Body.Username, req.Body.Password, req.Body.Code)
+	token, err := s.Access.SignIn(ctx, req.Body.Username, req.Body.Password, req.Body.Code)
 	var slowed *access.SlowedError
 	var locked *access.LockedError
 	switch {
@@ -60,7 +60,7 @@ func (s *Server) GetSession(ctx context.Context, _ GetSessionRequestObject) (Get
 // SignOut ends the session and clears the cookie.
 func (s *Server) SignOut(ctx context.Context, _ SignOutRequestObject) (SignOutResponseObject, error) {
 	token, _ := ctx.Value(tokenKey).(string)
-	if err := s.access.SignOut(ctx, token); err != nil {
+	if err := s.Access.SignOut(ctx, token); err != nil {
 		return nil, err
 	}
 	cookie := sessionCookie("", -1)

@@ -48,6 +48,25 @@ func TestASessionEndsAfterTwelveHoursInAnyCase(t *testing.T) {
 	}
 }
 
+func TestCheckingASessionIsNoActivity(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	token := f.signIn(t, f.createFirstAdmin(t))
+	ctx := t.Context()
+
+	for _, step := range []time.Duration{15 * time.Minute, 14 * time.Minute} {
+		f.clock.Advance(step)
+		if lasts, err := f.svc.SessionLasts(ctx, token); err != nil || !lasts {
+			t.Fatalf("within the half hour: %t, %v", lasts, err)
+		}
+	}
+	// Half an hour after the sign-in, the checks did not keep it going.
+	f.clock.Advance(time.Minute)
+	if lasts, err := f.svc.SessionLasts(ctx, token); err != nil || lasts {
+		t.Errorf("after half an hour of checks only: %t, %v; want it ended", lasts, err)
+	}
+}
+
 func TestSigningOutEndsTheSession(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

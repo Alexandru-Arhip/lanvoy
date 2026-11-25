@@ -139,5 +139,6 @@ func (s *zoneStep) Check(ctx context.Context) error {
 	}
 	_, err = s.s.db.Exec(ctx, "UPDATE live.machines SET time_zone = $2, read_at = $3 WHERE id = $1",
 		s.m.ID, facts.TimeZone, s.s.now())
+	s.s.notify(s.m.ID)
 	return err
 }

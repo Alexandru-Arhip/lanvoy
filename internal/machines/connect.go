@@ -194,6 +194,9 @@ func (s *recordStep) Do(ctx context.Context) error {
 			VALUES ($1, $2, $3, $4)`,
 			id, AccountName, s.c.s.box.Seal(pem.EncodeToMemory(block), keyPlace(id)),
 			strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.seen.hostKey))))
+		if err == nil {
+			defer s.c.s.notify(id)
+		}
 		return err
 	})
 }
