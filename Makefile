@@ -14,26 +14,30 @@ DEV_DATABASE_URL  := postgres://lanvoy@127.0.0.1:5432/lanvoy?sslmode=disable
 DEV_MIGRATION_URL := postgres://postgres@127.0.0.1:5432/lanvoy?sslmode=disable
 DEV_KEY_FILE      := .dev/data.key
 
+# ShellCheck's official image, pinned by digest.
+SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build check clean db-up db-down create-admin \
-	go-check go-lint go-test go-build \
+.PHONY: help fmt lint test build check clean db-up db-down create-admin lab-up lab-down \
+	go-check go-lint go-test go-build lab-lint \
 	web-check web-lint web-test web-build
 
 help: ## List the tasks
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-fmt: web/node_modules ## Format the Go code and the interface
+fmt: web/node_modules ## Format the Go code, the interface and the lab's script
 	$(TOOLS) golangci-lint fmt
 	$(NPM) run format
+	$(TOOLS) shfmt -w lab
 
-lint: go-lint web-lint ## Verify formatting, lint, check types and find known vulnerabilities
+lint: go-lint web-lint lab-lint ## Verify formatting, lint, check types and find known vulnerabilities
 
 test: go-test web-test ## Run the tests
 
 build: web-build go-build ## Build the interface and bin/lanvoy
 
-check: go-check web-check ## Do what GitHub Actions verifies on each pull request
+check: go-check web-check lab-lint ## Do what GitHub Actions verifies on each pull request
 
 clean: ## Remove what the build made
 	rm -rf bin web/dist
@@ -50,6 +54,16 @@ db-down: ## Stop PostgreSQL and discard its data
 create-admin: db-up ## Create the first admin in the development database
 	LANVOY_DATABASE_URL='$(DEV_DATABASE_URL)' LANVOY_DEV_KEY_FILE=$(DEV_KEY_FILE) \
 		go run -tags $(TAGS) ./cmd/lanvoy create-admin
+
+lab-up: ## Create the two lab machines in libvirt
+	lab/lab.sh up
+
+lab-down: ## Destroy the lab machines; the verified image stays
+	lab/lab.sh down
+
+lab-lint:
+	$(TOOLS) shfmt -d lab
+	docker run --rm --volume "$(CURDIR)/lab:/mnt:ro" --workdir /mnt $(SHELLCHECK) lab.sh
 
 # A random data key, readable by its owner only.
 $(DEV_KEY_FILE):

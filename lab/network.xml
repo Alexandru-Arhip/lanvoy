@@ -1,0 +1,18 @@
+<!--
+  The lab's own network: NAT to the outside, and a fixed address for each
+  machine. lab.sh reads the machines from the host entries below, so this file
+  alone names them.
+-->
+<network>
+  <name>lanvoy-lab</name>
+  <forward mode='nat'/>
+  <bridge name='virbr-lanvoy' stp='on' delay='0'/>
+  <domain name='lab' localOnly='yes'/>
+  <ip address='192.168.150.1' netmask='255.255.255.0'>
+    <dhcp>
+      <range start='192.168.150.100' end='192.168.150.199'/>
+      <host mac='52:54:00:4c:41:01' name='lab-1' ip='192.168.150.11'/>
+      <host mac='52:54:00:4c:41:02' name='lab-2' ip='192.168.150.12'/>
+    </dhcp>
+  </ip>
+</network>
