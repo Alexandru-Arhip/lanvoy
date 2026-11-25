@@ -54,6 +54,7 @@ A session ends after 30 minutes without activity, and after 12 hours in any case
 
 - Updates come from Lanvoy's own package repository, signed, for the system and Lanvoy together. The system refuses any package without a valid signature.
 - Security updates install in the window the admins choose, skipping it while a change runs. Feature updates wait for an admin.
+- Database migrations only move forward. A failed update is undone by restoring the backup taken before it, not by reverse migrations, which could drop history.
 - A backup holds the database and Lanvoy's settings, encrypted with the public half of the recovery key. The Lanvoy machine can write backups but cannot read them; only the recovery key, kept offline, can.
 - Restoring onto a fresh Lanvoy machine uses the recovery key to read the backup and to seal the data key to the new machine's TPM.
 

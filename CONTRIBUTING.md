@@ -2,15 +2,17 @@
 
 ## Development
 
-Building Lanvoy needs Go 1.27.4 or later and Node.js 26, the version in `.nvmrc`. The Makefile runs the common tasks:
+Building Lanvoy needs Go 1.27.4 or later and Node.js 26, the version in `.nvmrc`. The tests also need Docker, which runs their PostgreSQL. The Makefile runs the common tasks:
 
-| Command      | Purpose                                                                  |
-| ------------ | ------------------------------------------------------------------------ |
-| `make fmt`   | Formats the Go code and the interface                                    |
-| `make lint`  | Verifies formatting, lints, checks types and finds known vulnerabilities |
-| `make test`  | Runs the tests                                                           |
-| `make build` | Builds the interface and `bin/lanvoy`                                    |
-| `make check` | Does what GitHub Actions verifies on each pull request                   |
+| Command        | Purpose                                                                  |
+| -------------- | ------------------------------------------------------------------------ |
+| `make fmt`     | Formats the Go code and the interface                                    |
+| `make lint`    | Verifies formatting, lints, checks types and finds known vulnerabilities |
+| `make test`    | Runs the tests                                                           |
+| `make build`   | Builds the interface and `bin/lanvoy`                                    |
+| `make check`   | Does what GitHub Actions verifies on each pull request                   |
+| `make db-up`   | Starts PostgreSQL for development and the tests, with its data in memory |
+| `make db-down` | Stops PostgreSQL and discards its data                                   |
 
 golangci-lint and govulncheck are pinned in `tools/go.mod`, the interface's tools in `web/package-lock.json`.
 
