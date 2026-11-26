@@ -6,7 +6,7 @@ set -eu
 if [ -d /run/systemd/system ]; then
 	case "$1" in
 	remove)
-		systemctl disable --now lanvoy.path lanvoy-restore.socket
+		systemctl disable --now lanvoy.path lanvoy-restore.socket lanvoy-update.socket
 		systemctl stop lanvoy.service
 		# Stopping the preparation would stop the consoles that require it;
 		# they become login prompts again once Lanvoy is removed.

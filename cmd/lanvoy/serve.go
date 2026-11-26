@@ -27,6 +27,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
+	"github.com/Alexandru-Arhip/lanvoy/internal/updates"
 	"github.com/Alexandru-Arhip/lanvoy/internal/webui"
 	"github.com/Alexandru-Arhip/lanvoy/web"
 )
@@ -84,10 +85,13 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	fl.OnChange(func() { broker.Publish(events.Event{Kind: events.Flag}) })
 	backup := backups.New(pool, box, fl, backups.Options{Dump: pgDump(url), Settings: settingsFile, Version: version})
 	backup.OnChange(func() { broker.Publish(events.Event{Kind: events.Backup}) })
+	upd := updates.New(pool, backup, fl, updates.Options{Helper: updateSocket, Marker: updateMarker, Outcomes: updateOutcomes})
 	kinds := mach.Kinds()
 	maps.Copy(kinds, certs.Kinds())
 	maps.Copy(kinds, backup.Kinds())
+	maps.Copy(kinds, upd.Kinds())
 	engine := changes.New(pool, acc, kinds)
+	upd.UseEngine(engine)
 	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })
 	if err := engine.Recover(ctx); err != nil {
 		return err
@@ -106,7 +110,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	background, stop := context.WithCancel(context.WithoutCancel(ctx))
 	defer stop()
 	apiServer := api.New(api.Options{
-		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl,
+		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd,
 		Engine: engine, Events: broker, Background: background,
 	})
 	routes := http.NewServeMux()
@@ -123,6 +127,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	wg.Go(func() { mach.Observe(background) })
 	wg.Go(func() { sweep(background, mach, certs) })
 	wg.Go(func() { backup.Run(background) })
+	wg.Go(func() { upd.Run(background) })
 
 	served := make(chan error, 1)
 	go func() { served <- server.ServeTLS(listener, "", "") }()

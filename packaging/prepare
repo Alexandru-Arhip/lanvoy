@@ -27,6 +27,24 @@ if [ ! -e /var/lib/lanvoy/data-key.cred ]; then
 		systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs= --name=data-key - /var/lib/lanvoy/data-key.cred)
 fi
 
+# An update undone by booting the snapshot taken before it left its outcome
+# in the file system's top level, which the snapshot does not reach; Lanvoy
+# enters it in the history.
+# Its own mount point: an update, which runs this script as it installs,
+# holds the helper's.
+if [ "$(findmnt --noheadings --output FSTYPE /)" = btrfs ]; then
+	top=$(mktemp -d /run/lanvoy-prepare.XXXXXX)
+	if mount -o subvolid=5 "$(findmnt --noheadings --output SOURCE / | sed 's/\[.*//')" "$top"; then
+		for outcome in "$top"/.lanvoy-outcomes/*.json; do
+			[ -e "$outcome" ] || continue
+			install -d -o lanvoy -g lanvoy -m 0700 /var/lib/lanvoy/update-outcomes
+			install -o lanvoy -g lanvoy -m 0600 "$outcome" /var/lib/lanvoy/update-outcomes/ && rm "$outcome"
+		done
+		umount "$top"
+	fi
+	rmdir "$top"
+fi
+
 # PostgreSQL may still be starting.
 psql() {
 	runuser -u postgres -- psql --quiet --no-psqlrc --set ON_ERROR_STOP=1 --dbname postgres "$@"

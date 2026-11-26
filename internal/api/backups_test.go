@@ -92,8 +92,12 @@ func TestAnAdminSetsWhereBackupsGoAndBacksUp(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if list := f.flags(t); len(list) != 0 {
-		t.Errorf("the flags after a backup that succeeded are %+v, want none", list)
+	// The flag follows the backup's entry in the history, a moment later.
+	for list := f.flags(t); len(list) != 0; list = f.flags(t) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the flags after a backup that succeeded are %+v, want none", list)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

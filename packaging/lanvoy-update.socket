@@ -1,0 +1,15 @@
+[Unit]
+Description=Update Lanvoy, for Lanvoy itself
+Documentation=https://github.com/Alexandru-Arhip/lanvoy
+
+[Socket]
+# Only Lanvoy, which runs as the lanvoy user, may ask for an update.
+ListenStream=/run/lanvoy/update.sock
+SocketUser=root
+SocketGroup=lanvoy
+SocketMode=0660
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

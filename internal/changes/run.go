@@ -97,6 +97,22 @@ func (e *Engine) BeginRetry(ctx context.Context, changeID, startedBy int64) (*Ex
 	return e.begin(ctx, stored, startedBy, stored.report.stoppedAt())
 }
 
+// startUnlessHeld locks a change's targets unless Lanvoy is held for an
+// update.
+func (e *Engine) startUnlessHeld(ctx context.Context, lock func() error) error {
+	e.starting.Lock()
+	defer e.starting.Unlock()
+	if e.held {
+		return ErrHeld
+	}
+	if e.gate != nil {
+		if err := e.gate(ctx); err != nil {
+			return err
+		}
+	}
+	return lock()
+}
+
 // begin checks the approval and the preview again, then records the run and
 // locks the targets.
 func (e *Engine) begin(ctx context.Context, stored storedChange, startedBy int64, from int) (*Execution, error) {
@@ -112,7 +128,9 @@ func (e *Engine) begin(ctx context.Context, stored storedChange, startedBy int64
 		return nil, ErrPreviewChanged
 	}
 	attempt := len(stored.report.Runs) + 1
-	if err := e.lock(ctx, changeID, attempt, startedBy, action.Targets()); err != nil {
+	if err := e.startUnlessHeld(ctx, func() error {
+		return e.lock(ctx, changeID, attempt, startedBy, action.Targets())
+	}); err != nil {
 		return nil, err
 	}
 	e.notify(changeID)

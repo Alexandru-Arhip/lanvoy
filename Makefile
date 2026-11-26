@@ -130,8 +130,11 @@ lab-e2e: db-up build ## Walk the done condition in a browser on the lab; run mak
 		LANVOY_TLS_CERT=../$(DEV_TLS_CERT) LANVOY_TLS_KEY=../$(DEV_TLS_KEY) npx playwright test
 
 lab-image: image ## Boot the image in the lab, set it up through its serial console, and check it
+	@# A run that failed leaves its machine, to look at; the next starts anew.
+	lab/lab.sh image-down
 	lab/lab.sh image-up
-	go test -tags '$(TAGS) lab' -count=1 -timeout 30m -v -run '^TestLabImage' ./image/
+	LANVOY_REPOSITORY=$(abspath bin/repository) LANVOY_PACKAGE=$(abspath $(PACKAGE)) LANVOY_SNAPSHOT=$(SNAPSHOT) \
+		go test -tags '$(TAGS) lab' -count=1 -timeout 45m -v -run '^TestLabImage' ./image/
 	lab/lab.sh image-down
 
 shell-lint:

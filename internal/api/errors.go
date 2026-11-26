@@ -51,7 +51,7 @@ func changeError(err error) (error, bool) {
 	case errors.Is(err, changes.ErrNeedsApproval), errors.Is(err, changes.ErrPreviewChanged),
 		errors.Is(err, changes.ErrAlreadyStarted), errors.Is(err, changes.ErrAlreadyApproved),
 		errors.Is(err, changes.ErrNoApprovalNeeded), errors.Is(err, changes.ErrNotRetryable),
-		errors.Is(err, changes.ErrCannotUndo), errors.As(err, &locked):
+		errors.Is(err, changes.ErrCannotUndo), errors.Is(err, changes.ErrHeld), errors.As(err, &locked):
 		return fail(http.StatusConflict, err), true
 	}
 	return err, false

@@ -50,7 +50,10 @@ The terminal in the browser is the one way to change the infrastructure through 
 ## Updates and backups
 
 - Lanvoy installs only packages signed by its own repository.
-- Security updates install automatically, in a window the admins choose and never while a change runs. Feature updates wait for an admin to apply them. Every update enters the history.
+- Lanvoy checks its repository every 15 minutes. A repository that fails the signature check is refused, and a flag says so; nothing installs from it.
+- Fixes, which carry the system's security updates, install automatically within the update window and never while a change runs. The window lasts two hours from an hour the admins choose, in UTC, on the days they choose; it opens daily at 03:00 until they set it, which is a plain change.
+- Feature updates wait for an admin to apply them, and so do fixes published after one. Every update enters the history.
+- Before each update, Lanvoy backs up and takes a snapshot of the whole machine, its boot partition included. If the update fails, the machine boots back into the snapshot, and a flag says why. Lanvoy does not try that version again; the next one published replaces it.
 - Backups run daily and before every update, encrypted with the recovery key, to a location the company chooses: S3-compatible storage, over HTTPS. Setting where they go is an access change, since it is where Lanvoy's data leaves the machine.
 - The company decides how long backups are kept, with the storage's own rules. Lanvoy never deletes a backup, so its access key needs only to write and read, and whoever takes over the machine cannot erase them.
 - Lanvoy raises a flag, to act on now, when no destination is set, when the last backup failed, or when none has succeeded in 26 hours.

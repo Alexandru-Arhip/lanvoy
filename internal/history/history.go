@@ -26,6 +26,7 @@ const (
 	SignInLock      = "sign-in lock"
 	Recovery        = "recovery"
 	Backup          = "backup"
+	Update          = "update"
 )
 
 // Entry is one event in the history.

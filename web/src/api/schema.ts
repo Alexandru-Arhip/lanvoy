@@ -255,6 +255,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The state of updates */
+        get: operations["getUpdates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/updates/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check for updates now
+         * @description Only admins may. Lanvoy asks its repository for updates; a fix starts
+         *     installing at once when the window is open.
+         */
+        post: operations["checkUpdates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/updates/window": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview setting the update window
+         * @description Only admins may. A plain change, since the window changes no access.
+         */
+        post: operations["previewUpdateWindow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/emergency-keys": {
         parameters: {
             query?: never;
@@ -490,6 +548,43 @@ export interface components {
             destination?: components["schemas"]["Destination"];
             backups: components["schemas"]["Backup"][];
         };
+        /** @description When fixes install themselves, for two hours from the hour given, in UTC. */
+        UpdateWindow: {
+            days: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
+            startHour: number;
+        };
+        Update: {
+            /** Format: date-time */
+            at: string;
+            /** @description Who applied it; absent for a fix installed within the window. */
+            startedBy?: string;
+            from: string;
+            to: string;
+            /** @enum {string} */
+            kind: "fix" | "feature";
+            /** @enum {string} */
+            outcome: "succeeded" | "failed" | "refused";
+            reason?: string;
+        };
+        Updates: {
+            /** @description The version of Lanvoy installed, once Lanvoy has checked. */
+            installed: string;
+            newest?: string;
+            /**
+             * @description What the newest version is, when it is newer than the one installed.
+             * @enum {string}
+             */
+            kind?: "fix" | "feature";
+            /** Format: date-time */
+            checkedAt?: string;
+            /** @description Why the repository was refused, if it was. */
+            refused?: string;
+            /** @description Why the repository could not be reached, if it could not. */
+            unreachable?: string;
+            updating: boolean;
+            window: components["schemas"]["UpdateWindow"];
+            updates: components["schemas"]["Update"][];
+        };
         Certificate: {
             /** @description The SHA-256 fingerprint, as browsers show it. */
             fingerprint: string;
@@ -642,7 +737,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock" | "recovery" | "backup";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -1086,6 +1181,69 @@ export interface operations {
         responses: {
             201: components["responses"]["Previewed"];
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getUpdates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version installed, the newest, the window, and the latest updates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Updates"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    checkUpdates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the check found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Updates"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    previewUpdateWindow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWindow"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["Unprocessable"];

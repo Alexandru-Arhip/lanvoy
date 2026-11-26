@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"io"
 	"os"
@@ -27,6 +28,7 @@ type screen struct {
 	shown  strings.Builder
 	offset int // Where the last wait ended.
 	done   chan error
+	stop   func() // Stops the console as systemd does.
 }
 
 // newScreen runs a console for a machine with dir as its state folder.
@@ -38,8 +40,9 @@ func newScreen(t *testing.T, db *recordtest.DB, dataKey []byte, dir string) *scr
 	}
 	inReader, inWriter := io.Pipe()
 	outReader, outWriter := io.Pipe()
-	term := &terminal{in: bufio.NewReader(inReader), out: outWriter, warn: io.Discard}
-	term.readHidden = term.readLine
+	ctx, stop := context.WithCancel(t.Context())
+	term := &terminal{in: bufio.NewReader(inReader), out: outWriter, warn: io.Discard, stopped: ctx.Done()}
+	term.readHidden = term.readLineNow
 	c := &console{
 		t:        term,
 		pool:     db.Core,
@@ -51,9 +54,9 @@ func newScreen(t *testing.T, db *recordtest.DB, dataKey []byte, dir string) *scr
 		restoreDir:    filepath.Join(dir, "restore"),
 		restoreSocket: filepath.Join(dir, "restore.sock"),
 	}
-	s := &screen{t: t, in: inWriter, done: make(chan error, 1)}
+	s := &screen{t: t, in: inWriter, done: make(chan error, 1), stop: stop}
 	go func() {
-		s.done <- c.run(t.Context())
+		s.done <- c.run(ctx)
 		_ = outWriter.Close()
 	}()
 	go func() {
@@ -163,6 +166,23 @@ func TestTheConsoleSetsTheMachineUp(t *testing.T) {
 	}
 	if _, err := recovery.Check(t.Context(), db.Core, key, secret); err != nil {
 		t.Errorf("the recovery key shown does not check: %v", err)
+	}
+}
+
+func TestTheConsoleEndsAtOnceWhenStopped(t *testing.T) {
+	t.Parallel()
+	db, key, dir := recordtest.New(t), newDataKey(), t.TempDir()
+	s := newScreen(t, db, key, dir)
+	s.waitFor("Choose 1 or 2")
+	// systemd stops the console while it waits, as when Lanvoy is updated.
+	s.stop()
+	select {
+	case err := <-s.done:
+		if err != nil {
+			t.Errorf("the console stopped with %v, want nothing", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the console still waits for an answer after it was stopped")
 	}
 }
 

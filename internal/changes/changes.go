@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -72,6 +73,12 @@ type Engine struct {
 	approvers Approvers
 	kinds     map[string]Kind
 	notified  func(changeID int64)
+
+	// starting is held while a change begins and while Lanvoy is held for an
+	// update, so no change slips in between the two.
+	starting sync.Mutex
+	held     bool
+	gate     func(context.Context) error
 }
 
 // OnChange has the engine call f whenever a change is previewed, approved or
@@ -84,6 +91,40 @@ func (e *Engine) notify(changeID int64) {
 	if e.notified != nil {
 		e.notified(changeID)
 	}
+}
+
+// ErrHeld means Lanvoy is updating, and no change starts until the update
+// ends.
+var ErrHeld = errors.New("Lanvoy is updating; start the change once the update is done") //nolint:staticcheck // Lanvoy is a name.
+
+// ErrBusy means a change runs, or an update holds Lanvoy already, so
+// Lanvoy cannot be held for another.
+var ErrBusy = errors.New("a change or an update runs")
+
+// SetGate has the engine ask gate before any change starts, as when an
+// update outlives the core that began it. Set it before the engine is used.
+func (e *Engine) SetGate(gate func(context.Context) error) {
+	e.gate = gate
+}
+
+// Hold keeps any change from starting until release is called. It refuses
+// with ErrBusy while a change runs.
+func (e *Engine) Hold(ctx context.Context) (release func(), err error) {
+	e.starting.Lock()
+	defer e.starting.Unlock()
+	var busy bool
+	if err := e.db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM engine.locks)").Scan(&busy); err != nil {
+		return nil, err
+	}
+	if busy || e.held {
+		return nil, ErrBusy
+	}
+	e.held = true
+	return func() {
+		e.starting.Lock()
+		e.held = false
+		e.starting.Unlock()
+	}, nil
 }
 
 // New returns an Engine that keeps its record in db, connected as the core's
