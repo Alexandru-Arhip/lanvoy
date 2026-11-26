@@ -183,6 +183,33 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     timeout: 15_000,
   });
 
+  // A local user on lab-1: created, then removed with its files, which
+  // needs approval.
+  await page.getByRole("link", { name: "Local users" }).click();
+  await page.getByLabel("User name").fill("svc-walk");
+  await page.getByLabel("What it is for").fill("The walk's service");
+  await page
+    .getByLabel(/SSH public keys/)
+    .fill(
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMS9eB2kEbsvoKmEJ7N6Ck6I6WQOv8yAbz8ER8LBbXKM walk@lab",
+    );
+  await page.getByRole("checkbox", { name: "lab-1" }).check();
+  await page.getByRole("button", { name: "Preview creating" }).click();
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "Local users" }).click();
+  await expect(page.getByTestId("local-user-svc-walk")).toContainText(
+    "signs in",
+  );
+  await page
+    .getByRole("button", { name: "Preview removing it and its files" })
+    .click();
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "Local users" }).click();
+  await expect(
+    page.getByText("Lanvoy has created no local user yet."),
+  ).toBeVisible();
+
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.
   await page.getByRole("link", { name: "People" }).click();

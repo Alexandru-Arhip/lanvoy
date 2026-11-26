@@ -16,6 +16,7 @@ import { History } from "./views/History";
 import { Layout } from "./views/Layout";
 import { Machine } from "./views/Machine";
 import { Machines } from "./views/Machines";
+import { LocalUsers } from "./views/LocalUsers";
 import { People } from "./views/People";
 import { Profile } from "./views/Profile";
 import { Setup } from "./views/Setup";
@@ -94,6 +95,12 @@ const profileRoute = createRoute({
   component: Profile,
 });
 
+const localUsersRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/local-users",
+  component: LocalUsers,
+});
+
 const peopleRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/people",
@@ -167,6 +174,7 @@ export const routeTree = rootRoute.addChildren([
     certificateRoute,
     backupsRoute,
     updatesRoute,
+    localUsersRoute,
     peopleRoute,
     profileRoute,
     terminalRoute,

@@ -5,7 +5,7 @@ import type { Schemas } from "./api/client";
 
 /** The API paths whose data each kind of event makes stale. */
 const stale: Record<Schemas["Event"]["kind"], string[]> = {
-  machine: ["/machines", "/machines/{machine}", "/history"],
+  machine: ["/machines", "/machines/{machine}", "/local-users", "/history"],
   backup: ["/backups", "/history"],
   update: ["/updates", "/history"],
   flag: ["/flags"],
@@ -20,6 +20,7 @@ const stale: Record<Schemas["Event"]["kind"], string[]> = {
     "/updates",
     "/people",
     "/profile/keys",
+    "/local-users",
   ],
 };
 

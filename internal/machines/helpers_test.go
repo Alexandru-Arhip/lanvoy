@@ -42,8 +42,10 @@ type pretendMachine struct {
 	users    map[string]*pretendUser
 	answers  bool
 	breakAcc bool // The account script fails.
-	slow     bool // Reads wait until the reader gives up.
-	reads    int
+	// sshd refuses local users, as a DenyUsers line would.
+	refuseSignIn bool
+	slow         bool // Reads wait until the reader gives up.
+	reads        int
 }
 
 func newPretendMachine(t *testing.T, address, hostName string, givenKey ssh.PublicKey) *pretendMachine {
@@ -272,8 +274,89 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			u.keys = append(u.keys, key)
 		}
 		return nil, nil
+	case asRoot(AccountName, userScript):
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		lines := strings.Split(string(stdin), "\n")
+		for len(lines) < 2 {
+			lines = append(lines, "")
+		}
+		user, comment := lines[0], lines[1]
+		u, exists := p.users[user]
+		if exists && !strings.HasSuffix(u.comment, LanvoyMark) {
+			return nil, fmt.Errorf("exit status 3: a user %s exists on this machine, and Lanvoy does not keep it", user)
+		}
+		if !exists {
+			u = &pretendUser{}
+			p.users[user] = u
+		}
+		u.comment, u.expired, u.keys = comment, false, nil
+		keys, err := pretendKeys(lines[2:])
+		if err != nil {
+			return nil, err
+		}
+		u.keys = keys
+		return nil, nil
+	case signInCheck:
+		lines := strings.Split(string(stdin), "\n")
+		u, ok := p.users[lines[0]]
+		keys, err := pretendKeys(lines[1:])
+		switch {
+		case err != nil:
+			return nil, err
+		case !ok || u.expired:
+			return nil, fmt.Errorf("exit status 3: %s cannot sign in: there is no such user, or it has expired", lines[0])
+		case p.refuseSignIn:
+			return nil, fmt.Errorf("exit status 3: %s cannot sign in: sshd denies it", lines[0])
+		case !slices.EqualFunc(keys, u.keys, func(a, b ssh.PublicKey) bool { return bytes.Equal(a.Marshal(), b.Marshal()) }):
+			return nil, fmt.Errorf("exit status 3: %s cannot sign in: its keys are not the ones Lanvoy put there", lines[0])
+		}
+		return nil, nil
+	case asRoot(AccountName, lockUserScript), asRoot(AccountName, removeUserScript):
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		user := strings.TrimSpace(string(stdin))
+		u, exists := p.users[user]
+		switch {
+		case !exists:
+			return nil, nil
+		case !strings.HasSuffix(u.comment, LanvoyMark):
+			return nil, fmt.Errorf("exit status 3: a user %s exists on this machine, and Lanvoy does not keep it", user)
+		case script == asRoot(AccountName, lockUserScript):
+			u.expired = true
+		default:
+			delete(p.users, user)
+		}
+		return nil, nil
+	case userStateScript:
+		u, ok := p.users[strings.TrimSpace(string(stdin))]
+		switch {
+		case !ok:
+			return []byte("absent\n"), nil
+		case u.expired:
+			return []byte("expired\n" + u.comment + "\n"), nil
+		}
+		return []byte("active\n" + u.comment + "\n"), nil
 	}
 	return nil, fmt.Errorf("the pretend machine does not know the script %q", script)
+}
+
+// pretendKeys reads authorized_keys lines, skipping empty ones.
+func pretendKeys(lines []string) ([]ssh.PublicKey, error) {
+	var keys []ssh.PublicKey
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+		if err != nil {
+			return nil, fmt.Errorf("exit status 1: no key: %w", err)
+		}
+		keys = append(keys, key)
+	}
+	return keys, nil
 }
 
 func (s *pretendSession) HostKey() ssh.PublicKey { return s.hostKey }

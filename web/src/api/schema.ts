@@ -283,6 +283,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/local-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The local users Lanvoy created
+         * @description Each by name, with the machines it is on. Users that already existed on machines show on each machine's page.
+         */
+        get: operations["listLocalUsers"];
+        put?: never;
+        /**
+         * Preview creating a local user on machines
+         * @description A local user, such as a service account, signs in with the SSH keys
+         *     given, never with a password, and gets no administrator rights.
+         */
+        post: operations["previewCreateLocalUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-users/{username}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The local user's name. */
+                username: components["parameters"]["LocalUsername"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview replacing a local user's keys on machines */
+        post: operations["previewLocalUserKeys"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-users/{username}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The local user's name. */
+                username: components["parameters"]["LocalUsername"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview removing a local user and its files from machines
+         * @description It cannot be undone, so it needs approval.
+         */
+        post: operations["previewRemoveLocalUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flags": {
         parameters: {
             query?: never;
@@ -1129,12 +1197,48 @@ export interface components {
         LocalUser: {
             name: string;
             comment: string;
-            /** @description Lanvoy keeps it, for a person. */
+            /** @description Lanvoy keeps it, for a person or as a local user. */
             lanvoy: boolean;
             /** @description No one signs in with it. */
             expired: boolean;
             /** @description Its SSH keys' fingerprints. */
             keys: string[];
+            /** @description Lanvoy created it as a local user. */
+            local: boolean;
+        };
+        /** @description A local user Lanvoy created, with the machines it is on. */
+        CreatedLocalUser: {
+            name: string;
+            comment: string;
+            machines: components["schemas"]["CreatedLocalUserMachine"][];
+        };
+        CreatedLocalUserMachine: {
+            /** Format: int64 */
+            machine: number;
+            hostName: string;
+            keys: components["schemas"]["LocalUserKey"][];
+            /** @description The machine's last read found the user, able to sign in. */
+            present: boolean;
+        };
+        LocalUserKey: {
+            fingerprint: string;
+            comment: string;
+        };
+        NewLocalUser: {
+            name: string;
+            /** @description What the user is for; may be empty. */
+            comment: string;
+            /** @description SSH public keys, each as one line of authorized_keys. */
+            keys: string[];
+            machines: number[];
+        };
+        LocalUserKeys: {
+            /** @description The keys that replace the user's, each as one line of authorized_keys. */
+            keys: string[];
+            machines: number[];
+        };
+        LocalUserMachines: {
+            machines: number[];
         };
         /** @description A machine a person may change, at a level. */
         Scope: {
@@ -1329,6 +1433,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The local user's name. */
+        LocalUsername: string;
         MachineID: number;
         PersonID: number;
         ChangeID: number;
@@ -1690,6 +1796,90 @@ export interface operations {
             201: components["responses"]["Previewed"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    listLocalUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The local users, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedLocalUser"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    previewCreateLocalUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLocalUser"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewLocalUserKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The local user's name. */
+                username: components["parameters"]["LocalUsername"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalUserKeys"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRemoveLocalUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The local user's name. */
+                username: components["parameters"]["LocalUsername"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalUserMachines"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             422: components["responses"]["Unprocessable"];
         };
     };

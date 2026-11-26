@@ -106,6 +106,14 @@ func TestAnAdminCreatesAnEngineerWhoSetsUpFromACode(t *testing.T) {
 	if _, err := p.engine.Preview(ctx, p.grace, CreateAccountKind, CreateAccountParameters{Name: "Ada Again", Username: "ada", Role: Engineer}); !errors.Is(err, ErrUsernameTaken) {
 		t.Errorf("a taken user name: %v, want ErrUsernameTaken", err)
 	}
+	// A local user Lanvoy created holds its name too.
+	lab1 := p.addMachine(t, "lab-1")
+	if _, err := p.db.Superuser.Exec(ctx, "INSERT INTO live.local_users (machine_id, username, comment, keys, created_at) VALUES ($1, 'svc', '', '{}', now())", lab1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.engine.Preview(ctx, p.grace, CreateAccountKind, CreateAccountParameters{Name: "A Service", Username: "svc", Role: Engineer}); !errors.Is(err, ErrUsernameTaken) {
+		t.Errorf("a local user's name: %v, want ErrUsernameTaken", err)
+	}
 
 	// A new code replaces the one before.
 	first, expires, err := p.svc.IssueSetupCode(ctx, p.grace, ada.ID)

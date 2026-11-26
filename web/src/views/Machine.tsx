@@ -123,7 +123,13 @@ export function Machine() {
             {m.localUsers.map((u) => (
               <tr key={u.name} data-testid={`user-${u.name}`}>
                 <td>{u.name}</td>
-                <td>{u.lanvoy ? "Lanvoy, for a person" : "the machine"}</td>
+                <td>
+                  {u.local
+                    ? "Lanvoy, as a local user"
+                    : u.lanvoy
+                      ? "Lanvoy, for a person"
+                      : "the machine"}
+                </td>
                 <td>{u.expired ? "locked" : "signs in"}</td>
                 <td>{u.keys.length === 0 ? "none" : u.keys.join(", ")}</td>
               </tr>

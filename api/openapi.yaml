@@ -326,6 +326,86 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /local-users:
+    get:
+      operationId: listLocalUsers
+      summary: The local users Lanvoy created
+      description: Each by name, with the machines it is on. Users that already existed on machines show on each machine's page.
+      responses:
+        "200":
+          description: The local users, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CreatedLocalUser"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: previewCreateLocalUser
+      summary: Preview creating a local user on machines
+      description: |
+        A local user, such as a service account, signs in with the SSH keys
+        given, never with a password, and gets no administrator rights.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewLocalUser"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /local-users/{username}/keys:
+    parameters:
+      - $ref: "#/components/parameters/LocalUsername"
+    post:
+      operationId: previewLocalUserKeys
+      summary: Preview replacing a local user's keys on machines
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocalUserKeys"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /local-users/{username}/remove:
+    parameters:
+      - $ref: "#/components/parameters/LocalUsername"
+    post:
+      operationId: previewRemoveLocalUser
+      summary: Preview removing a local user and its files from machines
+      description: It cannot be undone, so it needs approval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocalUserMachines"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /flags:
     get:
       operationId: listFlags
@@ -969,6 +1049,13 @@ paths:
           $ref: "#/components/responses/Unauthorized"
 components:
   parameters:
+    LocalUsername:
+      name: username
+      in: path
+      required: true
+      description: The local user's name.
+      schema:
+        type: string
     MachineID:
       name: machine
       in: path
@@ -1534,14 +1621,14 @@ components:
     LocalUser:
       description: A local user on a machine.
       type: object
-      required: [name, comment, lanvoy, expired, keys]
+      required: [name, comment, lanvoy, expired, keys, local]
       properties:
         name:
           type: string
         comment:
           type: string
         lanvoy:
-          description: Lanvoy keeps it, for a person.
+          description: Lanvoy keeps it, for a person or as a local user.
           type: boolean
         expired:
           description: No one signs in with it.
@@ -1551,6 +1638,88 @@ components:
           type: array
           items:
             type: string
+        local:
+          description: Lanvoy created it as a local user.
+          type: boolean
+    CreatedLocalUser:
+      description: A local user Lanvoy created, with the machines it is on.
+      type: object
+      required: [name, comment, machines]
+      properties:
+        name:
+          type: string
+        comment:
+          type: string
+        machines:
+          type: array
+          items:
+            $ref: "#/components/schemas/CreatedLocalUserMachine"
+    CreatedLocalUserMachine:
+      type: object
+      required: [machine, hostName, keys, present]
+      properties:
+        machine:
+          type: integer
+          format: int64
+        hostName:
+          type: string
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/LocalUserKey"
+        present:
+          description: The machine's last read found the user, able to sign in.
+          type: boolean
+    LocalUserKey:
+      type: object
+      required: [fingerprint, comment]
+      properties:
+        fingerprint:
+          type: string
+        comment:
+          type: string
+    NewLocalUser:
+      type: object
+      required: [name, comment, keys, machines]
+      properties:
+        name:
+          type: string
+        comment:
+          description: What the user is for; may be empty.
+          type: string
+        keys:
+          description: SSH public keys, each as one line of authorized_keys.
+          type: array
+          items:
+            type: string
+        machines:
+          type: array
+          items:
+            type: integer
+            format: int64
+    LocalUserKeys:
+      type: object
+      required: [keys, machines]
+      properties:
+        keys:
+          description: The keys that replace the user's, each as one line of authorized_keys.
+          type: array
+          items:
+            type: string
+        machines:
+          type: array
+          items:
+            type: integer
+            format: int64
+    LocalUserMachines:
+      type: object
+      required: [machines]
+      properties:
+        machines:
+          type: array
+          items:
+            type: integer
+            format: int64
     Scope:
       description: A machine a person may change, at a level.
       type: object

@@ -564,6 +564,23 @@ type ConnectRequest struct {
 	Credentials string `json:"credentials"`
 }
 
+// CreatedLocalUser A local user Lanvoy created, with the machines it is on.
+type CreatedLocalUser struct {
+	Comment  string                    `json:"comment"`
+	Machines []CreatedLocalUserMachine `json:"machines"`
+	Name     string                    `json:"name"`
+}
+
+// CreatedLocalUserMachine defines model for CreatedLocalUserMachine.
+type CreatedLocalUserMachine struct {
+	HostName string         `json:"hostName"`
+	Keys     []LocalUserKey `json:"keys"`
+	Machine  int64          `json:"machine"`
+
+	// Present The machine's last read found the user, able to sign in.
+	Present bool `json:"present"`
+}
+
 // Credentials An account that is root, or may use sudo without a password, with its password or private key.
 type Credentials struct {
 	Password *string `json:"password,omitempty"`
@@ -658,9 +675,30 @@ type LocalUser struct {
 	// Keys Its SSH keys' fingerprints.
 	Keys []string `json:"keys"`
 
-	// Lanvoy Lanvoy keeps it, for a person.
-	Lanvoy bool   `json:"lanvoy"`
-	Name   string `json:"name"`
+	// Lanvoy Lanvoy keeps it, for a person or as a local user.
+	Lanvoy bool `json:"lanvoy"`
+
+	// Local Lanvoy created it as a local user.
+	Local bool   `json:"local"`
+	Name  string `json:"name"`
+}
+
+// LocalUserKey defines model for LocalUserKey.
+type LocalUserKey struct {
+	Comment     string `json:"comment"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// LocalUserKeys defines model for LocalUserKeys.
+type LocalUserKeys struct {
+	// Keys The keys that replace the user's, each as one line of authorized_keys.
+	Keys     []string `json:"keys"`
+	Machines []int64  `json:"machines"`
+}
+
+// LocalUserMachines defines model for LocalUserMachines.
+type LocalUserMachines struct {
+	Machines []int64 `json:"machines"`
 }
 
 // Machine defines model for Machine.
@@ -742,6 +780,17 @@ type NewKey struct {
 
 	// Key The public key, as one line of authorized_keys.
 	Key string `json:"key"`
+}
+
+// NewLocalUser defines model for NewLocalUser.
+type NewLocalUser struct {
+	// Comment What the user is for; may be empty.
+	Comment string `json:"comment"`
+
+	// Keys SSH public keys, each as one line of authorized_keys.
+	Keys     []string `json:"keys"`
+	Machines []int64  `json:"machines"`
+	Name     string   `json:"name"`
 }
 
 // NewScope defines model for NewScope.
@@ -978,6 +1027,9 @@ type UpdatesKind string
 // ChangeID defines model for ChangeID.
 type ChangeID = int64
 
+// LocalUsername defines model for LocalUsername.
+type LocalUsername = string
+
 // MachineID defines model for MachineID.
 type MachineID = int64
 
@@ -1036,6 +1088,15 @@ type GiveCredentialsJSONRequestBody = Credentials
 
 // PreviewEmergencyKeysJSONRequestBody defines body for PreviewEmergencyKeys for application/json ContentType.
 type PreviewEmergencyKeysJSONRequestBody = EmergencyKeys
+
+// PreviewCreateLocalUserJSONRequestBody defines body for PreviewCreateLocalUser for application/json ContentType.
+type PreviewCreateLocalUserJSONRequestBody = NewLocalUser
+
+// PreviewLocalUserKeysJSONRequestBody defines body for PreviewLocalUserKeys for application/json ContentType.
+type PreviewLocalUserKeysJSONRequestBody = LocalUserKeys
+
+// PreviewRemoveLocalUserJSONRequestBody defines body for PreviewRemoveLocalUser for application/json ContentType.
+type PreviewRemoveLocalUserJSONRequestBody = LocalUserMachines
 
 // PreviewConnectJSONRequestBody defines body for PreviewConnect for application/json ContentType.
 type PreviewConnectJSONRequestBody = ConnectRequest
@@ -1126,6 +1187,18 @@ type ServerInterface interface {
 	// ListHistory The history
 	// (GET /history)
 	ListHistory(w http.ResponseWriter, r *http.Request, params ListHistoryParams)
+	// ListLocalUsers The local users Lanvoy created
+	// (GET /local-users)
+	ListLocalUsers(w http.ResponseWriter, r *http.Request)
+	// PreviewCreateLocalUser Preview creating a local user on machines
+	// (POST /local-users)
+	PreviewCreateLocalUser(w http.ResponseWriter, r *http.Request)
+	// PreviewLocalUserKeys Preview replacing a local user's keys on machines
+	// (POST /local-users/{username}/keys)
+	PreviewLocalUserKeys(w http.ResponseWriter, r *http.Request, username LocalUsername)
+	// PreviewRemoveLocalUser Preview removing a local user and its files from machines
+	// (POST /local-users/{username}/remove)
+	PreviewRemoveLocalUser(w http.ResponseWriter, r *http.Request, username LocalUsername)
 	// ListMachines The machines
 	// (GET /machines)
 	ListMachines(w http.ResponseWriter, r *http.Request)
@@ -1572,6 +1645,86 @@ func (siw *ServerInterfaceWrapper) ListHistory(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListHistory(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListLocalUsers operation middleware
+func (siw *ServerInterfaceWrapper) ListLocalUsers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListLocalUsers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewCreateLocalUser operation middleware
+func (siw *ServerInterfaceWrapper) PreviewCreateLocalUser(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewCreateLocalUser(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewLocalUserKeys operation middleware
+func (siw *ServerInterfaceWrapper) PreviewLocalUserKeys(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "username" -------------
+	var username LocalUsername
+
+	err = runtime.BindStyledParameterWithOptions("simple", "username", r.PathValue("username"), &username, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "username", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewLocalUserKeys(w, r, username)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRemoveLocalUser operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRemoveLocalUser(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "username" -------------
+	var username LocalUsername
+
+	err = runtime.BindStyledParameterWithOptions("simple", "username", r.PathValue("username"), &username, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "username", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRemoveLocalUser(w, r, username)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2313,6 +2466,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/terminal/check", wrapper.CheckTerminal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/terminal/grant", wrapper.PreviewTerminalGrant)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/time-zone", wrapper.PreviewTimeZone)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/local-users", wrapper.ListLocalUsers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/local-users", wrapper.PreviewCreateLocalUser)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/local-users/{username}/keys", wrapper.PreviewLocalUserKeys)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/local-users/{username}/remove", wrapper.PreviewRemoveLocalUser)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
@@ -3209,6 +3366,235 @@ func (response ListHistory401JSONResponse) VisitListHistoryResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListLocalUsersRequestObject struct {
+}
+
+type ListLocalUsersResponseObject interface {
+	VisitListLocalUsersResponse(w http.ResponseWriter) error
+}
+
+type ListLocalUsers200JSONResponse []CreatedLocalUser
+
+func (response ListLocalUsers200JSONResponse) VisitListLocalUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListLocalUsers401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListLocalUsers401JSONResponse) VisitListLocalUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreateLocalUserRequestObject struct {
+	Body *PreviewCreateLocalUserJSONRequestBody
+}
+
+type PreviewCreateLocalUserResponseObject interface {
+	VisitPreviewCreateLocalUserResponse(w http.ResponseWriter) error
+}
+
+type PreviewCreateLocalUser201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewCreateLocalUser201JSONResponse) VisitPreviewCreateLocalUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreateLocalUser400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewCreateLocalUser400JSONResponse) VisitPreviewCreateLocalUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreateLocalUser401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewCreateLocalUser401JSONResponse) VisitPreviewCreateLocalUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreateLocalUser422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewCreateLocalUser422JSONResponse) VisitPreviewCreateLocalUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewLocalUserKeysRequestObject struct {
+	Username LocalUsername `json:"username"`
+	Body     *PreviewLocalUserKeysJSONRequestBody
+}
+
+type PreviewLocalUserKeysResponseObject interface {
+	VisitPreviewLocalUserKeysResponse(w http.ResponseWriter) error
+}
+
+type PreviewLocalUserKeys201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewLocalUserKeys201JSONResponse) VisitPreviewLocalUserKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewLocalUserKeys400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewLocalUserKeys400JSONResponse) VisitPreviewLocalUserKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewLocalUserKeys401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewLocalUserKeys401JSONResponse) VisitPreviewLocalUserKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewLocalUserKeys422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewLocalUserKeys422JSONResponse) VisitPreviewLocalUserKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveLocalUserRequestObject struct {
+	Username LocalUsername `json:"username"`
+	Body     *PreviewRemoveLocalUserJSONRequestBody
+}
+
+type PreviewRemoveLocalUserResponseObject interface {
+	VisitPreviewRemoveLocalUserResponse(w http.ResponseWriter) error
+}
+
+type PreviewRemoveLocalUser201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRemoveLocalUser201JSONResponse) VisitPreviewRemoveLocalUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveLocalUser400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewRemoveLocalUser400JSONResponse) VisitPreviewRemoveLocalUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveLocalUser401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRemoveLocalUser401JSONResponse) VisitPreviewRemoveLocalUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveLocalUser422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRemoveLocalUser422JSONResponse) VisitPreviewRemoveLocalUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5204,6 +5590,18 @@ type StrictServerInterface interface {
 	// ListHistory The history
 	// (GET /history)
 	ListHistory(ctx context.Context, request ListHistoryRequestObject) (ListHistoryResponseObject, error)
+	// ListLocalUsers The local users Lanvoy created
+	// (GET /local-users)
+	ListLocalUsers(ctx context.Context, request ListLocalUsersRequestObject) (ListLocalUsersResponseObject, error)
+	// PreviewCreateLocalUser Preview creating a local user on machines
+	// (POST /local-users)
+	PreviewCreateLocalUser(ctx context.Context, request PreviewCreateLocalUserRequestObject) (PreviewCreateLocalUserResponseObject, error)
+	// PreviewLocalUserKeys Preview replacing a local user's keys on machines
+	// (POST /local-users/{username}/keys)
+	PreviewLocalUserKeys(ctx context.Context, request PreviewLocalUserKeysRequestObject) (PreviewLocalUserKeysResponseObject, error)
+	// PreviewRemoveLocalUser Preview removing a local user and its files from machines
+	// (POST /local-users/{username}/remove)
+	PreviewRemoveLocalUser(ctx context.Context, request PreviewRemoveLocalUserRequestObject) (PreviewRemoveLocalUserResponseObject, error)
 	// ListMachines The machines
 	// (GET /machines)
 	ListMachines(ctx context.Context, request ListMachinesRequestObject) (ListMachinesResponseObject, error)
@@ -5738,6 +6136,127 @@ func (sh *strictHandler) ListHistory(w http.ResponseWriter, r *http.Request, par
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListHistoryResponseObject); ok {
 		if err := validResponse.VisitListHistoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListLocalUsers operation middleware
+func (sh *strictHandler) ListLocalUsers(w http.ResponseWriter, r *http.Request) {
+	var request ListLocalUsersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListLocalUsers(ctx, request.(ListLocalUsersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListLocalUsers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListLocalUsersResponseObject); ok {
+		if err := validResponse.VisitListLocalUsersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewCreateLocalUser operation middleware
+func (sh *strictHandler) PreviewCreateLocalUser(w http.ResponseWriter, r *http.Request) {
+	var request PreviewCreateLocalUserRequestObject
+
+	var body PreviewCreateLocalUserJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewCreateLocalUser(ctx, request.(PreviewCreateLocalUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewCreateLocalUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewCreateLocalUserResponseObject); ok {
+		if err := validResponse.VisitPreviewCreateLocalUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewLocalUserKeys operation middleware
+func (sh *strictHandler) PreviewLocalUserKeys(w http.ResponseWriter, r *http.Request, username LocalUsername) {
+	var request PreviewLocalUserKeysRequestObject
+
+	request.Username = username
+
+	var body PreviewLocalUserKeysJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewLocalUserKeys(ctx, request.(PreviewLocalUserKeysRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewLocalUserKeys")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewLocalUserKeysResponseObject); ok {
+		if err := validResponse.VisitPreviewLocalUserKeysResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRemoveLocalUser operation middleware
+func (sh *strictHandler) PreviewRemoveLocalUser(w http.ResponseWriter, r *http.Request, username LocalUsername) {
+	var request PreviewRemoveLocalUserRequestObject
+
+	request.Username = username
+
+	var body PreviewRemoveLocalUserJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRemoveLocalUser(ctx, request.(PreviewRemoveLocalUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRemoveLocalUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRemoveLocalUserResponseObject); ok {
+		if err := validResponse.VisitPreviewRemoveLocalUserResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
