@@ -50,7 +50,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build package repository image check clean generate serve web-dev db-up db-down create-admin lab-up lab-down lab-test lab-e2e lab-image \
+.PHONY: help fmt lint test build package repository image check clean generate serve web-dev db-up db-down create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
 
@@ -111,10 +111,13 @@ create-admin: db-up ## Create the first admin in the development database
 	LANVOY_DATABASE_URL='$(DEV_DATABASE_URL)' LANVOY_DEV_KEY_FILE=$(DEV_KEY_FILE) \
 		go run -tags $(TAGS) ./cmd/lanvoy create-admin
 
-lab-up: ## Create the two lab machines in libvirt
+lab-up: ## Create the lab machines in libvirt; the first run also builds the Proxmox disk
 	lab/lab.sh up
 
-lab-down: ## Destroy the lab machines; the verified image stays
+lab-pve-base: ## Build again the disk lab-pve is made from, from today's Proxmox packages; run make lab-down first
+	lab/lab.sh pve-base
+
+lab-down: ## Destroy the lab machines; the verified images and the Proxmox disk stay
 	lab/lab.sh down
 
 lab-test: db-up repository ## Prove the connector, the package and the repository on the lab machines; run make lab-up first
@@ -140,7 +143,7 @@ lab-image: image ## Boot the image in the lab, set it up through its serial cons
 shell-lint:
 	$(TOOLS) shfmt -d lab packaging image repository
 	docker run --rm --volume "$(CURDIR):/mnt:ro" --workdir /mnt $(SHELLCHECK) \
-		lab/lab.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
+		lab/lab.sh lab/proxmox.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
 
 # A signing key for development builds of the repository, made in the tools'
 # container.

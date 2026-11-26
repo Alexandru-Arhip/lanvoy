@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 
 import { $api, message } from "../api/client";
-import { when } from "../format";
+import { system, when } from "../format";
 
 export function Machines() {
   const machines = $api.useQuery("get", "/machines");
@@ -40,9 +40,7 @@ export function Machines() {
                   </Link>
                 </td>
                 <td>{m.address}</td>
-                <td>
-                  {m.distribution} {m.version}
-                </td>
+                <td>{system(m)}</td>
                 <td>{m.state}</td>
                 <td>{m.reachable ? "yes" : "no: unreachable"}</td>
                 <td>{m.timeZone}</td>

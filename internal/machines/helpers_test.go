@@ -153,8 +153,19 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			return nil, errors.New("exit status 1: sudo: a password is required")
 		}
 		f := p.facts
-		return fmt.Appendf(nil, "system_uuid=%s\nhost_name=%s\ndistribution=%s\nversion=%s\nkernel=%s\nstarted=%d\ntime_zone=%s\nboot_id=%s\n",
-			strings.ToUpper(f.SystemUUID), f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt.Unix(), f.TimeZone, f.BootID), nil
+		out := fmt.Appendf(nil, "system_uuid=%s\nhost_name=%s\ndistribution=%s\nversion=%s\nkernel=%s\nstarted=%d\ntime_zone=%s\nboot_id=%s\n",
+			strings.ToUpper(f.SystemUUID), f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt.Unix(), f.TimeZone, f.BootID)
+		// As the read script prints them: every product, empty when absent.
+		for _, product := range products {
+			version := ""
+			for _, installed := range f.Products {
+				if installed.Name == product.name {
+					version = installed.Version
+				}
+			}
+			out = fmt.Appendf(out, "%s=%s\n", product.key, version)
+		}
+		return out, nil
 	case asRoot(s.username, lanvoyAccountScript), asRoot(s.username, emergencyAccountScript):
 		if !privileged {
 			return nil, errors.New("exit status 1: sudo: a password is required")

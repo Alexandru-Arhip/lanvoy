@@ -136,9 +136,17 @@ func machine(m machines.Machine) Machine {
 		Id: m.ID, SystemUuid: m.SystemUUID, Address: m.Address, State: MachineState(m.State),
 		ConnectedAt: m.ConnectedAt, ReadAt: m.ReadAt,
 		HostName: m.HostName, Distribution: m.Distribution, Version: m.Version, Kernel: m.Kernel,
-		StartedAt: m.StartedAt, TimeZone: m.TimeZone,
+		StartedAt: m.StartedAt, TimeZone: m.TimeZone, Products: products(m.Products),
 		Reachable: m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
 	}
+}
+
+func products(list []machines.Product) []Product {
+	out := make([]Product, len(list))
+	for i, p := range list {
+		out[i] = Product{Name: p.Name, Version: p.Version}
+	}
+	return out
 }
 
 func preview(p changes.Preview) Preview {

@@ -20,7 +20,7 @@ Building Lanvoy needs Go 1.27.4 or later and Node.js 26, the version in `.nvmrc`
 | `make db-up`        | Starts PostgreSQL for development and the tests, with its data in memory             |
 | `make db-down`      | Stops PostgreSQL and discards its data                                               |
 | `make create-admin` | Creates the first admin in the development database                                  |
-| `make lab-up`       | Creates the two lab machines in libvirt                                              |
+| `make lab-up`       | Creates the lab machines in libvirt; the first run also builds the Proxmox disk      |
 | `make lab-down`     | Destroys the lab machines; the verified image stays                                  |
 | `make lab-test`     | Proves the SSH connector and the package on the lab machines, which `lab-up` creates |
 | `make lab-e2e`      | Walks the walking skeleton in a browser on the lab, with Playwright                  |
@@ -54,14 +54,17 @@ The package's version, `0.1.0~dev.<commit time>.<commit>`, rises with every comm
 
 ## Lab
 
-The lab is two Debian 13 machines in libvirt on the developer's own computer, made from Debian's official cloud image the same way every time. Each has a virtual TPM 2.0. It needs libvirt with KVM, membership in the `libvirt` group, `genisoimage`, and `swtpm` with `swtpm-tools`; nothing runs with sudo.
+The lab is a few machines in libvirt on the developer's own computer, made the same way every time: two Debian 13 machines and an Ubuntu 24.04 LTS one from the official cloud images, pinned by build and checksum, and a Proxmox machine from a disk built once. Each has a virtual TPM 2.0. It needs libvirt with KVM, membership in the `libvirt` group, `genisoimage`, and `swtpm` with `swtpm-tools`; nothing runs with sudo.
 
 `make lab-up` creates, and `make lab-down` removes:
 
-- the network `lanvoy-lab`, 192.168.150.0/24 behind NAT, with `lab-1` at .11 and `lab-2` at .12;
-- the machines `lanvoy-lab-1` and `lanvoy-lab-2`, each with 2 CPUs, 2 GiB of memory and a 20 GiB disk over the shared image.
+- the network `lanvoy-lab`, 192.168.150.0/24 behind NAT, with `lab-1` at .11, `lab-2` at .12, `lab-pve` at .14 and `lab-3` at .15;
+- the machines `lanvoy-lab-1` and `lanvoy-lab-2`, from Debian's image, and `lanvoy-lab-3`, from Ubuntu's, each with 2 CPUs and a 20 GiB disk over its image, and 2 GiB of memory, 1 GiB for `lab-3`;
+- the machine `lanvoy-lab-pve`, with 4 GiB of memory, over the Proxmox disk.
 
-Each machine starts as the image is, with nothing installed or upgraded, and a new system UUID each time it is created. Its `debian` user, with sudo and the lab's SSH key in `.dev/`, holds the credentials given to Lanvoy when it connects the machine. The storage pool `lanvoy-lab` keeps the verified image between runs; `lab/network.xml` names the machines.
+Each machine starts as the image is, with nothing installed or upgraded, and a new system UUID each time it is created. Its `debian` user, with sudo and the lab's SSH key in `.dev/`, holds the credentials given to Lanvoy when it connects the machine. The storage pool `lanvoy-lab` keeps the verified images and the Proxmox disk between runs; `lab/network.xml` names the machines.
+
+The Proxmox disk, `lanvoy-pve-base.qcow2`, holds Debian 13 with Proxmox VE 9 and Proxmox Backup Server 4, installed by `lab/proxmox.sh` as Proxmox's guide for installing on Debian describes, from Proxmox's no-subscription repositories and its key, checked against the checksum the guide publishes. Proxmox keeps no dated snapshots of its repositories, so the disk is built once, the first time `make lab-up` needs it, and every run starts from the same versions, listed in `.dev/pve-base-versions`. `make lab-pve-base` builds it again from today's packages, after `make lab-down`.
 
 `make lab-image` creates a third machine, `lab-image`, from the image, with a virtual TPM and its serial port on `127.0.0.1:4555`, sets its address by hand to `192.168.150.20`, outside the lab's DHCP range, and sets it up through that port as a person would, since the image has no SSH. The certificate must name that address, and the machine must keep it across a restart. Its test also backs the machine up to [SeaweedFS](https://github.com/seaweedfs/seaweedfs), an S3-compatible server it runs in a container on the lab's network, at `https://192.168.150.1:8333`, opens the backup with the recovery key, then updates the machine from a repository it serves on `192.168.150.1:8080` and rebuilds with repacked packages: a fix installs within the window, a repository signed with another key is refused, and a fix whose Lanvoy fails is undone by booting the snapshot, and feature update 0.2.0 waits until the admin applies it. It then recreates the machine from the image with a new TPM and restores it from that backup at its serial console. MinIO publishes no container images any more. `make lab-test` runs the tests tagged `lab` against the real machines, through real SSH: the connector's on lab-1, and the package's and the repository's on lab-2. The repository's serves it from this computer on the lab's network and installs Lanvoy from it alone, then finds apt refusing it unsigned, signed with another key, or with a package altered. The package's test installs it, sets it up at its console, replaces its certificate, signs in over HTTPS, restarts the machine, upgrades the package, boots the disk with a new TPM and then with none, and purges it. `make lab-e2e` builds Lanvoy with its interface, serves it with a fresh database on port 8444, and walks the walking skeleton's done condition in Chromium, then sets the update window from the Updates page; Playwright downloads Chromium once. CI has no KVM, so they run on the developer's computer; each pull request that changes the SSH connector or the package reports their result.
 

@@ -612,6 +612,10 @@ export interface components {
             window: components["schemas"]["UpdateWindow"];
             updates: components["schemas"]["Update"][];
         };
+        Product: {
+            name: string;
+            version: string;
+        };
         Certificate: {
             /** @description The SHA-256 fingerprint, as browsers show it. */
             fingerprint: string;
@@ -694,6 +698,8 @@ export interface components {
             /** Format: date-time */
             startedAt: string;
             timeZone: string;
+            /** @description What the machine runs beyond its distribution, such as Proxmox VE. */
+            products: components["schemas"]["Product"][];
             reachable: boolean;
             missedReads: number;
             readError: string;

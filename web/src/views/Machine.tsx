@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 
 import { $api, message } from "../api/client";
-import { when } from "../format";
+import { system, when } from "../format";
 import { machineRoute } from "../router";
 import { HistoryTable } from "./HistoryTable";
 
@@ -53,8 +53,8 @@ export function Machine() {
           </tr>
           <tr>
             <th>System</th>
-            <td>
-              {m.distribution} {m.version}, kernel {m.kernel}
+            <td data-testid="system">
+              {system(m)}, kernel {m.kernel}
             </td>
           </tr>
           <tr>

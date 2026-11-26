@@ -183,10 +183,10 @@ func (s *recordStep) Do(ctx context.Context) error {
 		var id int64
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO live.machines (system_uuid, address, state, connected_at, read_at, connected_by,
-			                           host_name, distribution, version, kernel, started_at, time_zone, boot_id)
-			VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+			                           host_name, distribution, version, kernel, started_at, time_zone, boot_id, products)
+			VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
 			f.SystemUUID, s.c.p.Address, Observed, now, connectedBy,
-			f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone, f.BootID).Scan(&id); err != nil {
+			f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone, f.BootID, f.Products).Scan(&id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `

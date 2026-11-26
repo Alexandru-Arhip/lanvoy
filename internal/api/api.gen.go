@@ -470,7 +470,10 @@ type Machine struct {
 	Id           int64     `json:"id"`
 	Kernel       string    `json:"kernel"`
 	MissedReads  int       `json:"missedReads"`
-	Reachable    bool      `json:"reachable"`
+
+	// Products What the machine runs beyond its distribution, such as Proxmox VE.
+	Products  []Product `json:"products"`
+	Reachable bool      `json:"reachable"`
 
 	// ReadAt When its facts were read; an unreachable machine keeps its last ones.
 	ReadAt     time.Time    `json:"readAt"`
@@ -551,6 +554,12 @@ type Preview struct {
 
 	// Undoes The change this one undoes, or 0.
 	Undoes int64 `json:"undoes"`
+}
+
+// Product defines model for Product.
+type Product struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
 }
 
 // Report defines model for Report.
