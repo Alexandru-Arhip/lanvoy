@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base32"
 	"encoding/json"
 	"fmt"
@@ -35,6 +36,14 @@ type Admin struct {
 	host     string
 	lastStep int64 // The time step of the last code used.
 	client   *http.Client
+}
+
+// At returns the same admin, of the Lanvoy at another host, as after a
+// restore onto another machine.
+func (a *Admin) At(host string) *Admin {
+	b := NewAdmin(host, a.Username, a.Password)
+	b.Secret, b.lastStep = a.Secret, a.lastStep
+	return b
 }
 
 // NewAdmin returns an admin of the Lanvoy at host.
@@ -228,16 +237,33 @@ func WaitForHTTPS(t *testing.T, host string) {
 // Lanvoy at host serves, as browsers show it.
 func ServedFingerprint(t *testing.T, host string) string {
 	t.Helper()
+	sum := sha256.Sum256(served(t, host).Raw)
+	pairs := make([]string, len(sum))
+	for i, b := range sum {
+		pairs[i] = fmt.Sprintf("%02X", b)
+	}
+	return strings.Join(pairs, ":")
+}
+
+// ServedAddresses lists the addresses the certificate Lanvoy serves at host
+// names.
+func ServedAddresses(t *testing.T, host string) []string {
+	t.Helper()
+	var list []string
+	for _, ip := range served(t, host).IPAddresses {
+		list = append(list, ip.String())
+	}
+	return list
+}
+
+// served returns the certificate Lanvoy serves at host.
+func served(t *testing.T, host string) *x509.Certificate {
+	t.Helper()
 	dialer := &tls.Dialer{Config: transport.TLSClientConfig}
 	conn, err := dialer.DialContext(t.Context(), "tcp", net.JoinHostPort(host, "443"))
 	if err != nil {
 		t.Fatalf("reach Lanvoy over TLS: %v", err)
 	}
 	defer func() { _ = conn.Close() }()
-	sum := sha256.Sum256(conn.(*tls.Conn).ConnectionState().PeerCertificates[0].Raw)
-	pairs := make([]string, len(sum))
-	for i, b := range sum {
-		pairs[i] = fmt.Sprintf("%02X", b)
-	}
-	return strings.Join(pairs, ":")
+	return conn.(*tls.Conn).ConnectionState().PeerCertificates[0]
 }

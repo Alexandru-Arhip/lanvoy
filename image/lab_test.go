@@ -33,8 +33,12 @@ import (
 )
 
 const (
-	// address is lab-image's, from lab/network.xml.
+	// address is lab-image's from DHCP, which lab/network.xml reserves.
 	address = "192.168.150.13"
+
+	// staticAddress is the one the test sets by hand at the console, outside
+	// the lab's DHCP range.
+	staticAddress = "192.168.150.20"
 
 	// serialPort is where lab/image.xml puts the machine's first serial port.
 	serialPort = "127.0.0.1:4555"
@@ -94,13 +98,24 @@ func TestLabImage(t *testing.T) {
 		t.Error("Lanvoy answers over HTTPS before setup")
 	}
 
+	// An address set by hand at the console replaces the one DHCP gave,
+	// before setup makes the certificate that names it.
+	console.SetAddress(staticAddress+"/24", "192.168.150.1", "192.168.150.1")
+	console.WaitFor("This machine's address is " + staticAddress + ".")
+
 	// Setup at the serial console starts Lanvoy, with the certificate whose
 	// fingerprint the console shows.
-	grace := labtest.NewAdmin(address, "grace", "correct horse battery")
+	grace := labtest.NewAdmin(staticAddress, "grace", "correct horse battery")
 	recoveryKey, shownFingerprint := console.SetUp(grace)
-	labtest.WaitForHTTPS(t, address)
-	if served := labtest.ServedFingerprint(t, address); served != shownFingerprint {
+	labtest.WaitForHTTPS(t, staticAddress)
+	if served := labtest.ServedFingerprint(t, staticAddress); served != shownFingerprint {
 		t.Errorf("Lanvoy serves the certificate %s, the console shows %s", served, shownFingerprint)
+	}
+	if named := labtest.ServedAddresses(t, staticAddress); !slices.Contains(named, staticAddress) || slices.Contains(named, address) {
+		t.Errorf("the certificate names %v, want %s and not the address DHCP gave", named, staticAddress)
+	}
+	if labtest.Serves(t, address) {
+		t.Errorf("Lanvoy still answers at %s, the address DHCP gave", address)
 	}
 	grace.SignIn(t)
 
@@ -125,17 +140,19 @@ func TestLabImage(t *testing.T) {
 		t.Errorf("the flags after a backup are %+v, want none", list)
 	}
 
-	testUpdates(t, repo, grace, console)
+	testUpdates(t, repo, grace, console, staticAddress)
 
 	// Only HTTPS listens.
-	if open := openPorts(t, address); !slices.Equal(open, []int{443}) {
+	if open := openPorts(t, staticAddress); !slices.Equal(open, []int{443}) {
 		t.Errorf("the open TCP ports are %v, want 443 alone", open)
 	}
 
-	// A restart brings the console's address back, and Lanvoy with it.
+	// A restart brings the console's address back, the one set by hand, and
+	// Lanvoy with it.
 	d.Virsh("reboot", d.Name)
 	console.WaitForWithin("Open Lanvoy in a browser at:", 3*time.Minute)
-	labtest.WaitForHTTPS(t, address)
+	console.WaitFor("https://" + staticAddress)
+	labtest.WaitForHTTPS(t, staticAddress)
 	grace.SignIn(t)
 	if loginPrompt.MatchString(console.Shown()) {
 		t.Error("the serial port showed a login prompt")
@@ -158,7 +175,9 @@ func TestLabImage(t *testing.T) {
 	// A new machine, from the image and with a new TPM, restored from the
 	// backup at its serial console: the record, the secrets and the
 	// certificate come back, and the data key is sealed to the new TPM, so
-	// Grace signs in as before, after a restart too.
+	// Grace signs in as before, after a restart too. It keeps the address
+	// DHCP gives it.
+	grace = grace.At(address)
 	for _, command := range []string{"image-down", "image-up"} {
 		if out, err := exec.CommandContext(t.Context(), "../lab/lab.sh", command).CombinedOutput(); err != nil {
 			t.Fatalf("lab.sh %s: %v %s", command, err, out)

@@ -201,7 +201,7 @@ func waitForUpdates(t *testing.T, a *labtest.Admin, limit time.Duration, want fu
 // testUpdates installs a fix within the window, refuses a repository signed
 // with another key, undoes a fix whose Lanvoy fails, by booting the snapshot
 // taken before it, and has an admin apply a feature update.
-func testUpdates(t *testing.T, repo *repository, grace *labtest.Admin, console *labtest.Console) {
+func testUpdates(t *testing.T, repo *repository, grace *labtest.Admin, console *labtest.Console, host string) {
 	t.Helper()
 	window, _ := json.Marshal(map[string]any{
 		"days":      []string{"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"},
@@ -223,7 +223,7 @@ func testUpdates(t *testing.T, repo *repository, grace *labtest.Admin, console *
 	// Preparing the new version restarts the console, which shows the
 	// address again; what the console shows next comes from a boot.
 	console.WaitForWithin("Open Lanvoy in a browser at:", 2*time.Minute)
-	labtest.WaitForHTTPS(t, address)
+	labtest.WaitForHTTPS(t, host)
 	grace.SignIn(t)
 
 	// A repository signed with another key is refused.
@@ -241,7 +241,7 @@ func testUpdates(t *testing.T, repo *repository, grace *labtest.Admin, console *
 		t.Fatalf("the check found %+v, want a fix to 0.1.2", st)
 	}
 	console.WaitForWithin("Open Lanvoy in a browser at:", 6*time.Minute)
-	labtest.WaitForHTTPS(t, address)
+	labtest.WaitForHTTPS(t, host)
 	st = waitForUpdates(t, grace, 3*time.Minute, func(st updatesState) bool {
 		return len(st.Updates) > 0 && st.Updates[0].To == "0.1.2"
 	})
@@ -272,7 +272,7 @@ func testUpdates(t *testing.T, repo *repository, grace *labtest.Admin, console *
 		t.Errorf("the history's latest update is %+v, want the feature update Grace applied, succeeded", u)
 	}
 	console.WaitForWithin("Open Lanvoy in a browser at:", 2*time.Minute)
-	labtest.WaitForHTTPS(t, address)
+	labtest.WaitForHTTPS(t, host)
 	grace.SignIn(t)
 	for deadline := time.Now().Add(time.Minute); hasFlag(t, grace, "waits for an admin"); time.Sleep(3 * time.Second) {
 		if time.Now().After(deadline) {

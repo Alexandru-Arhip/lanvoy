@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -51,8 +52,9 @@ func newScreen(t *testing.T, db *recordtest.DB, dataKey []byte, dir string) *scr
 		listen:   ":443",
 		stateDir: dir,
 
-		restoreDir:    filepath.Join(dir, "restore"),
-		restoreSocket: filepath.Join(dir, "restore.sock"),
+		restoreDir:  filepath.Join(dir, "restore"),
+		setupSocket: filepath.Join(dir, "setup.sock"),
+		interfaces:  func() ([]net.Interface, error) { return testInterfaces, nil },
 	}
 	s := &screen{t: t, in: inWriter, done: make(chan error, 1), stop: stop}
 	go func() {
@@ -136,7 +138,7 @@ func TestTheConsoleSetsTheMachineUp(t *testing.T) {
 	s := newScreen(t, db, key, dir)
 
 	s.waitFor("This Lanvoy machine is not set up.")
-	s.waitFor("Choose 1 or 2: ")
+	s.waitFor("Choose 1, 2 or 3: ")
 	s.typeIn("1")
 	shown := s.waitFor("Type the recovery key back, to show it was copied correctly: ")
 	secret := regexp.MustCompile(`AGE-SECRET-KEY-1\n(?:    [0-9A-Z ]+\n)+`).FindString(shown)
@@ -173,7 +175,7 @@ func TestTheConsoleEndsAtOnceWhenStopped(t *testing.T) {
 	t.Parallel()
 	db, key, dir := recordtest.New(t), newDataKey(), t.TempDir()
 	s := newScreen(t, db, key, dir)
-	s.waitFor("Choose 1 or 2")
+	s.waitFor("Choose 1, 2 or 3")
 	// systemd stops the console while it waits, as when Lanvoy is updated.
 	s.stop()
 	select {
@@ -190,14 +192,14 @@ func TestASetupCutShortSavesNothing(t *testing.T) {
 	t.Parallel()
 	db, key, dir := recordtest.New(t), newDataKey(), t.TempDir()
 	s := newScreen(t, db, key, dir)
-	s.waitFor("Choose 1 or 2: ")
+	s.waitFor("Choose 1, 2 or 3: ")
 	s.typeIn("1")
 	shown := s.waitFor("Type the recovery key back, to show it was copied correctly: ")
 	secret := regexp.MustCompile(`AGE-SECRET-KEY-1\n(?:    [0-9A-Z ]+\n)+`).FindString(shown)
 	s.typeIn(strings.ReplaceAll(secret, "\n", " "), "Grace Example", "grace", "correct horse battery", "correct horse batterz")
 	s.waitFor("That stopped: the two passwords differ. Nothing was saved; start again.")
 	// Setup starts again, with a new recovery key.
-	s.waitFor("Choose 1 or 2: ")
+	s.waitFor("Choose 1, 2 or 3: ")
 	s.typeIn("1")
 	again := s.waitFor("Type the recovery key back")
 	if strings.Contains(again, recovery.Normalize(secret)[16:28]) {

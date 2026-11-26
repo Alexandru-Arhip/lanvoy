@@ -58,8 +58,9 @@ func consoleCommand(ctx context.Context, getenv func(string) string, t *terminal
 		stateDir: getenv(stateDirectoryVariable),
 		pause:    2 * time.Second,
 
-		restoreDir:    restoreDir,
-		restoreSocket: restoreSocket,
+		restoreDir:  restoreDir,
+		setupSocket: setupSocket,
+		interfaces:  wiredInterfaces,
 	}
 	return c.run(ctx)
 }
@@ -76,8 +77,10 @@ type console struct {
 	stateDir string
 	pause    time.Duration // Between a round that failed and the next.
 
-	restoreDir    string // Where a backup to restore is downloaded.
-	restoreSocket string // Where the restore helper listens.
+	restoreDir  string // Where a backup to restore is downloaded.
+	setupSocket string // Where the setup helper listens.
+	// interfaces lists the interfaces an address can be set on.
+	interfaces func() ([]net.Interface, error)
 }
 
 // run goes round until the terminal closes: setup while the machine is not
@@ -118,27 +121,36 @@ func (c *console) round(ctx context.Context) error {
 	return c.recover(ctx)
 }
 
-// setUpOrRestore sets a fresh machine up, or restores it from a backup.
+// setUpOrRestore sets a fresh machine up, or restores it from a backup;
+// either may follow setting its address by hand.
 func (c *console) setUpOrRestore(ctx context.Context) error {
-	c.t.show("This Lanvoy machine is not set up.\n\n" +
-		"1. Set up a new Lanvoy machine\n" +
-		"2. Restore a Lanvoy machine from a backup, with its recovery key\n\n")
-	choice, err := c.t.ask("Choose 1 or 2")
-	if err != nil {
-		return err
+	for {
+		c.t.show("This Lanvoy machine is not set up. %s\n\n"+
+			"1. Set up a new Lanvoy machine\n"+
+			"2. Restore a Lanvoy machine from a backup, with its recovery key\n"+
+			"3. Set this machine's address by hand\n\n", addressesLine())
+		choice, err := c.t.ask("Choose 1, 2 or 3")
+		if err != nil {
+			return err
+		}
+		switch strings.TrimSpace(choice) {
+		case "1":
+			return c.setUp(ctx)
+		case "2":
+			return c.restoreFromBackup(ctx)
+		case "3":
+			if err := c.setAddressByHand(ctx); err != nil {
+				return err
+			}
+		default:
+			return errors.New("the choice is 1, 2 or 3")
+		}
 	}
-	switch strings.TrimSpace(choice) {
-	case "1":
-		return c.setUp(ctx)
-	case "2":
-		return c.restoreFromBackup(ctx)
-	}
-	return errors.New("the choice is 1 or 2")
 }
 
 // restoreFromBackup finds a backup in the company's storage, downloads it still
 // encrypted, checks that the recovery key opens it, and hands both to the
-// restore helper, which restores the record as root and seals the data key
+// setup helper, which restores the record as root and seals the data key
 // to this machine's TPM.
 func (c *console) restoreFromBackup(ctx context.Context) error {
 	c.t.show("\nRestore a Lanvoy machine from a backup.\n\nWhere the backups are:\n\n")
@@ -231,7 +243,11 @@ func (c *console) restoreFromBackup(ctx context.Context) error {
 	if err := opens(path, identity); err != nil {
 		return err
 	}
-	return c.askHelper(ctx, restoreRequest{Backup: path, RecoveryKey: recovery.Normalize(key)})
+	if err := c.askHelper(ctx, setupRequest{Action: restoreAction, Backup: path, RecoveryKey: recovery.Normalize(key)}); err != nil {
+		return err
+	}
+	c.t.show("\nThis Lanvoy machine is restored, and Lanvoy starts. Its admins sign in as before.\n")
+	return nil
 }
 
 // opens checks that the recovery key opens the downloaded backup.
@@ -245,34 +261,33 @@ func opens(path string, identity age.Identity) error {
 	return err
 }
 
-// askHelper hands the restore to the helper and shows its steps.
-func (c *console) askHelper(ctx context.Context, req restoreRequest) error {
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.restoreSocket)
+// askHelper hands a request to the setup helper and shows its steps.
+func (c *console) askHelper(ctx context.Context, req setupRequest) error {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.setupSocket)
 	if err != nil {
-		return fmt.Errorf("reach the restore helper: %w", err)
+		return fmt.Errorf("reach the setup helper: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
 	line, _ := json.Marshal(req)
 	if _, err := conn.Write(append(line, '\n')); err != nil {
-		return fmt.Errorf("reach the restore helper: %w", err)
+		return fmt.Errorf("reach the setup helper: %w", err)
 	}
 	replies := bufio.NewScanner(conn)
 	for replies.Scan() {
-		var r restoreReply
+		var r setupReply
 		if err := json.Unmarshal(replies.Bytes(), &r); err != nil {
-			return fmt.Errorf("read the restore helper: %w", err)
+			return fmt.Errorf("read the setup helper: %w", err)
 		}
 		switch {
 		case r.Error != "":
 			return errors.New(r.Error)
 		case r.Done:
-			c.t.show("\nThis Lanvoy machine is restored, and Lanvoy starts. Its admins sign in as before.\n")
 			return nil
 		default:
 			c.t.show("%s.\n", r.Step)
 		}
 	}
-	return errors.New("the restore helper stopped before it finished")
+	return errors.New("the setup helper stopped before it finished")
 }
 
 // setUp shows the recovery key once, makes the certificate, and creates the
