@@ -73,10 +73,26 @@ func (a *adopt) Steps(ctx context.Context) ([]changes.Step, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s cannot be adopted: %w", m.HostName, err)
 	}
-	return []changes.Step{
+	steps := []changes.Step{
 		&emergencyStep{s: a.s, m: m, keys: keys},
 		&adoptedStep{s: a.s, m: m, release: r},
-	}, nil
+	}
+	// The people whose scopes cover the machine get their accounts on it,
+	// now that Lanvoy operates its system.
+	accounts, err := a.s.coveringAccounts(ctx, m.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, account := range accounts {
+		step, err := a.s.accountStep(ctx, account, m)
+		if err != nil {
+			return nil, err
+		}
+		if step != nil {
+			steps = append(steps, step)
+		}
+	}
+	return steps, nil
 }
 
 // emergencyStep puts the company's emergency keys in the emergency account,

@@ -37,6 +37,9 @@ export function People() {
     { onSuccess: toChange },
   );
   const machines = $api.useQuery("get", "/machines");
+  const removeKey = $api.useMutation("post", "/people/{person}/keys/remove", {
+    onSuccess: toChange,
+  });
   const [scopeFor, setScopeFor] = useState({ person: 0, machine: 0 });
   const [codeFor, setCodeFor] = useState<Schemas["Account"] | undefined>();
   const [form, setForm] = useState<{
@@ -57,6 +60,7 @@ export function People() {
     setupCode,
     giveScope,
     removeScope,
+    removeKey,
   ].find((m) => m.isError);
   const submitScope = (event: SubmitEvent) => {
     event.preventDefault();
@@ -99,6 +103,7 @@ export function People() {
               <th>Role</th>
               <th>State</th>
               <th>Scopes</th>
+              <th>SSH keys</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -128,6 +133,27 @@ export function People() {
                                       machine: s.machine,
                                     },
                                   },
+                                });
+                              }}
+                            >
+                              Remove
+                            </button>{" "}
+                          </span>
+                        ))}
+                  </td>
+                  <td data-testid={`keys-${p.username}`}>
+                    {p.keys.length === 0
+                      ? "none"
+                      : p.keys.map((k) => (
+                          <span key={k.fingerprint}>
+                            {k.comment || k.fingerprint}{" "}
+                            <button
+                              type="button"
+                              aria-label={`Remove the key ${k.fingerprint} of ${p.name}`}
+                              onClick={() => {
+                                removeKey.mutate({
+                                  params: { path: { person: p.person } },
+                                  body: { fingerprint: k.fingerprint },
                                 });
                               }}
                             >

@@ -442,6 +442,7 @@ func (e UpdatesKind) Valid() bool {
 // Account A person with an account.
 type Account struct {
 	CreatedAt time.Time   `json:"createdAt"`
+	Keys      []SSHKey    `json:"keys"`
 	Name      string      `json:"name"`
 	Person    int64       `json:"person"`
 	Role      AccountRole `json:"role"`
@@ -609,6 +610,32 @@ type Flag struct {
 // FlagLevel defines model for Flag.Level.
 type FlagLevel string
 
+// KeyChoice defines model for KeyChoice.
+type KeyChoice struct {
+	Fingerprint string `json:"fingerprint"`
+}
+
+// KeyRemoval defines model for KeyRemoval.
+type KeyRemoval struct {
+	Code        string `json:"code"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// LocalUser A local user on a machine.
+type LocalUser struct {
+	Comment string `json:"comment"`
+
+	// Expired No one signs in with it.
+	Expired bool `json:"expired"`
+
+	// Keys Its SSH keys' fingerprints.
+	Keys []string `json:"keys"`
+
+	// Lanvoy Lanvoy keeps it, for a person.
+	Lanvoy bool   `json:"lanvoy"`
+	Name   string `json:"name"`
+}
+
 // Machine defines model for Machine.
 type Machine struct {
 	Address string `json:"address"`
@@ -620,7 +647,10 @@ type Machine struct {
 	HostName               string    `json:"hostName"`
 	Id                     int64     `json:"id"`
 	Kernel                 string    `json:"kernel"`
-	MissedReads            int       `json:"missedReads"`
+
+	// LocalUsers Its local users, UID 1000 and up, once read.
+	LocalUsers  []LocalUser `json:"localUsers"`
+	MissedReads int         `json:"missedReads"`
 
 	// Products What the machine runs beyond its distribution, such as Proxmox VE.
 	Products  []Product `json:"products"`
@@ -676,6 +706,15 @@ type NewDestination struct {
 
 	// SecretKey The access key's secret; Lanvoy never sends it back.
 	SecretKey string `json:"secretKey"`
+}
+
+// NewKey defines model for NewKey.
+type NewKey struct {
+	// Code A fresh code from one's authenticator.
+	Code string `json:"code"`
+
+	// Key The public key, as one line of authorized_keys.
+	Key string `json:"key"`
 }
 
 // NewScope defines model for NewScope.
@@ -756,6 +795,13 @@ type RoleChoice struct {
 
 // RoleChoiceRole defines model for RoleChoice.Role.
 type RoleChoiceRole string
+
+// SSHKey defines model for SSHKey.
+type SSHKey struct {
+	AddedAt     time.Time `json:"addedAt"`
+	Comment     string    `json:"comment"`
+	Fingerprint string    `json:"fingerprint"`
+}
 
 // Scope A machine a person may change, at a level.
 type Scope struct {
@@ -967,11 +1013,20 @@ type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
 // PreviewCreateAccountJSONRequestBody defines body for PreviewCreateAccount for application/json ContentType.
 type PreviewCreateAccountJSONRequestBody = NewAccount
 
+// PreviewRemovePersonKeyJSONRequestBody defines body for PreviewRemovePersonKey for application/json ContentType.
+type PreviewRemovePersonKeyJSONRequestBody = KeyChoice
+
 // PreviewSetRoleJSONRequestBody defines body for PreviewSetRole for application/json ContentType.
 type PreviewSetRoleJSONRequestBody = RoleChoice
 
 // PreviewGiveScopeJSONRequestBody defines body for PreviewGiveScope for application/json ContentType.
 type PreviewGiveScopeJSONRequestBody = NewScope
+
+// PreviewAddOwnKeyJSONRequestBody defines body for PreviewAddOwnKey for application/json ContentType.
+type PreviewAddOwnKeyJSONRequestBody = NewKey
+
+// PreviewRemoveOwnKeyJSONRequestBody defines body for PreviewRemoveOwnKey for application/json ContentType.
+type PreviewRemoveOwnKeyJSONRequestBody = KeyRemoval
 
 // SignInJSONRequestBody defines body for SignIn for application/json ContentType.
 type SignInJSONRequestBody = SignIn
@@ -1065,6 +1120,9 @@ type ServerInterface interface {
 	// PreviewEnableAccount Preview enabling a disabled person again
 	// (POST /people/{person}/enable)
 	PreviewEnableAccount(w http.ResponseWriter, r *http.Request, person PersonID)
+	// PreviewRemovePersonKey Preview removing a key from a person's profile
+	// (POST /people/{person}/keys/remove)
+	PreviewRemovePersonKey(w http.ResponseWriter, r *http.Request, person PersonID)
 	// PreviewSetRole Preview changing a person's role
 	// (POST /people/{person}/role)
 	PreviewSetRole(w http.ResponseWriter, r *http.Request, person PersonID)
@@ -1077,6 +1135,15 @@ type ServerInterface interface {
 	// IssueSetupCode Make a setup code for an account not yet set up
 	// (POST /people/{person}/setup-code)
 	IssueSetupCode(w http.ResponseWriter, r *http.Request, person PersonID)
+	// ListOwnKeys The SSH keys in one's profile
+	// (GET /profile/keys)
+	ListOwnKeys(w http.ResponseWriter, r *http.Request)
+	// PreviewAddOwnKey Preview adding a key to one's profile
+	// (POST /profile/keys)
+	PreviewAddOwnKey(w http.ResponseWriter, r *http.Request)
+	// PreviewRemoveOwnKey Preview removing a key from one's profile
+	// (POST /profile/keys/remove)
+	PreviewRemoveOwnKey(w http.ResponseWriter, r *http.Request)
 	// SignOut Sign out
 	// (DELETE /session)
 	SignOut(w http.ResponseWriter, r *http.Request)
@@ -1684,6 +1751,32 @@ func (siw *ServerInterfaceWrapper) PreviewEnableAccount(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewRemovePersonKey operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRemovePersonKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "person" -------------
+	var person PersonID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRemovePersonKey(w, r, person)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewSetRole operation middleware
 func (siw *ServerInterfaceWrapper) PreviewSetRole(w http.ResponseWriter, r *http.Request) {
 
@@ -1788,6 +1881,48 @@ func (siw *ServerInterfaceWrapper) IssueSetupCode(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.IssueSetupCode(w, r, person)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListOwnKeys operation middleware
+func (siw *ServerInterfaceWrapper) ListOwnKeys(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOwnKeys(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewAddOwnKey operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAddOwnKey(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewAddOwnKey(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRemoveOwnKey operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRemoveOwnKey(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRemoveOwnKey(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2095,6 +2230,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/role", wrapper.PreviewSetRole)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/scopes", wrapper.PreviewGiveScope)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/scopes/{machine}/remove", wrapper.PreviewRemoveScope)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/keys/remove", wrapper.PreviewRemovePersonKey)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/profile/keys", wrapper.ListOwnKeys)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/profile/keys", wrapper.PreviewAddOwnKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/profile/keys/remove", wrapper.PreviewRemoveOwnKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/disable", wrapper.PreviewDisableAccount)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/enable", wrapper.PreviewEnableAccount)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/setup-code", wrapper.IssueSetupCode)
@@ -3618,6 +3757,85 @@ func (response PreviewEnableAccount422JSONResponse) VisitPreviewEnableAccountRes
 	return err
 }
 
+type PreviewRemovePersonKeyRequestObject struct {
+	Person PersonID `json:"person"`
+	Body   *PreviewRemovePersonKeyJSONRequestBody
+}
+
+type PreviewRemovePersonKeyResponseObject interface {
+	VisitPreviewRemovePersonKeyResponse(w http.ResponseWriter) error
+}
+
+type PreviewRemovePersonKey201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRemovePersonKey201JSONResponse) VisitPreviewRemovePersonKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemovePersonKey401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRemovePersonKey401JSONResponse) VisitPreviewRemovePersonKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemovePersonKey403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewRemovePersonKey403JSONResponse) VisitPreviewRemovePersonKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemovePersonKey404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRemovePersonKey404JSONResponse) VisitPreviewRemovePersonKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemovePersonKey422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRemovePersonKey422JSONResponse) VisitPreviewRemovePersonKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewSetRoleRequestObject struct {
 	Person PersonID `json:"person"`
 	Body   *PreviewSetRoleJSONRequestBody
@@ -3957,6 +4175,169 @@ func (response IssueSetupCode409JSONResponse) VisitIssueSetupCodeResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOwnKeysRequestObject struct {
+}
+
+type ListOwnKeysResponseObject interface {
+	VisitListOwnKeysResponse(w http.ResponseWriter) error
+}
+
+type ListOwnKeys200JSONResponse []SSHKey
+
+func (response ListOwnKeys200JSONResponse) VisitListOwnKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOwnKeys401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListOwnKeys401JSONResponse) VisitListOwnKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddOwnKeyRequestObject struct {
+	Body *PreviewAddOwnKeyJSONRequestBody
+}
+
+type PreviewAddOwnKeyResponseObject interface {
+	VisitPreviewAddOwnKeyResponse(w http.ResponseWriter) error
+}
+
+type PreviewAddOwnKey201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewAddOwnKey201JSONResponse) VisitPreviewAddOwnKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddOwnKey401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewAddOwnKey401JSONResponse) VisitPreviewAddOwnKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddOwnKey403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewAddOwnKey403JSONResponse) VisitPreviewAddOwnKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddOwnKey422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewAddOwnKey422JSONResponse) VisitPreviewAddOwnKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveOwnKeyRequestObject struct {
+	Body *PreviewRemoveOwnKeyJSONRequestBody
+}
+
+type PreviewRemoveOwnKeyResponseObject interface {
+	VisitPreviewRemoveOwnKeyResponse(w http.ResponseWriter) error
+}
+
+type PreviewRemoveOwnKey201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRemoveOwnKey201JSONResponse) VisitPreviewRemoveOwnKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveOwnKey401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRemoveOwnKey401JSONResponse) VisitPreviewRemoveOwnKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveOwnKey403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewRemoveOwnKey403JSONResponse) VisitPreviewRemoveOwnKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveOwnKey422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRemoveOwnKey422JSONResponse) VisitPreviewRemoveOwnKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4643,6 +5024,9 @@ type StrictServerInterface interface {
 	// PreviewEnableAccount Preview enabling a disabled person again
 	// (POST /people/{person}/enable)
 	PreviewEnableAccount(ctx context.Context, request PreviewEnableAccountRequestObject) (PreviewEnableAccountResponseObject, error)
+	// PreviewRemovePersonKey Preview removing a key from a person's profile
+	// (POST /people/{person}/keys/remove)
+	PreviewRemovePersonKey(ctx context.Context, request PreviewRemovePersonKeyRequestObject) (PreviewRemovePersonKeyResponseObject, error)
 	// PreviewSetRole Preview changing a person's role
 	// (POST /people/{person}/role)
 	PreviewSetRole(ctx context.Context, request PreviewSetRoleRequestObject) (PreviewSetRoleResponseObject, error)
@@ -4655,6 +5039,15 @@ type StrictServerInterface interface {
 	// IssueSetupCode Make a setup code for an account not yet set up
 	// (POST /people/{person}/setup-code)
 	IssueSetupCode(ctx context.Context, request IssueSetupCodeRequestObject) (IssueSetupCodeResponseObject, error)
+	// ListOwnKeys The SSH keys in one's profile
+	// (GET /profile/keys)
+	ListOwnKeys(ctx context.Context, request ListOwnKeysRequestObject) (ListOwnKeysResponseObject, error)
+	// PreviewAddOwnKey Preview adding a key to one's profile
+	// (POST /profile/keys)
+	PreviewAddOwnKey(ctx context.Context, request PreviewAddOwnKeyRequestObject) (PreviewAddOwnKeyResponseObject, error)
+	// PreviewRemoveOwnKey Preview removing a key from one's profile
+	// (POST /profile/keys/remove)
+	PreviewRemoveOwnKey(ctx context.Context, request PreviewRemoveOwnKeyRequestObject) (PreviewRemoveOwnKeyResponseObject, error)
 	// SignOut Sign out
 	// (DELETE /session)
 	SignOut(ctx context.Context, request SignOutRequestObject) (SignOutResponseObject, error)
@@ -5416,6 +5809,39 @@ func (sh *strictHandler) PreviewEnableAccount(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// PreviewRemovePersonKey operation middleware
+func (sh *strictHandler) PreviewRemovePersonKey(w http.ResponseWriter, r *http.Request, person PersonID) {
+	var request PreviewRemovePersonKeyRequestObject
+
+	request.Person = person
+
+	var body PreviewRemovePersonKeyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRemovePersonKey(ctx, request.(PreviewRemovePersonKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRemovePersonKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRemovePersonKeyResponseObject); ok {
+		if err := validResponse.VisitPreviewRemovePersonKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // PreviewSetRole operation middleware
 func (sh *strictHandler) PreviewSetRole(w http.ResponseWriter, r *http.Request, person PersonID) {
 	var request PreviewSetRoleRequestObject
@@ -5528,6 +5954,92 @@ func (sh *strictHandler) IssueSetupCode(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(IssueSetupCodeResponseObject); ok {
 		if err := validResponse.VisitIssueSetupCodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListOwnKeys operation middleware
+func (sh *strictHandler) ListOwnKeys(w http.ResponseWriter, r *http.Request) {
+	var request ListOwnKeysRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListOwnKeys(ctx, request.(ListOwnKeysRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListOwnKeys")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListOwnKeysResponseObject); ok {
+		if err := validResponse.VisitListOwnKeysResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewAddOwnKey operation middleware
+func (sh *strictHandler) PreviewAddOwnKey(w http.ResponseWriter, r *http.Request) {
+	var request PreviewAddOwnKeyRequestObject
+
+	var body PreviewAddOwnKeyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewAddOwnKey(ctx, request.(PreviewAddOwnKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewAddOwnKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewAddOwnKeyResponseObject); ok {
+		if err := validResponse.VisitPreviewAddOwnKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRemoveOwnKey operation middleware
+func (sh *strictHandler) PreviewRemoveOwnKey(w http.ResponseWriter, r *http.Request) {
+	var request PreviewRemoveOwnKeyRequestObject
+
+	var body PreviewRemoveOwnKeyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRemoveOwnKey(ctx, request.(PreviewRemoveOwnKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRemoveOwnKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRemoveOwnKeyResponseObject); ok {
+		if err := validResponse.VisitPreviewRemoveOwnKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

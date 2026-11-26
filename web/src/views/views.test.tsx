@@ -392,6 +392,8 @@ describe("a machine", () => {
             { name: "Proxmox VE", version: "9.0.11" },
             { name: "Proxmox Backup Server", version: "4.0.15" },
           ],
+          approvalForEveryChange: false,
+          localUsers: [],
           reachable: true,
           missedReads: 0,
           readError: "",
@@ -413,6 +415,13 @@ const peopleList = [
     state: "active",
     createdAt: "2026-11-20T10:00:00Z",
     scopes: [{ machine: 3, hostName: "lab-1", level: "whole" }],
+    keys: [
+      {
+        fingerprint: "SHA256:grace",
+        comment: "grace@laptop",
+        addedAt: "2026-11-20T10:00:00Z",
+      },
+    ],
   },
   {
     person: 2,
@@ -422,6 +431,7 @@ const peopleList = [
     state: "pending",
     createdAt: "2026-11-26T10:00:00Z",
     scopes: [],
+    keys: [],
   },
 ];
 
@@ -443,6 +453,9 @@ describe("people", () => {
       "lab-1, whole",
     );
     expect(screen.getByTestId("scopes-ada").textContent).toBe("none");
+    expect(screen.getByTestId("keys-grace").textContent).toContain(
+      "grace@laptop",
+    );
     expect(screen.getByTestId("person-grace").textContent).not.toContain(
       "Make a setup",
     );
@@ -605,6 +618,22 @@ describe("scopes", () => {
           timeZone: "Etc/UTC",
           products: [],
           approvalForEveryChange: false,
+          localUsers: [
+            {
+              name: "ada",
+              comment: "Ada Example (Lanvoy)",
+              lanvoy: true,
+              expired: false,
+              keys: ["SHA256:ada"],
+            },
+            {
+              name: "debian",
+              comment: "",
+              lanvoy: false,
+              expired: false,
+              keys: [],
+            },
+          ],
           reachable: true,
           missedReads: 0,
           readError: "",
@@ -621,6 +650,12 @@ describe("scopes", () => {
     expect((await screen.findByTestId("approval")).textContent).toContain(
       "risky changes need approval",
     );
+    expect(screen.getByTestId("user-ada").textContent).toContain(
+      "Lanvoy, for a person",
+    );
+    expect(screen.getByTestId("user-debian").textContent).toContain(
+      "the machine",
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Make every change need approval" }),
     );
@@ -628,6 +663,40 @@ describe("scopes", () => {
       expect(
         requests.find((r) => r.path === "/api/v1/machines/3/approval")?.body,
       ).toEqual({ required: true });
+    });
+  });
+});
+
+describe("one's SSH keys", () => {
+  test("a key is added with a fresh code, as a previewed change", async () => {
+    const requests = renderApp("/profile", [
+      session,
+      { method: "GET", path: "/profile/keys", status: 200, body: [] },
+      {
+        method: "POST",
+        path: "/profile/keys",
+        status: 201,
+        body: { ...report, change: 14 },
+      },
+      { method: "GET", path: "/changes/14", status: 200, body: report },
+    ]);
+    expect(
+      await screen.findByText("Your profile holds no keys."),
+    ).toBeDefined();
+    fireEvent.change(screen.getByRole("textbox", { name: /Public key/ }), {
+      target: { value: "ssh-ed25519 AAAA ada@laptop" },
+    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Code from the authenticator app" }),
+      { target: { value: "123456" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview adding it" }));
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (r) => r.method === "POST" && r.path === "/api/v1/profile/keys",
+        )?.body,
+      ).toEqual({ key: "ssh-ed25519 AAAA ada@laptop", code: "123456" });
     });
   });
 });

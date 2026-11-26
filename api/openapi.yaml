@@ -517,6 +517,86 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /people/{person}/keys/remove:
+    parameters:
+      - $ref: "#/components/parameters/PersonID"
+    post:
+      operationId: previewRemovePersonKey
+      summary: Preview removing a key from a person's profile
+      description: Only admins may, as when a laptop is lost. An access change, applied on every machine the person's scopes cover.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KeyChoice"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /profile/keys:
+    get:
+      operationId: listOwnKeys
+      summary: The SSH keys in one's profile
+      responses:
+        "200":
+          description: The keys, oldest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SSHKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: previewAddOwnKey
+      summary: Preview adding a key to one's profile
+      description: |
+        Needs a fresh code from one's authenticator, so a stolen session alone
+        plants no key. The key goes on every machine one's scopes cover.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewKey"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /profile/keys/remove:
+    post:
+      operationId: previewRemoveOwnKey
+      summary: Preview removing a key from one's profile
+      description: Needs a fresh code from one's authenticator. The key leaves every machine one's scopes cover.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KeyRemoval"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /people/{person}/disable:
     parameters:
       - $ref: "#/components/parameters/PersonID"
@@ -1216,7 +1296,7 @@ components:
           description: Needed when the change is the approver's own.
     Machine:
       type: object
-      required: [id, systemUuid, address, state, connectedAt, readAt, hostName, distribution, version, kernel, startedAt, timeZone, products, approvalForEveryChange, reachable, missedReads, readError]
+      required: [id, systemUuid, address, state, connectedAt, readAt, hostName, distribution, version, kernel, startedAt, timeZone, products, approvalForEveryChange, localUsers, reachable, missedReads, readError]
       properties:
         id:
           type: integer
@@ -1256,6 +1336,11 @@ components:
         approvalForEveryChange:
           description: Every change reaching the machine needs approval, not only risky ones.
           type: boolean
+        localUsers:
+          description: Its local users, UID 1000 and up, once read.
+          type: array
+          items:
+            $ref: "#/components/schemas/LocalUser"
         reachable:
           type: boolean
         missedReads:
@@ -1309,7 +1394,7 @@ components:
     Account:
       description: A person with an account.
       type: object
-      required: [person, name, username, role, state, createdAt, scopes]
+      required: [person, name, username, role, state, createdAt, scopes, keys]
       properties:
         person:
           type: integer
@@ -1332,6 +1417,65 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Scope"
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/SSHKey"
+    SSHKey:
+      type: object
+      required: [fingerprint, comment, addedAt]
+      properties:
+        fingerprint:
+          type: string
+        comment:
+          type: string
+        addedAt:
+          type: string
+          format: date-time
+    NewKey:
+      type: object
+      required: [key, code]
+      properties:
+        key:
+          description: The public key, as one line of authorized_keys.
+          type: string
+        code:
+          description: A fresh code from one's authenticator.
+          type: string
+    KeyChoice:
+      type: object
+      required: [fingerprint]
+      properties:
+        fingerprint:
+          type: string
+    KeyRemoval:
+      type: object
+      required: [fingerprint, code]
+      properties:
+        fingerprint:
+          type: string
+        code:
+          type: string
+    LocalUser:
+      description: A local user on a machine.
+      type: object
+      required: [name, comment, lanvoy, expired, keys]
+      properties:
+        name:
+          type: string
+        comment:
+          type: string
+        lanvoy:
+          description: Lanvoy keeps it, for a person.
+          type: boolean
+        expired:
+          description: No one signs in with it.
+          type: boolean
+        keys:
+          description: Its SSH keys' fingerprints.
+          type: array
+          items:
+            type: string
     Scope:
       description: A machine a person may change, at a level.
       type: object

@@ -32,6 +32,22 @@ type Action interface {
 	Steps(ctx context.Context) ([]Step, error)
 }
 
+// ScopedAction is an action approved by other targets than the ones it
+// locks: disabling a person locks the machines it locks them out of, yet is
+// approved as account management, by role.
+type ScopedAction interface {
+	// ScopeTargets names what the scopes judge the change by.
+	ScopeTargets() []string
+}
+
+// scopeTargets returns what the scopes judge an action by.
+func scopeTargets(a Action) []string {
+	if s, ok := a.(ScopedAction); ok {
+		return s.ScopeTargets()
+	}
+	return a.Targets()
+}
+
 // Step is one part of a change.
 type Step interface {
 	// Name says what the step does, for the preview and the report.
@@ -175,7 +191,7 @@ func (e *Engine) preview(ctx context.Context, requestedBy int64, kind string, pa
 	planned := describe(steps)
 
 	preview := Preview{Targets: action.Targets(), Access: action.Access(), Steps: planned, Undoes: undoes}
-	scope, err := e.scopeReasons(ctx, requestedBy, preview.Targets)
+	scope, err := e.scopeReasons(ctx, requestedBy, scopeTargets(action))
 	if err != nil {
 		return Preview{}, err
 	}

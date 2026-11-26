@@ -130,7 +130,7 @@ func (e *Engine) begin(ctx context.Context, stored storedChange, startedBy int64
 	}
 	// The scopes may have changed since the preview: a reason it did not show
 	// was not approved.
-	scope, err := e.scopeReasons(ctx, stored.report.RequestedBy, action.Targets())
+	scope, err := e.scopeReasons(ctx, stored.report.RequestedBy, scopeTargets(action))
 	if err != nil {
 		return nil, err
 	}

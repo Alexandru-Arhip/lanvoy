@@ -139,8 +139,21 @@ func machine(m machines.Machine) Machine {
 		ConnectedAt: m.ConnectedAt, ReadAt: m.ReadAt,
 		HostName: m.HostName, Distribution: m.Distribution, Version: m.Version, Kernel: m.Kernel,
 		StartedAt: m.StartedAt, TimeZone: m.TimeZone, Products: products(m.Products), ApprovalForEveryChange: m.ApprovalForEveryChange,
-		Reachable: m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
+		LocalUsers: localUsers(m.Users),
+		Reachable:  m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
 	}
+}
+
+func localUsers(list []machines.LocalUser) []LocalUser {
+	out := make([]LocalUser, len(list))
+	for i, u := range list {
+		keys := u.Keys
+		if keys == nil {
+			keys = []string{}
+		}
+		out[i] = LocalUser{Name: u.Name, Comment: u.Comment, Lanvoy: u.Lanvoy, Expired: u.Expired, Keys: keys}
+	}
+	return out
 }
 
 func products(list []machines.Product) []Product {

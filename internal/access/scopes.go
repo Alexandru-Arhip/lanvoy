@@ -274,11 +274,25 @@ func (a *scopeChange) Targets() []string {
 // Access: a change to scopes.
 func (a *scopeChange) Access() bool { return true }
 
-func (a *scopeChange) Steps(context.Context) ([]changes.Step, error) {
+func (a *scopeChange) Steps(ctx context.Context) ([]changes.Step, error) {
 	if a.level == a.previous {
 		return nil, fmt.Errorf("%s holds that scope on %s already", a.person.Name, a.hostName)
 	}
-	return []changes.Step{&scopeStep{a: a}}, nil
+	steps := []changes.Step{&scopeStep{a: a}}
+	// A person has an account on the machines their whole or guests scopes
+	// cover: one comes with the scope, and goes, locked, with it.
+	before, after := hasAccount(a.previous), hasAccount(a.level)
+	if before == after {
+		return steps, nil
+	}
+	more, err := a.s.accountSteps(ctx, a.person, after, nil, []int64{a.machine})
+	return append(steps, more...), err
+}
+
+// hasAccount reports whether a scope at level gives an account on the
+// machine.
+func hasAccount(level ScopeLevel) bool {
+	return level == Whole || level == Guests
 }
 
 // Undo gives back the scope as it was.
