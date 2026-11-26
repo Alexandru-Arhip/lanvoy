@@ -27,6 +27,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
+	terminals "github.com/Alexandru-Arhip/lanvoy/internal/terminal"
 	"github.com/Alexandru-Arhip/lanvoy/internal/updates"
 	"github.com/Alexandru-Arhip/lanvoy/internal/webui"
 	"github.com/Alexandru-Arhip/lanvoy/web"
@@ -84,6 +85,9 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	fl := flags.New(pool)
 	mach.UseFlags(fl)
 	acc.UseMachines(mach)
+	term := terminals.New(pool, box, mach, acc)
+	mach.UseTerminalAuthority(term.AuthorityKey)
+	acc.OnAccessLost(term.CloseFor)
 	fl.OnChange(func() { broker.Publish(events.Event{Kind: events.Flag}) })
 	backup := backups.New(pool, box, fl, backups.Options{Dump: pgDump(url), Settings: settingsFile, Version: version})
 	backup.OnChange(func() { broker.Publish(events.Event{Kind: events.Backup}) })
@@ -94,6 +98,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	maps.Copy(kinds, backup.Kinds())
 	maps.Copy(kinds, upd.Kinds())
 	maps.Copy(kinds, acc.Kinds())
+	maps.Copy(kinds, term.Kinds())
 	engine := changes.New(pool, acc, kinds)
 	upd.UseEngine(engine)
 	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })
@@ -114,7 +119,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	background, stop := context.WithCancel(context.WithoutCancel(ctx))
 	defer stop()
 	apiServer := api.New(api.Options{
-		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd,
+		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term,
 		Engine: engine, Events: broker, Background: background,
 	})
 	routes := http.NewServeMux()
@@ -145,6 +150,9 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 		cancel()
 	}
 	stop()
+	// Open terminals hold their WebSockets past the server's shutdown; they
+	// close, and their sessions are recorded as closed.
+	term.CloseAll()
 	apiServer.Wait()
 	wg.Wait()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {

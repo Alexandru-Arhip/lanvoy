@@ -23,6 +23,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/terminal"
 	"github.com/Alexandru-Arhip/lanvoy/internal/updates"
 )
 
@@ -54,7 +55,10 @@ type Options struct {
 
 	// Updates keeps the Lanvoy machine up to date.
 	Updates *updates.Service
-	Events  *events.Broker
+
+	// Terminal opens terminals on machines.
+	Terminal *terminal.Service
+	Events   *events.Broker
 
 	// Background bounds the changes the API starts: they run past the
 	// request that started them, until Lanvoy stops.
@@ -89,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	HandlerWithOptions(strict, StdHTTPServerOptions{BaseURL: BasePath, BaseRouter: mux, ErrorHandlerFunc: badRequest})
 	mux.HandleFunc("GET "+BasePath+"/events", s.events)
+	mux.HandleFunc("GET "+BasePath+"/machines/{machine}/terminal", s.terminalSocket)
 	return guard(s.withSession(mux))
 }
 

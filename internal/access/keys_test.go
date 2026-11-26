@@ -156,3 +156,30 @@ func TestScopesKeysAndDisablingKeepAccountsOnMachines(t *testing.T) {
 		t.Errorf("the disable change's steps are %+v, want the lock after the disable", disabled.Steps)
 	}
 }
+
+func TestLosingAMachineOrBeingDisabledTellsTheTerminals(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	ctx := t.Context()
+	var lost []string
+	var mu sync.Mutex
+	p.svc.OnAccessLost(func(person, machine int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		lost = append(lost, fmt.Sprintf("%d:%d", person, machine))
+	})
+	lab1 := p.addMachine(t, "lab-1")
+	p.give(t, p.grace, lab1, Whole)
+	ada := p.create(t, "Ada Example", "ada", Engineer)
+	p.setUp(t, ada, "a password long enough")
+	params, _ := p.svc.GiveScopeParametersFor(ctx, ada.ID, lab1, Whole)
+	p.run(t, GiveScopeKind, params)
+	narrow, _ := p.svc.GiveScopeParametersFor(ctx, ada.ID, lab1, Workloads)
+	p.run(t, GiveScopeKind, narrow)
+	p.run(t, DisableAccountKind, PersonParameters{Person: ada.ID})
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{fmt.Sprintf("%d:%d", ada.ID, lab1), fmt.Sprintf("%d:0", ada.ID)}; !slices.Equal(lost, want) {
+		t.Errorf("the terminals heard %q, want %q", lost, want)
+	}
+}

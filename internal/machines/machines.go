@@ -58,6 +58,9 @@ type Service struct {
 	notified func(machineID int64)
 	// flags raises what a machine owes; nil leaves it unflagged.
 	flags *flags.Service
+	// terminalAuthority returns the public key of the authority adopted
+	// machines trust for terminals; nil skips it.
+	terminalAuthority func(context.Context) (string, error)
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it

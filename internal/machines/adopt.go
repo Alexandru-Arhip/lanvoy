@@ -73,10 +73,12 @@ func (a *adopt) Steps(ctx context.Context) ([]changes.Step, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s cannot be adopted: %w", m.HostName, err)
 	}
-	steps := []changes.Step{
-		&emergencyStep{s: a.s, m: m, keys: keys},
-		&adoptedStep{s: a.s, m: m, release: r},
+	steps := []changes.Step{&emergencyStep{s: a.s, m: m, keys: keys}}
+	trust, err := a.s.trustSteps(ctx, m)
+	if err != nil {
+		return nil, err
 	}
+	steps = append(append(steps, trust...), &adoptedStep{s: a.s, m: m, release: r})
 	// The people whose scopes cover the machine get their accounts on it,
 	// now that Lanvoy operates its system.
 	accounts, err := a.s.coveringAccounts(ctx, m.ID)

@@ -58,6 +58,7 @@ func (e AccountState) Valid() bool {
 // Defines values for EntryKind.
 const (
 	EntryKindAccessChange    EntryKind = "access change"
+	EntryKindAccountCaughtUp EntryKind = "account caught up"
 	EntryKindAccountCreated  EntryKind = "account created"
 	EntryKindAccountSetUp    EntryKind = "account set up"
 	EntryKindApproval        EntryKind = "approval"
@@ -71,6 +72,7 @@ const (
 	EntryKindSelfApproval    EntryKind = "self-approval"
 	EntryKindSetupCode       EntryKind = "setup code"
 	EntryKindSignInLock      EntryKind = "sign-in lock"
+	EntryKindTerminalSession EntryKind = "terminal session"
 	EntryKindUpdate          EntryKind = "update"
 )
 
@@ -78,6 +80,8 @@ const (
 func (e EntryKind) Valid() bool {
 	switch e {
 	case EntryKindAccessChange:
+		return true
+	case EntryKindAccountCaughtUp:
 		return true
 	case EntryKindAccountCreated:
 		return true
@@ -104,6 +108,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindSetupCode:
 		return true
 	case EntryKindSignInLock:
+		return true
+	case EntryKindTerminalSession:
 		return true
 	case EntryKindUpdate:
 		return true
@@ -343,6 +349,27 @@ func (e StepReportResult) Valid() bool {
 	case StepReportResultRunning:
 		return true
 	case StepReportResultSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TerminalCheckState.
+const (
+	Allowed    TerminalCheckState = "allowed"
+	NeedsGrant TerminalCheckState = "needs grant"
+	NotAllowed TerminalCheckState = "not allowed"
+)
+
+// Valid indicates whether the value is a known member of the TerminalCheckState enum.
+func (e TerminalCheckState) Valid() bool {
+	switch e {
+	case Allowed:
+		return true
+	case NeedsGrant:
+		return true
+	case NotAllowed:
 		return true
 	default:
 		return false
@@ -879,6 +906,15 @@ type StepReport struct {
 // StepReportResult defines model for StepReport.Result.
 type StepReportResult string
 
+// TerminalCheck defines model for TerminalCheck.
+type TerminalCheck struct {
+	Reason string             `json:"reason"`
+	State  TerminalCheckState `json:"state"`
+}
+
+// TerminalCheckState defines model for TerminalCheck.State.
+type TerminalCheckState string
+
 // TimeZoneRequest defines model for TimeZoneRequest.
 type TimeZoneRequest struct {
 	// Zone Example: Europe/Bucharest
@@ -1105,6 +1141,12 @@ type ServerInterface interface {
 	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
 	// (POST /machines/{machine}/approval)
 	PreviewApprovalForEveryChange(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// CheckTerminal Whether one may open a terminal on the machine now
+	// (GET /machines/{machine}/terminal/check)
+	CheckTerminal(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewTerminalGrant Preview a grant to open one terminal on a machine where every change needs approval
+	// (POST /machines/{machine}/terminal/grant)
+	PreviewTerminalGrant(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// PreviewTimeZone Preview changing a machine's time zone
 	// (POST /machines/{machine}/time-zone)
 	PreviewTimeZone(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -1636,6 +1678,58 @@ func (siw *ServerInterfaceWrapper) PreviewApprovalForEveryChange(w http.Response
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewApprovalForEveryChange(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckTerminal operation middleware
+func (siw *ServerInterfaceWrapper) CheckTerminal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckTerminal(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewTerminalGrant operation middleware
+func (siw *ServerInterfaceWrapper) PreviewTerminalGrant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewTerminalGrant(w, r, machine)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2216,6 +2310,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}", wrapper.GetMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/adopt", wrapper.PreviewAdopt)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/approval", wrapper.PreviewApprovalForEveryChange)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/terminal/check", wrapper.CheckTerminal)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/terminal/grant", wrapper.PreviewTerminalGrant)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/time-zone", wrapper.PreviewTimeZone)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
@@ -3384,6 +3480,120 @@ func (response PreviewApprovalForEveryChange404JSONResponse) VisitPreviewApprova
 type PreviewApprovalForEveryChange422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewApprovalForEveryChange422JSONResponse) VisitPreviewApprovalForEveryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckTerminalRequestObject struct {
+	Machine MachineID `json:"machine"`
+}
+
+type CheckTerminalResponseObject interface {
+	VisitCheckTerminalResponse(w http.ResponseWriter) error
+}
+
+type CheckTerminal200JSONResponse TerminalCheck
+
+func (response CheckTerminal200JSONResponse) VisitCheckTerminalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckTerminal401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CheckTerminal401JSONResponse) VisitCheckTerminalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckTerminal404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CheckTerminal404JSONResponse) VisitCheckTerminalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTerminalGrantRequestObject struct {
+	Machine MachineID `json:"machine"`
+}
+
+type PreviewTerminalGrantResponseObject interface {
+	VisitPreviewTerminalGrantResponse(w http.ResponseWriter) error
+}
+
+type PreviewTerminalGrant201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewTerminalGrant201JSONResponse) VisitPreviewTerminalGrantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTerminalGrant401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewTerminalGrant401JSONResponse) VisitPreviewTerminalGrantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTerminalGrant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewTerminalGrant404JSONResponse) VisitPreviewTerminalGrantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTerminalGrant422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewTerminalGrant422JSONResponse) VisitPreviewTerminalGrantResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -5009,6 +5219,12 @@ type StrictServerInterface interface {
 	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
 	// (POST /machines/{machine}/approval)
 	PreviewApprovalForEveryChange(ctx context.Context, request PreviewApprovalForEveryChangeRequestObject) (PreviewApprovalForEveryChangeResponseObject, error)
+	// CheckTerminal Whether one may open a terminal on the machine now
+	// (GET /machines/{machine}/terminal/check)
+	CheckTerminal(ctx context.Context, request CheckTerminalRequestObject) (CheckTerminalResponseObject, error)
+	// PreviewTerminalGrant Preview a grant to open one terminal on a machine where every change needs approval
+	// (POST /machines/{machine}/terminal/grant)
+	PreviewTerminalGrant(ctx context.Context, request PreviewTerminalGrantRequestObject) (PreviewTerminalGrantResponseObject, error)
 	// PreviewTimeZone Preview changing a machine's time zone
 	// (POST /machines/{machine}/time-zone)
 	PreviewTimeZone(ctx context.Context, request PreviewTimeZoneRequestObject) (PreviewTimeZoneResponseObject, error)
@@ -5662,6 +5878,58 @@ func (sh *strictHandler) PreviewApprovalForEveryChange(w http.ResponseWriter, r 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewApprovalForEveryChangeResponseObject); ok {
 		if err := validResponse.VisitPreviewApprovalForEveryChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckTerminal operation middleware
+func (sh *strictHandler) CheckTerminal(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request CheckTerminalRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckTerminal(ctx, request.(CheckTerminalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckTerminal")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckTerminalResponseObject); ok {
+		if err := validResponse.VisitCheckTerminalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewTerminalGrant operation middleware
+func (sh *strictHandler) PreviewTerminalGrant(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewTerminalGrantRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewTerminalGrant(ctx, request.(PreviewTerminalGrantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewTerminalGrant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewTerminalGrantResponseObject); ok {
+		if err := validResponse.VisitPreviewTerminalGrantResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

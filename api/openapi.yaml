@@ -239,6 +239,72 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/terminal:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      operationId: terminal
+      tags: [websocket]
+      summary: A terminal on the machine, as a WebSocket
+      description: |
+        Upgrades to a WebSocket carrying a terminal, signed in as one's own
+        account on the machine through Lanvoy's certificate authority: binary
+        messages carry what is typed and what the terminal shows; a text
+        message {"cols": 80, "rows": 24} resizes it. It opens only on an
+        adopted machine one's whole or guests scope covers, where one's
+        account is in place; on a machine where every change needs approval,
+        it spends an approved grant. From the same origin only.
+      parameters:
+        - name: cols
+          in: query
+          schema:
+            type: integer
+        - name: rows
+          in: query
+          schema:
+            type: integer
+      responses:
+        "101":
+          description: Switching to the WebSocket.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: The machine needs a grant first.
+  /machines/{machine}/terminal/check:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      operationId: checkTerminal
+      summary: Whether one may open a terminal on the machine now
+      description: A browser's WebSocket cannot read why an upgrade was refused; the page asks here first.
+      responses:
+        "200":
+          description: Whether a terminal opens, needs a grant first, or may not open, and why.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TerminalCheck"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /machines/{machine}/terminal/grant:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewTerminalGrant
+      summary: Preview a grant to open one terminal on a machine where every change needs approval
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /machines/{machine}/time-zone:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -1421,6 +1487,15 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SSHKey"
+    TerminalCheck:
+      type: object
+      required: [state, reason]
+      properties:
+        state:
+          type: string
+          enum: [allowed, needs grant, not allowed]
+        reason:
+          type: string
     SSHKey:
       type: object
       required: [fingerprint, comment, addedAt]
@@ -1657,7 +1732,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery, backup, update, setup code, account set up]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session]
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.

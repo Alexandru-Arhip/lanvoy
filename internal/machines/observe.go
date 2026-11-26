@@ -101,12 +101,19 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 		var reachable, changing bool
 		var missed int
 		var held Facts
+		// The terminal session open on the machine, or closed since the
+		// last read, that an outside change was made during.
+		var during *int64
 		if err := tx.QueryRow(ctx, `
 			SELECT reachable, missed_reads, host_name, distribution, version, kernel, started_at, time_zone, boot_id, products,
-			       local_users, EXISTS (SELECT FROM engine.locks WHERE target = $2)
-			FROM live.machines WHERE id = $1 FOR UPDATE`, id, machineTarget(id)).Scan(
+			       local_users, EXISTS (SELECT FROM engine.locks WHERE target = $2),
+			       (SELECT s.id FROM history.terminal_sessions s
+			        LEFT JOIN history.terminal_session_ends e ON e.session_id = s.id
+			        WHERE s.machine_id = $1 AND (e.session_id IS NULL OR e.recorded_at >= m.read_at)
+			        ORDER BY s.id DESC LIMIT 1)
+			FROM live.machines m WHERE id = $1 FOR UPDATE`, id, machineTarget(id)).Scan(
 			&reachable, &missed, &held.HostName, &held.Distribution, &held.Version, &held.Kernel,
-			&held.StartedAt, &held.TimeZone, &held.BootID, &held.Products, &held.Users, &changing); err != nil {
+			&held.StartedAt, &held.TimeZone, &held.BootID, &held.Products, &held.Users, &changing, &during); err != nil {
 			return err
 		}
 
@@ -118,8 +125,8 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 			if !changing {
 				for _, d := range differences(held, facts) {
 					if _, err := tx.Exec(ctx, `
-						INSERT INTO history.outside_changes (machine_id, fact, before, after)
-						VALUES ($1, $2, $3, $4)`, id, d.fact, d.before, d.after); err != nil {
+						INSERT INTO history.outside_changes (machine_id, fact, before, after, during_session)
+						VALUES ($1, $2, $3, $4, $5)`, id, d.fact, d.before, d.after, during); err != nil {
 						return err
 					}
 				}

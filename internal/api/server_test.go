@@ -27,6 +27,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
+	"github.com/Alexandru-Arhip/lanvoy/internal/terminal"
 	"github.com/Alexandru-Arhip/lanvoy/internal/totp"
 	"github.com/Alexandru-Arhip/lanvoy/internal/updates"
 )
@@ -100,6 +101,9 @@ func newFixture(t *testing.T) *fixture {
 	fl := flags.New(db.Core)
 	mach.UseFlags(fl)
 	acc.UseMachines(mach)
+	term := terminal.New(db.Core, box, mach, acc)
+	mach.UseTerminalAuthority(term.AuthorityKey)
+	acc.OnAccessLost(term.CloseFor)
 	backup := backups.New(db.Core, box, fl, backups.Options{Dump: func(_ context.Context, w io.Writer) error {
 		_, err := io.WriteString(w, "PGDMP the record")
 		return err
@@ -113,6 +117,7 @@ func newFixture(t *testing.T) *fixture {
 	maps.Copy(kinds, backup.Kinds())
 	maps.Copy(kinds, upd.Kinds())
 	maps.Copy(kinds, acc.Kinds())
+	maps.Copy(kinds, term.Kinds())
 	kinds[slowKind] = slowAction(release)
 	engine := changes.New(db.Core, acc, kinds)
 	upd.UseEngine(engine)
@@ -121,7 +126,7 @@ func newFixture(t *testing.T) *fixture {
 
 	f := &fixture{clock: c, release: release, stop: stop, db: db, secret: secret}
 	f.server = New(Options{
-		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd,
+		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term,
 		Engine: engine, Events: broker, Background: background,
 	})
 	f.https = httptest.NewTLSServer(f.server.Handler())

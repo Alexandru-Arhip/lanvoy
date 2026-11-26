@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"time"
@@ -28,10 +29,11 @@ var (
 )
 
 // Auth is how to sign in: a password, a private key in OpenSSH or PEM form,
-// or both.
+// or both. With a Certificate, the private key signs in through it.
 type Auth struct {
-	Password   string
-	PrivateKey []byte
+	Password    string
+	PrivateKey  []byte
+	Certificate *ssh.Certificate
 }
 
 // Dialer signs in to machines.
@@ -52,6 +54,23 @@ type Machine interface {
 	// HostKey returns the host key the machine showed.
 	HostKey() ssh.PublicKey
 
+	// Shell opens the account's login shell on a terminal of cols by rows,
+	// as a person at a keyboard would.
+	Shell(ctx context.Context, cols, rows int) (Shell, error)
+
+	Close() error
+}
+
+// Shell is a login shell on a terminal.
+type Shell interface {
+	// Input is what is typed; Output is what the terminal shows, its
+	// standard error merged in.
+	Input() io.WriteCloser
+	Output() io.Reader
+	// Resize tells the shell the terminal's new size.
+	Resize(cols, rows int) error
+	// Wait returns once the shell ends.
+	Wait() error
 	Close() error
 }
 
@@ -125,6 +144,11 @@ func authMethods(auth Auth) ([]ssh.AuthMethod, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read the private key: %w", err)
 		}
+		if auth.Certificate != nil {
+			if signer, err = ssh.NewCertSigner(auth.Certificate, signer); err != nil {
+				return nil, fmt.Errorf("use the certificate: %w", err)
+			}
+		}
 		methods = append(methods, ssh.PublicKeys(signer))
 	}
 	if auth.Password != "" {
@@ -171,6 +195,67 @@ func (m *machine) Run(ctx context.Context, script string, stdin []byte) ([]byte,
 
 func (m *machine) HostKey() ssh.PublicKey {
 	return m.hostKey
+}
+
+func (m *machine) Shell(ctx context.Context, cols, rows int) (Shell, error) {
+	session, err := m.client.NewSession()
+	if err != nil {
+		return nil, fmt.Errorf("open a session: %w", err)
+	}
+	modes := ssh.TerminalModes{ssh.ECHO: 1, ssh.TTY_OP_ISPEED: 38400, ssh.TTY_OP_OSPEED: 38400}
+	if err := session.RequestPty("xterm-256color", rows, cols, modes); err != nil {
+		_ = session.Close()
+		return nil, fmt.Errorf("ask for a terminal: %w", err)
+	}
+	input, err := session.StdinPipe()
+	if err != nil {
+		_ = session.Close()
+		return nil, err
+	}
+	output, writer := io.Pipe()
+	session.Stdout, session.Stderr = writer, writer
+	if err := session.Shell(); err != nil {
+		_ = session.Close()
+		return nil, fmt.Errorf("start the shell: %w", err)
+	}
+	s := &shell{session: session, input: input, output: output, writer: writer, done: make(chan struct{})}
+	// When the shell ends, what it showed ends too.
+	go func() {
+		s.err = session.Wait()
+		_ = writer.CloseWithError(io.EOF)
+		close(s.done)
+	}()
+	stop := context.AfterFunc(ctx, func() { _ = s.Close() })
+	s.stop = stop
+	return s, nil
+}
+
+type shell struct {
+	session *ssh.Session
+	input   io.WriteCloser
+	output  *io.PipeReader
+	writer  *io.PipeWriter
+	stop    func() bool
+	done    chan struct{}
+	err     error
+}
+
+func (s *shell) Input() io.WriteCloser { return s.input }
+func (s *shell) Output() io.Reader     { return s.output }
+
+func (s *shell) Resize(cols, rows int) error {
+	return s.session.WindowChange(rows, cols)
+}
+
+func (s *shell) Wait() error {
+	<-s.done
+	return s.err
+}
+
+func (s *shell) Close() error {
+	s.stop()
+	_ = s.writer.CloseWithError(io.EOF)
+	return s.session.Close()
 }
 
 func (m *machine) Close() error {

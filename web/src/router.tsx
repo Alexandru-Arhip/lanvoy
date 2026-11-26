@@ -2,6 +2,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   Outlet,
 } from "@tanstack/react-router";
 
@@ -105,6 +106,17 @@ const certificateRoute = createRoute({
   component: Certificate,
 });
 
+export const terminalRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/machines/$machine/terminal",
+  params: {
+    parse: (p) => ({ machine: id.parse(p.machine) }),
+    stringify: (p) => ({ machine: id.stringify(p.machine) }),
+  },
+  // xterm.js weighs as much as the rest; only this page loads it.
+  component: lazyRouteComponent(() => import("./views/Terminal"), "Terminal"),
+});
+
 export const changeRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/changes/$change",
@@ -157,6 +169,7 @@ export const routeTree = rootRoute.addChildren([
     updatesRoute,
     peopleRoute,
     profileRoute,
+    terminalRoute,
     changeRoute,
     historyRoute,
   ]),

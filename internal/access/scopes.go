@@ -325,6 +325,9 @@ func (s *scopeStep) Done(ctx context.Context) (bool, error) {
 }
 
 func (s *scopeStep) Do(ctx context.Context) error {
+	if hasAccount(s.a.previous) && !hasAccount(s.a.level) {
+		defer s.a.s.lost(s.a.person.ID, s.a.machine)
+	}
 	if s.a.level == "" {
 		_, err := s.a.s.db.Exec(ctx, "DELETE FROM accounts.scopes WHERE person_id = $1 AND machine_id = $2", s.a.person.ID, s.a.machine)
 		return err

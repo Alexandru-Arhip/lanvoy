@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 
 import { $api, message } from "../api/client";
@@ -130,6 +130,14 @@ export function Machine() {
             ))}
           </tbody>
         </table>
+      )}
+
+      {m.state !== "observed" && (
+        <p>
+          <Link to="/machines/$machine/terminal" params={{ machine: id }}>
+            Open a terminal
+          </Link>
+        </p>
       )}
 
       {m.state === "observed" ? (

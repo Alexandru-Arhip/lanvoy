@@ -1,0 +1,160 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/terminal"
+)
+
+// terminalSize bounds what a browser may ask for.
+func terminalSize(text string, fallback, most int) int {
+	n, err := strconv.Atoi(text)
+	if err != nil || n < 1 {
+		return fallback
+	}
+	return min(n, most)
+}
+
+// terminalSocket upgrades to a WebSocket carrying a terminal on a machine,
+// once the person may open one there. It closes when either end does, when
+// the session ends, or when the person loses access.
+func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
+	who, _ := r.Context().Value(sessionKey).(access.Session)
+	token, _ := r.Context().Value(tokenKey).(string)
+	machine, err := strconv.ParseInt(r.PathValue("machine"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "no such machine")
+		return
+	}
+	// Checked before the upgrade, so the page can tell why.
+	if _, _, err := s.Terminal.Allowed(r.Context(), who.PersonID, machine); err != nil {
+		switch {
+		case errors.Is(err, terminal.ErrNeedsGrant):
+			writeError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, terminal.ErrNotAllowed):
+			writeError(w, http.StatusForbidden, err.Error())
+		default:
+			writeError(w, http.StatusNotFound, err.Error())
+		}
+		return
+	}
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return // Accept has answered.
+	}
+	defer func() { _ = conn.CloseNow() }()
+	ctx, stop := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer stop()
+	go func() {
+		<-s.Background.Done()
+		stop()
+	}()
+
+	cols := terminalSize(r.URL.Query().Get("cols"), 80, 500)
+	rows := terminalSize(r.URL.Query().Get("rows"), 24, 200)
+	session, err := s.Terminal.Open(ctx, who.PersonID, machine, cols, rows)
+	if err != nil {
+		_ = conn.Close(websocket.StatusPolicyViolation, truncate(err.Error()))
+		return
+	}
+	defer session.Close()
+
+	// What the terminal shows goes to the page.
+	go func() {
+		defer stop()
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := session.Shell().Output().Read(buf)
+			if n > 0 {
+				writeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				werr := conn.Write(writeCtx, websocket.MessageBinary, buf[:n])
+				cancel()
+				if werr != nil {
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	// What is typed goes to the shell; a text message resizes it.
+	go func() {
+		defer stop()
+		for {
+			kind, data, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			if kind == websocket.MessageText {
+				var size struct{ Cols, Rows int }
+				if json.Unmarshal(data, &size) == nil && size.Cols > 0 && size.Rows > 0 {
+					_ = session.Shell().Resize(min(size.Cols, 500), min(size.Rows, 200))
+				}
+				continue
+			}
+			if _, err := session.Shell().Input().Write(data); err != nil {
+				return
+			}
+		}
+	}()
+
+	check := time.NewTicker(sessionCheck)
+	defer check.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close(websocket.StatusNormalClosure, "the terminal closed")
+			return
+		case <-session.Closed():
+			_ = conn.Close(websocket.StatusNormalClosure, "the terminal closed")
+			return
+		case <-check.C:
+			if lasts, err := s.Access.SessionLasts(ctx, token); err != nil || !lasts {
+				_ = conn.Close(websocket.StatusPolicyViolation, "the session has ended; sign in again")
+				return
+			}
+		}
+	}
+}
+
+// truncate keeps a close reason within what a WebSocket close frame holds.
+func truncate(reason string) string {
+	if len(reason) > 120 {
+		return reason[:120]
+	}
+	return reason
+}
+
+// PreviewTerminalGrant previews a grant to open one terminal on a machine
+// where every change needs approval.
+func (s *Server) PreviewTerminalGrant(ctx context.Context, req PreviewTerminalGrantRequestObject) (PreviewTerminalGrantResponseObject, error) {
+	p, err := s.preview(ctx, terminal.GrantKind, terminal.GrantParameters{Person: session(ctx).PersonID, Machine: req.Machine})
+	if err != nil {
+		return nil, err
+	}
+	return PreviewTerminalGrant201JSONResponse{p}, nil
+}
+
+// CheckTerminal says whether the signed-in person may open a terminal on a
+// machine now, needs a grant first, or may not, and why.
+func (s *Server) CheckTerminal(ctx context.Context, req CheckTerminalRequestObject) (CheckTerminalResponseObject, error) {
+	_, _, err := s.Terminal.Allowed(ctx, session(ctx).PersonID, req.Machine)
+	switch {
+	case err == nil:
+		return CheckTerminal200JSONResponse{State: Allowed, Reason: ""}, nil
+	case errors.Is(err, terminal.ErrNeedsGrant):
+		return CheckTerminal200JSONResponse{State: NeedsGrant, Reason: err.Error()}, nil
+	case errors.Is(err, terminal.ErrNotAllowed):
+		return CheckTerminal200JSONResponse{State: NotAllowed, Reason: err.Error()}, nil
+	}
+	return nil, fail(http.StatusNotFound, err)
+}

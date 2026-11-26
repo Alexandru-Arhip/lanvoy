@@ -700,3 +700,73 @@ describe("one's SSH keys", () => {
     });
   });
 });
+
+describe("the terminal", () => {
+  test("a machine where every change needs approval asks for a grant first", async () => {
+    const requests = renderApp("/machines/3/terminal", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/3",
+        status: 200,
+        body: { id: 3, hostName: "lab-1" },
+      },
+      {
+        method: "GET",
+        path: "/machines/3/terminal/check",
+        status: 200,
+        body: {
+          state: "needs grant",
+          reason:
+            "every change on this machine needs approval: ask for a terminal first",
+        },
+      },
+      {
+        method: "POST",
+        path: "/machines/3/terminal/grant",
+        status: 201,
+        body: { ...report, change: 15 },
+      },
+      { method: "GET", path: "/changes/15", status: 200, body: report },
+    ]);
+    expect((await screen.findByTestId("terminal-state")).textContent).toContain(
+      "ask for a terminal first",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ask for a terminal" }));
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) =>
+            r.method === "POST" &&
+            r.path === "/api/v1/machines/3/terminal/grant",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test("a terminal that may not open says why", async () => {
+    renderApp("/machines/3/terminal", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/3",
+        status: 200,
+        body: { id: 3, hostName: "lab-1" },
+      },
+      {
+        method: "GET",
+        path: "/machines/3/terminal/check",
+        status: 200,
+        body: {
+          state: "not allowed",
+          reason:
+            "no terminal may open there: your scopes do not cover the whole of lab-1 or its guests",
+        },
+      },
+    ]);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "your scopes do not cover",
+    );
+    expect(screen.queryByTestId("terminal")).toBeNull();
+  });
+});
