@@ -1,0 +1,4 @@
+// apt trusts no key for every source: Lanvoy's repository names its own key,
+// and no other source exists. Debian's keyring, which apt depends on, stays
+// on disk but grants nothing.
+Dir::Etc::TrustedParts "/etc/apt/trusted-by-nothing.gpg.d/";

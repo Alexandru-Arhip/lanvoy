@@ -39,12 +39,15 @@ const (
 	// serialPort is where lab/image.xml puts the machine's first serial port.
 	serialPort = "127.0.0.1:4555"
 
-	// rootPartition is the GPT type of an x86-64 root partition.
+	// rootPartition is the GPT type of an x86-64 root partition, and
+	// espPartition that of an EFI system partition.
 	rootPartition = "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709"
+	espPartition  = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 )
 
 // TestLabImage boots the Lanvoy machine image as a company would, sets it up
-// through its serial console, signs in over HTTPS, backs it up, checks that
+// through its serial console, signs in over HTTPS, backs it up, updates it,
+// checks that
 // only HTTPS listens and that no login prompt appears, restarts it, checks
 // that its first boot filled the disk, restores the backup onto a new machine,
 // and boots it again without a TPM.
@@ -62,17 +65,26 @@ func TestLabImage(t *testing.T) {
 	if got := root.list(t, "/etc/apt/sources.list.d"); !slices.Equal(got, []string{"lanvoy.sources"}) {
 		t.Errorf("the image's apt sources are %v, want Lanvoy's alone", got)
 	}
-	if got := root.list(t, "/usr/share/keyrings"); !slices.Equal(got, []string{"lanvoy-archive-keyring.pgp"}) {
-		t.Errorf("the image's keyrings are %v, want Lanvoy's alone", got)
+	if got := root.list(t, "/usr/share/keyrings"); !slices.Contains(got, "lanvoy-archive-keyring.pgp") {
+		t.Errorf("the image's keyrings are %v, want Lanvoy's among them", got)
 	}
-	if got := root.list(t, "/etc/apt"); slices.Contains(got, "sources.list") || slices.Contains(got, "trusted.gpg") || slices.Contains(got, "trusted.gpg.d") {
+	if got := root.list(t, "/etc/apt"); slices.Contains(got, "sources.list") || slices.Contains(got, "trusted.gpg") {
 		t.Errorf("/etc/apt holds %v, want no other sources or trusted keys", got)
+	}
+	// Debian's keyring, which apt depends on, grants nothing: apt's global
+	// trust is an empty folder.
+	if trust := root.read(t, "/etc/apt/apt.conf.d/50lanvoy-trust"); !strings.Contains(trust, `Dir::Etc::TrustedParts "/etc/apt/trusted-by-nothing.gpg.d/";`) {
+		t.Errorf("apt's trust reads:\n%s", trust)
+	}
+	if got := root.list(t, "/etc/apt/trusted-by-nothing.gpg.d"); len(got) != 0 {
+		t.Errorf("apt's global trust holds %v, want nothing", got)
 	}
 	if sources := root.read(t, "/etc/apt/sources.list.d/lanvoy.sources"); !strings.Contains(sources, "URIs: http://192.168.150.1:8080/") ||
 		!strings.Contains(sources, "Signed-By: /usr/share/keyrings/lanvoy-archive-keyring.pgp") {
 		t.Errorf("the image's source reads:\n%s", sources)
 	}
 
+	repo := startRepository(t)
 	d := labtest.NewDomain(t, "lanvoy-lab-image")
 	console := boot(t, d)
 
@@ -113,6 +125,8 @@ func TestLabImage(t *testing.T) {
 		t.Errorf("the flags after a backup are %+v, want none", list)
 	}
 
+	testUpdates(t, repo, grace, console)
+
 	// Only HTTPS listens.
 	if open := openPorts(t, address); !slices.Equal(open, []int{443}) {
 		t.Errorf("the open TCP ports are %v, want 443 alone", open)
@@ -130,8 +144,14 @@ func TestLabImage(t *testing.T) {
 
 	// The first boot grew the root partition to fill the 8 GB disk.
 	d.Stop()
-	if partition, fileSystem := rootSizes(t, d); partition < 7<<30 || fileSystem < 7<<30 {
-		t.Errorf("the root partition holds %d bytes and its file system %d, want both nearly all of the 8 GB disk", partition, fileSystem)
+	found := readDisk(t, d)
+	if found.partition < 7<<30 || found.fileSystem < 7<<30 {
+		t.Errorf("the root partition holds %d bytes and its file system %d, want both nearly all of the 8 GB disk", found.partition, found.fileSystem)
+	}
+	// The fix kept what it wrote to the EFI system partition, as a kernel
+	// would; undoing the broken one removed what it wrote.
+	if !slices.Contains(found.bootFiles, "lanvoy-update-0.1.1") || slices.Contains(found.bootFiles, "lanvoy-update-0.1.2") {
+		t.Errorf("the EFI system partition holds %v, want the fix's file and not the broken one's", found.bootFiles)
 	}
 
 	// A new machine, from the image and with a new TPM, restored from the
@@ -406,17 +426,26 @@ func openPorts(t *testing.T, host string) []int {
 	return open
 }
 
-// rootSizes returns the size of the root partition on the machine's disk,
-// and of the Btrfs file system in it, read from a copy of the disk.
-func rootSizes(t *testing.T, d *labtest.Domain) (int64, int64) {
+// disk is what a copy of the machine's disk shows.
+type disk struct {
+	// partition is the root partition's size, and fileSystem that of the
+	// Btrfs file system in it.
+	partition, fileSystem int64
+	// bootFiles names what the top of the EFI system partition holds.
+	bootFiles []string
+}
+
+// readDisk reads the root partition and the EFI system partition from a copy
+// of the machine's disk.
+func readDisk(t *testing.T, d *labtest.Domain) disk {
 	t.Helper()
 	dir := t.TempDir()
-	disk, raw := filepath.Join(dir, "disk.qcow2"), filepath.Join(dir, "disk.raw")
-	d.Virsh("vol-download", "--pool", "lanvoy-lab", d.Name+".qcow2", disk)
-	if out, err := exec.CommandContext(t.Context(), "qemu-img", "convert", "-f", "qcow2", "-O", "raw", disk, raw).CombinedOutput(); err != nil {
+	qcow2, raw := filepath.Join(dir, "disk.qcow2"), filepath.Join(dir, "disk.raw")
+	d.Virsh("vol-download", "--pool", "lanvoy-lab", d.Name+".qcow2", qcow2)
+	if out, err := exec.CommandContext(t.Context(), "qemu-img", "convert", "-f", "qcow2", "-O", "raw", qcow2, raw).CombinedOutput(); err != nil {
 		t.Fatalf("convert the disk: %v %s", err, out)
 	}
-	_ = os.Remove(disk)
+	_ = os.Remove(qcow2)
 	out, err := exec.CommandContext(t.Context(), "sfdisk", "--json", raw).Output()
 	if err != nil {
 		t.Fatalf("read the partition table: %v", err)
@@ -433,27 +462,41 @@ func rootSizes(t *testing.T, d *labtest.Domain) (int64, int64) {
 	if err := json.Unmarshal(out, &table); err != nil {
 		t.Fatalf("read the partition table: %v", err)
 	}
+	var found disk
+	sector := table.PartitionTable.SectorSize
 	for _, p := range table.PartitionTable.Partitions {
-		if !strings.EqualFold(p.Type, rootPartition) {
-			continue
+		switch {
+		case strings.EqualFold(p.Type, rootPartition):
+			// Btrfs keeps its superblock 64 KiB into the partition: its magic
+			// at 0x40, the file system's size in bytes at 0x70.
+			f, err := os.Open(raw)
+			if err != nil {
+				t.Fatalf("open the disk: %v", err)
+			}
+			super := make([]byte, 4096)
+			_, err = f.ReadAt(super, p.Start*sector+0x10000)
+			_ = f.Close()
+			if err != nil {
+				t.Fatalf("read the superblock: %v", err)
+			}
+			if string(super[0x40:0x48]) != "_BHRfS_M" {
+				t.Fatal("the root partition holds no Btrfs file system")
+			}
+			found.partition = p.Size * sector
+			found.fileSystem = int64(binary.LittleEndian.Uint64(super[0x70:0x78])) //nolint:gosec // A file system's size fits.
+		case strings.EqualFold(p.Type, espPartition):
+			out, err := exec.CommandContext(t.Context(), "docker", "run", "--rm", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+				"--volume", dir+":/work:ro", "lanvoy-image-tools", "mdir", "-b", "-i", fmt.Sprintf("/work/disk.raw@@%d", p.Start*sector), "::/").CombinedOutput()
+			if err != nil {
+				t.Fatalf("list the EFI system partition: %v %s", err, out)
+			}
+			for _, line := range strings.Fields(string(out)) {
+				found.bootFiles = append(found.bootFiles, strings.TrimSuffix(strings.TrimPrefix(line, "::/"), "/"))
+			}
 		}
-		sector := table.PartitionTable.SectorSize
-		// Btrfs keeps its superblock 64 KiB into the partition: its magic at
-		// 0x40, the file system's size in bytes at 0x70.
-		f, err := os.Open(raw)
-		if err != nil {
-			t.Fatalf("open the disk: %v", err)
-		}
-		defer func() { _ = f.Close() }()
-		super := make([]byte, 4096)
-		if _, err := f.ReadAt(super, p.Start*sector+0x10000); err != nil {
-			t.Fatalf("read the superblock: %v", err)
-		}
-		if string(super[0x40:0x48]) != "_BHRfS_M" {
-			t.Fatal("the root partition holds no Btrfs file system")
-		}
-		return p.Size * sector, int64(binary.LittleEndian.Uint64(super[0x70:0x78])) //nolint:gosec // A file system's size fits.
 	}
-	t.Fatalf("the disk has no root partition: %s", out)
-	return 0, 0
+	if found.partition == 0 || found.bootFiles == nil {
+		t.Fatalf("the disk lacks a root or an EFI system partition: %s", out)
+	}
+	return found
 }

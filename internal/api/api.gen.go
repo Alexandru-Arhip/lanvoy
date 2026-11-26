@@ -30,6 +30,7 @@ const (
 	EntryKindRun             EntryKind = "run"
 	EntryKindSelfApproval    EntryKind = "self-approval"
 	EntryKindSignInLock      EntryKind = "sign-in lock"
+	EntryKindUpdate          EntryKind = "update"
 )
 
 // Valid indicates whether the value is a known member of the EntryKind enum.
@@ -58,6 +59,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindSelfApproval:
 		return true
 	case EntryKindSignInLock:
+		return true
+	case EntryKindUpdate:
 		return true
 	default:
 		return false
@@ -214,6 +217,96 @@ func (e StepReportResult) Valid() bool {
 	case StepReportResultRunning:
 		return true
 	case StepReportResultSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateKind.
+const (
+	UpdateKindFeature UpdateKind = "feature"
+	UpdateKindFix     UpdateKind = "fix"
+)
+
+// Valid indicates whether the value is a known member of the UpdateKind enum.
+func (e UpdateKind) Valid() bool {
+	switch e {
+	case UpdateKindFeature:
+		return true
+	case UpdateKindFix:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateOutcome.
+const (
+	UpdateOutcomeFailed    UpdateOutcome = "failed"
+	UpdateOutcomeRefused   UpdateOutcome = "refused"
+	UpdateOutcomeSucceeded UpdateOutcome = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the UpdateOutcome enum.
+func (e UpdateOutcome) Valid() bool {
+	switch e {
+	case UpdateOutcomeFailed:
+		return true
+	case UpdateOutcomeRefused:
+		return true
+	case UpdateOutcomeSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateWindowDays.
+const (
+	Friday    UpdateWindowDays = "friday"
+	Monday    UpdateWindowDays = "monday"
+	Saturday  UpdateWindowDays = "saturday"
+	Sunday    UpdateWindowDays = "sunday"
+	Thursday  UpdateWindowDays = "thursday"
+	Tuesday   UpdateWindowDays = "tuesday"
+	Wednesday UpdateWindowDays = "wednesday"
+)
+
+// Valid indicates whether the value is a known member of the UpdateWindowDays enum.
+func (e UpdateWindowDays) Valid() bool {
+	switch e {
+	case Friday:
+		return true
+	case Monday:
+		return true
+	case Saturday:
+		return true
+	case Sunday:
+		return true
+	case Thursday:
+		return true
+	case Tuesday:
+		return true
+	case Wednesday:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdatesKind.
+const (
+	UpdatesKindFeature UpdatesKind = "feature"
+	UpdatesKindFix     UpdatesKind = "fix"
+)
+
+// Valid indicates whether the value is a known member of the UpdatesKind enum.
+func (e UpdatesKind) Valid() bool {
+	switch e {
+	case UpdatesKindFeature:
+		return true
+	case UpdatesKindFix:
 		return true
 	default:
 		return false
@@ -508,6 +601,60 @@ type TimeZoneRequest struct {
 	Zone string `json:"zone"`
 }
 
+// Update defines model for Update.
+type Update struct {
+	At      time.Time     `json:"at"`
+	From    string        `json:"from"`
+	Kind    UpdateKind    `json:"kind"`
+	Outcome UpdateOutcome `json:"outcome"`
+	Reason  *string       `json:"reason,omitempty"`
+
+	// StartedBy Who applied it; absent for a fix installed within the window.
+	StartedBy *string `json:"startedBy,omitempty"`
+	To        string  `json:"to"`
+}
+
+// UpdateKind defines model for Update.Kind.
+type UpdateKind string
+
+// UpdateOutcome defines model for Update.Outcome.
+type UpdateOutcome string
+
+// UpdateWindow When fixes install themselves, for two hours from the hour given, in UTC.
+type UpdateWindow struct {
+	Days      []UpdateWindowDays `json:"days"`
+	StartHour int                `json:"startHour"`
+}
+
+// UpdateWindowDays defines model for UpdateWindow.Days.
+type UpdateWindowDays string
+
+// Updates defines model for Updates.
+type Updates struct {
+	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+
+	// Installed The version of Lanvoy installed, once Lanvoy has checked.
+	Installed string `json:"installed"`
+
+	// Kind What the newest version is, when it is newer than the one installed.
+	Kind   *UpdatesKind `json:"kind,omitempty"`
+	Newest *string      `json:"newest,omitempty"`
+
+	// Refused Why the repository was refused, if it was.
+	Refused *string `json:"refused,omitempty"`
+
+	// Unreachable Why the repository could not be reached, if it could not.
+	Unreachable *string  `json:"unreachable,omitempty"`
+	Updates     []Update `json:"updates"`
+	Updating    bool     `json:"updating"`
+
+	// Window When fixes install themselves, for two hours from the hour given, in UTC.
+	Window UpdateWindow `json:"window"`
+}
+
+// UpdatesKind What the newest version is, when it is newer than the one installed.
+type UpdatesKind string
+
 // ChangeID defines model for ChangeID.
 type ChangeID = int64
 
@@ -575,6 +722,9 @@ type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
 
 // SignInJSONRequestBody defines body for SignIn for application/json ContentType.
 type SignInJSONRequestBody = SignIn
+
+// PreviewUpdateWindowJSONRequestBody defines body for PreviewUpdateWindow for application/json ContentType.
+type PreviewUpdateWindowJSONRequestBody = UpdateWindow
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -650,6 +800,15 @@ type ServerInterface interface {
 	// DismissNotice Dismiss a notice
 	// (DELETE /session/notices/{notice})
 	DismissNotice(w http.ResponseWriter, r *http.Request, notice int64)
+	// GetUpdates The state of updates
+	// (GET /updates)
+	GetUpdates(w http.ResponseWriter, r *http.Request)
+	// CheckUpdates Check for updates now
+	// (POST /updates/check)
+	CheckUpdates(w http.ResponseWriter, r *http.Request)
+	// PreviewUpdateWindow Preview setting the update window
+	// (POST /updates/window)
+	PreviewUpdateWindow(w http.ResponseWriter, r *http.Request)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -1189,6 +1348,48 @@ func (siw *ServerInterfaceWrapper) DismissNotice(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetUpdates operation middleware
+func (siw *ServerInterfaceWrapper) GetUpdates(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetUpdates(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckUpdates operation middleware
+func (siw *ServerInterfaceWrapper) CheckUpdates(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckUpdates(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewUpdateWindow operation middleware
+func (siw *ServerInterfaceWrapper) PreviewUpdateWindow(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewUpdateWindow(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -1325,6 +1526,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups/destination", wrapper.PreviewBackupDestination)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/updates", wrapper.GetUpdates)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/updates/check", wrapper.CheckUpdates)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/updates/window", wrapper.PreviewUpdateWindow)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/emergency-keys", wrapper.ListEmergencyKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/emergency-keys", wrapper.PreviewEmergencyKeys)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/changes/{change}", wrapper.GetChange)
@@ -2670,6 +2874,168 @@ func (response DismissNotice404JSONResponse) VisitDismissNoticeResponse(w http.R
 	return err
 }
 
+type GetUpdatesRequestObject struct {
+}
+
+type GetUpdatesResponseObject interface {
+	VisitGetUpdatesResponse(w http.ResponseWriter) error
+}
+
+type GetUpdates200JSONResponse Updates
+
+func (response GetUpdates200JSONResponse) VisitGetUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetUpdates401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetUpdates401JSONResponse) VisitGetUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckUpdatesRequestObject struct {
+}
+
+type CheckUpdatesResponseObject interface {
+	VisitCheckUpdatesResponse(w http.ResponseWriter) error
+}
+
+type CheckUpdates200JSONResponse Updates
+
+func (response CheckUpdates200JSONResponse) VisitCheckUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckUpdates401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CheckUpdates401JSONResponse) VisitCheckUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckUpdates403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CheckUpdates403JSONResponse) VisitCheckUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckUpdates409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CheckUpdates409JSONResponse) VisitCheckUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewUpdateWindowRequestObject struct {
+	Body *PreviewUpdateWindowJSONRequestBody
+}
+
+type PreviewUpdateWindowResponseObject interface {
+	VisitPreviewUpdateWindowResponse(w http.ResponseWriter) error
+}
+
+type PreviewUpdateWindow201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewUpdateWindow201JSONResponse) VisitPreviewUpdateWindowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewUpdateWindow401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewUpdateWindow401JSONResponse) VisitPreviewUpdateWindowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewUpdateWindow403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewUpdateWindow403JSONResponse) VisitPreviewUpdateWindowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewUpdateWindow422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewUpdateWindow422JSONResponse) VisitPreviewUpdateWindowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// GetBackups Where backups go, and the latest
@@ -2744,6 +3110,15 @@ type StrictServerInterface interface {
 	// DismissNotice Dismiss a notice
 	// (DELETE /session/notices/{notice})
 	DismissNotice(ctx context.Context, request DismissNoticeRequestObject) (DismissNoticeResponseObject, error)
+	// GetUpdates The state of updates
+	// (GET /updates)
+	GetUpdates(ctx context.Context, request GetUpdatesRequestObject) (GetUpdatesResponseObject, error)
+	// CheckUpdates Check for updates now
+	// (POST /updates/check)
+	CheckUpdates(ctx context.Context, request CheckUpdatesRequestObject) (CheckUpdatesResponseObject, error)
+	// PreviewUpdateWindow Preview setting the update window
+	// (POST /updates/window)
+	PreviewUpdateWindow(ctx context.Context, request PreviewUpdateWindowRequestObject) (PreviewUpdateWindowResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -3433,6 +3808,85 @@ func (sh *strictHandler) DismissNotice(w http.ResponseWriter, r *http.Request, n
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DismissNoticeResponseObject); ok {
 		if err := validResponse.VisitDismissNoticeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetUpdates operation middleware
+func (sh *strictHandler) GetUpdates(w http.ResponseWriter, r *http.Request) {
+	var request GetUpdatesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetUpdates(ctx, request.(GetUpdatesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetUpdates")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetUpdatesResponseObject); ok {
+		if err := validResponse.VisitGetUpdatesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckUpdates operation middleware
+func (sh *strictHandler) CheckUpdates(w http.ResponseWriter, r *http.Request) {
+	var request CheckUpdatesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckUpdates(ctx, request.(CheckUpdatesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckUpdates")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckUpdatesResponseObject); ok {
+		if err := validResponse.VisitCheckUpdatesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewUpdateWindow operation middleware
+func (sh *strictHandler) PreviewUpdateWindow(w http.ResponseWriter, r *http.Request) {
+	var request PreviewUpdateWindowRequestObject
+
+	var body PreviewUpdateWindowJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewUpdateWindow(ctx, request.(PreviewUpdateWindowRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewUpdateWindow")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewUpdateWindowResponseObject); ok {
+		if err := validResponse.VisitPreviewUpdateWindowResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

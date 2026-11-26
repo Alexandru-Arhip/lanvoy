@@ -73,6 +73,16 @@ func (a *Admin) Code() string {
 // status and the body.
 func (a *Admin) Do(t *testing.T, method, path string, body []byte) (int, []byte) {
 	t.Helper()
+	status, out, err := a.TryDo(t, method, path, body)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	return status, out
+}
+
+// TryDo is Do for a Lanvoy that may be restarting, as during an update.
+func (a *Admin) TryDo(t *testing.T, method, path string, body []byte) (int, []byte, error) {
+	t.Helper()
 	req, _ := http.NewRequestWithContext(t.Context(), method, "https://"+a.host+"/api/v1"+path, bytes.NewReader(body))
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -81,11 +91,11 @@ func (a *Admin) Do(t *testing.T, method, path string, body []byte) (int, []byte)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	resp, err := a.client.Do(req)
 	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
+		return 0, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	out, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, out
+	out, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, out, err
 }
 
 // TrySignIn signs in and returns the status.
@@ -154,19 +164,25 @@ func (a *Admin) Dismiss(t *testing.T, id int64) {
 }
 
 // RunChange previews a change with a request, approves it as one's own with
-// a fresh code, starts it, waits until it succeeds, and returns its id.
+// a fresh code when it needs approval, starts it, waits until it succeeds,
+// and returns its id.
 func (a *Admin) RunChange(t *testing.T, method, path string, body []byte) int64 {
 	t.Helper()
 	status, out := a.Do(t, method, path, body)
 	if status != http.StatusCreated {
 		t.Fatalf("%s %s: %d %s", method, path, status, out)
 	}
-	var preview struct{ Change int64 }
+	var preview struct {
+		Change          int64
+		ApprovalReasons []string
+	}
 	_ = json.Unmarshal(out, &preview)
 	change := fmt.Sprintf("/changes/%d", preview.Change)
-	approval, _ := json.Marshal(map[string]string{"code": a.Code(), "reason": "the lab"})
-	if status, out := a.Do(t, http.MethodPost, change+"/approval", approval); status != http.StatusNoContent {
-		t.Fatalf("approve %s: %d %s", change, status, out)
+	if len(preview.ApprovalReasons) > 0 {
+		approval, _ := json.Marshal(map[string]string{"code": a.Code(), "reason": "the lab"})
+		if status, out := a.Do(t, http.MethodPost, change+"/approval", approval); status != http.StatusNoContent {
+			t.Fatalf("approve %s: %d %s", change, status, out)
+		}
 	}
 	if status, out := a.Do(t, http.MethodPost, change+"/start", nil); status != http.StatusAccepted {
 		t.Fatalf("start %s: %d %s", change, status, out)

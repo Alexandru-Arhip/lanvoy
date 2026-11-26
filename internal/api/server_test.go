@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 	"github.com/Alexandru-Arhip/lanvoy/internal/totp"
+	"github.com/Alexandru-Arhip/lanvoy/internal/updates"
 )
 
 const (
@@ -100,17 +102,23 @@ func newFixture(t *testing.T) *fixture {
 		_, err := io.WriteString(w, "PGDMP the record")
 		return err
 	}})
+	state := t.TempDir()
+	upd := updates.New(db.Core, backup, fl, updates.Options{
+		Helper: filepath.Join(state, "update.sock"), Marker: filepath.Join(state, "updating"), Outcomes: filepath.Join(state, "outcomes"),
+	})
 	kinds := mach.Kinds()
 	maps.Copy(kinds, certs.Kinds())
 	maps.Copy(kinds, backup.Kinds())
+	maps.Copy(kinds, upd.Kinds())
 	kinds[slowKind] = slowAction(release)
 	engine := changes.New(db.Core, acc, kinds)
+	upd.UseEngine(engine)
 	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })
 	background, stop := context.WithCancel(context.WithoutCancel(t.Context()))
 
 	f := &fixture{clock: c, release: release, stop: stop, db: db, secret: secret}
 	f.server = New(Options{
-		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl,
+		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd,
 		Engine: engine, Events: broker, Background: background,
 	})
 	f.https = httptest.NewTLSServer(f.server.Handler())

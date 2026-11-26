@@ -34,16 +34,25 @@ const usage = `usage:
   lanvoy console        set the Lanvoy machine up, and recover access (` + databaseURLVariable + `)
   lanvoy create-admin   create the first admin, in development builds only (` + databaseURLVariable + `)
   lanvoy restore-helper restore a fresh Lanvoy machine for its console, as root; systemd starts it
+  lanvoy update-helper  check for updates and install them for Lanvoy, as root; systemd starts it
   lanvoy serve          serve Lanvoy over HTTPS (` + databaseURLVariable + `, ` + listenVariable + `; in
                         development builds, ` + certVariable + ` and ` + tlsKeyVariable + `)`
 
 var errUsage = errors.New(usage)
 
+// errStopped means a signal stopped the command while it waited for an
+// answer, as when systemd restarts the console.
+var errStopped = errors.New("stopped")
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, os.Args[1:], withSettings(os.Getenv, readSettings(settingsFile)), newTerminal())
+	t := newTerminal()
+	t.stopped = ctx.Done()
+	err := run(ctx, os.Args[1:], withSettings(os.Getenv, readSettings(settingsFile)), t)
 	stop()
 	switch {
+	case errors.Is(err, errStopped):
+		// Stopped while waiting for an answer: nothing was under way.
 	case errors.Is(err, errUsage):
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -70,6 +79,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, t *term
 		return createAdminCommand(ctx, getenv, t)
 	case "restore-helper":
 		return restoreHelperCommand(ctx, getenv, t)
+	case "update-helper":
+		return updateHelperCommand(ctx, getenv, t)
 	case "serve":
 		return serveCommand(ctx, getenv, t)
 	}
@@ -83,6 +94,9 @@ type terminal struct {
 	warn io.Writer
 	// readHidden reads a line without showing it as it is typed.
 	readHidden func() (string, error)
+	// stopped closes when a signal stops the command; a question waiting
+	// for its answer then fails with errStopped.
+	stopped <-chan struct{}
 }
 
 func newTerminal() *terminal {
@@ -94,7 +108,7 @@ func newTerminal() *terminal {
 			return string(line), err
 		}
 	} else {
-		t.readHidden = t.readLine
+		t.readHidden = t.readLineNow
 	}
 	return t
 }
@@ -114,12 +128,40 @@ func (t *terminal) ask(question string) (string, error) {
 // askHidden is ask for an answer that must not show, such as a password.
 func (t *terminal) askHidden(question string) (string, error) {
 	t.show("%s: ", question)
-	answer, err := t.readHidden()
+	answer, err := t.wait(t.readHidden)
 	t.show("\n")
 	return answer, err
 }
 
+// readLine reads a line, unless the command is stopped first.
 func (t *terminal) readLine() (string, error) {
+	return t.wait(t.readLineNow)
+}
+
+// wait returns what read returns, or errStopped once the command is
+// stopped: the read is left behind, since the process ends.
+func (t *terminal) wait(read func() (string, error)) (string, error) {
+	if t.stopped == nil {
+		return read()
+	}
+	type answer struct {
+		line string
+		err  error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		line, err := read()
+		got <- answer{line, err}
+	}()
+	select {
+	case a := <-got:
+		return a.line, a.err
+	case <-t.stopped:
+		return "", errStopped
+	}
+}
+
+func (t *terminal) readLineNow() (string, error) {
 	line, err := t.in.ReadString('\n')
 	if errors.Is(err, io.EOF) && line != "" {
 		err = nil // The last line may lack its line break.

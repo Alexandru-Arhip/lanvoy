@@ -23,6 +23,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/updates"
 )
 
 const (
@@ -50,6 +51,9 @@ type Options struct {
 	// Backups backs Lanvoy up; Flags tells what to act on.
 	Backups *backups.Service
 	Flags   *flags.Service
+
+	// Updates keeps the Lanvoy machine up to date.
+	Updates *updates.Service
 	Events  *events.Broker
 
 	// Background bounds the changes the API starts: they run past the

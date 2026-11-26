@@ -86,7 +86,7 @@ type console struct {
 func (c *console) run(ctx context.Context) error {
 	for {
 		err := c.round(ctx)
-		if errors.Is(err, io.EOF) {
+		if errors.Is(err, io.EOF) || errors.Is(err, errStopped) {
 			return nil
 		}
 		if err != nil {

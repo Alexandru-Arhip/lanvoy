@@ -33,6 +33,8 @@ install -D -m 0644 "$here/lanvoy.service" "$root/usr/lib/systemd/system/lanvoy.s
 install -D -m 0644 "$here/lanvoy.path" "$root/usr/lib/systemd/system/lanvoy.path"
 install -D -m 0644 "$here/lanvoy-restore.socket" "$root/usr/lib/systemd/system/lanvoy-restore.socket"
 install -D -m 0644 "$here/lanvoy-restore@.service" "$root/usr/lib/systemd/system/lanvoy-restore@.service"
+install -D -m 0644 "$here/lanvoy-update.socket" "$root/usr/lib/systemd/system/lanvoy-update.socket"
+install -D -m 0644 "$here/lanvoy-update@.service" "$root/usr/lib/systemd/system/lanvoy-update@.service"
 install -D -m 0644 "$here/lanvoy-prepare.service" "$root/usr/lib/systemd/system/lanvoy-prepare.service"
 install -D -m 0755 "$here/prepare" "$root/usr/lib/lanvoy/prepare"
 for console in getty@tty1 serial-getty@ttyS0; do

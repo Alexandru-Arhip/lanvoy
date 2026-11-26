@@ -303,6 +303,59 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /updates:
+    get:
+      operationId: getUpdates
+      summary: The state of updates
+      responses:
+        "200":
+          description: The version installed, the newest, the window, and the latest updates.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Updates"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /updates/check:
+    post:
+      operationId: checkUpdates
+      summary: Check for updates now
+      description: |
+        Only admins may. Lanvoy asks its repository for updates; a fix starts
+        installing at once when the window is open.
+      responses:
+        "200":
+          description: What the check found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Updates"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /updates/window:
+    post:
+      operationId: previewUpdateWindow
+      summary: Preview setting the update window
+      description: Only admins may. A plain change, since the window changes no access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateWindow"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /emergency-keys:
     get:
       operationId: listEmergencyKeys
@@ -685,6 +738,72 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Backup"
+    UpdateWindow:
+      description: When fixes install themselves, for two hours from the hour given, in UTC.
+      type: object
+      required: [days, startHour]
+      properties:
+        days:
+          type: array
+          items:
+            type: string
+            enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+        startHour:
+          type: integer
+          minimum: 0
+          maximum: 23
+    Update:
+      type: object
+      required: [at, from, to, kind, outcome]
+      properties:
+        at:
+          type: string
+          format: date-time
+        startedBy:
+          description: Who applied it; absent for a fix installed within the window.
+          type: string
+        from:
+          type: string
+        to:
+          type: string
+        kind:
+          type: string
+          enum: [fix, feature]
+        outcome:
+          type: string
+          enum: [succeeded, failed, refused]
+        reason:
+          type: string
+    Updates:
+      type: object
+      required: [installed, updating, window, updates]
+      properties:
+        installed:
+          description: The version of Lanvoy installed, once Lanvoy has checked.
+          type: string
+        newest:
+          type: string
+        kind:
+          description: What the newest version is, when it is newer than the one installed.
+          type: string
+          enum: [fix, feature]
+        checkedAt:
+          type: string
+          format: date-time
+        refused:
+          description: Why the repository was refused, if it was.
+          type: string
+        unreachable:
+          description: Why the repository could not be reached, if it could not.
+          type: string
+        updating:
+          type: boolean
+        window:
+          $ref: "#/components/schemas/UpdateWindow"
+        updates:
+          type: array
+          items:
+            $ref: "#/components/schemas/Update"
     Certificate:
       type: object
       required: [fingerprint, names, issuer, notBefore, notAfter]
@@ -974,7 +1093,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery, backup]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery, backup, update]
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.

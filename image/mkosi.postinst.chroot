@@ -11,3 +11,14 @@ systemctl mask systemd-firstboot.service
 
 # Lanvoy's console replaces the login prompt on the screen.
 systemctl enable getty@tty1.service
+
+# The machine updates from Lanvoy's repository alone: mkosi leaves a source
+# for Debian's mirror once apt is installed, and apt's global trust points at
+# an empty folder.
+find /etc/apt/sources.list.d -type f ! -name lanvoy.sources -delete
+rm -f /etc/apt/sources.list
+mkdir -p /etc/apt/trusted-by-nothing.gpg.d
+
+# Lanvoy alone updates the machine, within its window: apt's own timers stay
+# off.
+systemctl mask apt-daily.timer apt-daily-upgrade.timer

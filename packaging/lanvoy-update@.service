@@ -1,0 +1,11 @@
+[Unit]
+Description=Update Lanvoy
+Documentation=https://github.com/Alexandru-Arhip/lanvoy
+
+[Service]
+# As root: an update runs apt, snapshots the machine, and boots back into the
+# snapshot when the update fails. It outlives Lanvoy's own restart.
+ExecStart=/usr/bin/lanvoy update-helper
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
