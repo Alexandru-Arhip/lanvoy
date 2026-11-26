@@ -62,7 +62,7 @@ func backedUp(t *testing.T) (*httptest.Server, string, string) {
 
 // fakeHelper stands in for the root helper: it checks what the console
 // hands it, and replies as the helper does.
-func fakeHelper(t *testing.T, socket string, requests chan<- restoreRequest) {
+func fakeHelper(t *testing.T, socket string, requests chan<- setupRequest) {
 	t.Helper()
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
 	if err != nil {
@@ -76,10 +76,10 @@ func fakeHelper(t *testing.T, socket string, requests chan<- restoreRequest) {
 		}
 		defer func() { _ = conn.Close() }()
 		line, _ := bufio.NewReader(conn).ReadString('\n')
-		var req restoreRequest
+		var req setupRequest
 		_ = json.Unmarshal([]byte(line), &req)
 		requests <- req
-		for _, r := range []restoreReply{{Step: "Restoring the record"}, {Done: true}} {
+		for _, r := range []setupReply{{Step: "Restoring the record"}, {Done: true}} {
 			out, _ := json.Marshal(r)
 			_, _ = conn.Write(append(out, '\n'))
 		}
@@ -90,13 +90,13 @@ func TestTheConsoleRestoresAFreshMachineFromABackup(t *testing.T) {
 	t.Parallel()
 	storage, _, secret := backedUp(t)
 	db, key, dir := recordtest.New(t), newDataKey(), t.TempDir()
-	requests := make(chan restoreRequest, 1)
-	fakeHelper(t, filepath.Join(dir, "restore.sock"), requests)
+	requests := make(chan setupRequest, 1)
+	fakeHelper(t, filepath.Join(dir, "setup.sock"), requests)
 	s := newScreen(t, db, key, dir)
 
 	// A wrong recovery key is refused before the helper is asked.
 	other, _ := recovery.NewKey(key)
-	s.waitFor("Choose 1 or 2: ")
+	s.waitFor("Choose 1, 2 or 3: ")
 	s.typeIn("2", storage.URL, "lanvoy", "lanvoy/", "lanvoy", "correct horse battery")
 	shown := s.waitFor("Type yes to trust this certificate for the restore: ")
 	if !strings.Contains(shown, "No authority this machine knows signed the storage's certificate") {
@@ -108,7 +108,7 @@ func TestTheConsoleRestoresAFreshMachineFromABackup(t *testing.T) {
 	s.waitFor("That stopped: the recovery key does not open this backup")
 
 	// The right one goes to the helper, with the backup downloaded.
-	s.waitFor("Choose 1 or 2: ")
+	s.waitFor("Choose 1, 2 or 3: ")
 	s.typeIn("2", storage.URL, "lanvoy", "lanvoy/", "lanvoy", "correct horse battery", "yes", "1", strings.ToLower(secret))
 	s.waitFor("Restoring the record.")
 	s.waitFor("This Lanvoy machine is restored")
@@ -116,7 +116,7 @@ func TestTheConsoleRestoresAFreshMachineFromABackup(t *testing.T) {
 
 	select {
 	case req := <-requests:
-		if req.RecoveryKey != secret || req.Backup != filepath.Join(dir, "restore", "backup.tar.age") {
+		if req.Action != restoreAction || req.RecoveryKey != secret || req.Backup != filepath.Join(dir, "restore", "backup.tar.age") {
 			t.Errorf("the helper was asked to restore %s with another key", req.Backup)
 		}
 		f, err := os.Open(req.Backup)
@@ -133,25 +133,36 @@ func TestTheConsoleRestoresAFreshMachineFromABackup(t *testing.T) {
 	}
 }
 
+// askSetupHelper hands paths' helper one request, as the console does.
+func askSetupHelper(t *testing.T, paths setupPaths, req setupRequest) error {
+	t.Helper()
+	line, _ := json.Marshal(req)
+	_, err := paths.handle(t.Context(), bufio.NewReader(strings.NewReader(string(line)+"\n")), func(string) {})
+	return err
+}
+
 func TestTheRestoreHelperChecksBeforeItTouchesAnything(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	paths := restorePaths{setUp: filepath.Join(dir, "set-up"), backups: filepath.Join(dir, "restore")}
-	ask := func(req restoreRequest) error {
-		line, _ := json.Marshal(req)
-		return paths.restore(t.Context(), bufio.NewReader(strings.NewReader(string(line)+"\n")), func(string) {})
+	paths := setupPaths{setUp: filepath.Join(dir, "set-up"), backups: filepath.Join(dir, "restore")}
+	ask := func(req setupRequest) error {
+		req.Action = restoreAction
+		return askSetupHelper(t, paths, req)
 	}
 	key, _ := recovery.NewKey(newDataKey())
 
-	if err := ask(restoreRequest{Backup: "/etc/shadow", RecoveryKey: key.Secret()}); err == nil || !strings.Contains(err.Error(), "the backup to restore is in") {
+	if err := ask(setupRequest{Backup: "/etc/shadow", RecoveryKey: key.Secret()}); err == nil || !strings.Contains(err.Error(), "the backup to restore is in") {
 		t.Errorf("a backup outside the download folder: %v, want a refusal", err)
 	}
-	if err := ask(restoreRequest{Backup: filepath.Join(paths.backups, "backup.tar.age"), RecoveryKey: "AGE-SECRET-KEY-1WRONG"}); err == nil ||
+	if err := ask(setupRequest{Backup: filepath.Join(paths.backups, "backup.tar.age"), RecoveryKey: "AGE-SECRET-KEY-1WRONG"}); err == nil ||
 		!strings.Contains(err.Error(), "not a recovery key") {
 		t.Errorf("a mistyped recovery key: %v, want a refusal", err)
 	}
+	if err := askSetupHelper(t, paths, setupRequest{Action: "format"}); err == nil || !strings.Contains(err.Error(), "no such action") {
+		t.Errorf("an unknown action: %v, want a refusal", err)
+	}
 	_ = os.WriteFile(paths.setUp, nil, 0o600)
-	if err := ask(restoreRequest{Backup: filepath.Join(paths.backups, "backup.tar.age"), RecoveryKey: key.Secret()}); err == nil ||
+	if err := ask(setupRequest{Backup: filepath.Join(paths.backups, "backup.tar.age"), RecoveryKey: key.Secret()}); err == nil ||
 		!strings.Contains(err.Error(), "set up already") {
 		t.Errorf("a machine already set up: %v, want a refusal", err)
 	}

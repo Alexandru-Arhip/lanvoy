@@ -1,5 +1,6 @@
 # Every wired interface takes its address from DHCP; a reservation keeps it
-# fixed, as the Lanvoy machine needs.
+# fixed, as the Lanvoy machine needs. An address set by hand at the console,
+# before setup, goes to 10-lanvoy.network, which comes first.
 [Match]
 Name=en* eth*
 

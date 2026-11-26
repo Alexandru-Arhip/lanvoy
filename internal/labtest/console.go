@@ -115,7 +115,7 @@ func hideKeys(text string) string {
 // showed.
 func (c *Console) SetUp(a *Admin) (string, string) {
 	c.t.Helper()
-	c.WaitForWithin("Choose 1 or 2: ", 3*time.Minute)
+	c.WaitForWithin("Choose 1, 2 or 3: ", 3*time.Minute)
 	c.TypeIn("1")
 	shown := c.WaitFor("Type the recovery key back, to show it was copied correctly: ")
 	key := recovery.Normalize(recoveryKeyShown.FindString(shown))
@@ -131,12 +131,21 @@ func (c *Console) SetUp(a *Admin) (string, string) {
 	return key, strings.Join(fingerprintLine.FindAllString(shown, -1), ":")
 }
 
+// SetAddress sets a fresh machine's address by hand at the console, before
+// setup, and returns what the console showed of it.
+func (c *Console) SetAddress(address, gateway string, dns ...string) string {
+	c.t.Helper()
+	c.WaitForWithin("Choose 1, 2 or 3: ", 3*time.Minute)
+	c.TypeIn("3", address, gateway, strings.Join(dns, " "))
+	return c.WaitForWithin(" now, and the certificate setup makes names it.", time.Minute)
+}
+
 // RestoreFromBackup restores a fresh machine from the latest backup in
 // storage, trusting the storage's certificate by its fingerprint, with the
 // recovery key.
 func (c *Console) RestoreFromBackup(s *Storage, prefix, key string) {
 	c.t.Helper()
-	c.WaitForWithin("Choose 1 or 2: ", 3*time.Minute)
+	c.WaitForWithin("Choose 1, 2 or 3: ", 3*time.Minute)
 	c.TypeIn("2", s.Endpoint, s.Bucket, prefix, s.AccessKey, s.SecretKey)
 	c.WaitFor("Type yes to trust this certificate for the restore: ")
 	c.TypeIn("yes")

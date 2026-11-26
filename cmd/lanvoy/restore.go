@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -28,9 +29,13 @@ const (
 	// still encrypted to the recovery key.
 	restoreDir = defaultStateDirectory + "/restore"
 
-	// restoreSocket is where systemd starts the restore helper for the
-	// console; only the lanvoy user may connect.
-	restoreSocket = "/run/lanvoy/restore.sock"
+	// setupSocket is where systemd starts the setup helper for the console;
+	// only the lanvoy user may connect.
+	setupSocket = "/run/lanvoy/setup.sock"
+
+	// networkFile is where the setup helper writes an address set by hand,
+	// ahead of the DHCP file the image ships.
+	networkFile = "/etc/systemd/network/10-lanvoy.network"
 
 	// restoreDatabase holds the restored record until it replaces the
 	// machine's, so a restore that fails leaves the machine as it was.
@@ -40,66 +45,111 @@ const (
 	dataKeyCredential = defaultStateDirectory + "/data-key.cred"
 )
 
-// restoreRequest is what the console sends the restore helper: the
-// downloaded backup and the recovery key, which never touches the disk.
-type restoreRequest struct {
-	Backup      string `json:"backup"`
-	RecoveryKey string `json:"recoveryKey"`
+// The setup helper's actions.
+const (
+	restoreAction = "restore"
+	addressAction = "address"
+)
+
+// setupRequest is what the console sends the setup helper: a restore, with
+// the downloaded backup and the recovery key, which never touches the disk;
+// or an address set by hand.
+type setupRequest struct {
+	Action      string         `json:"action"`
+	Backup      string         `json:"backup,omitempty"`
+	RecoveryKey string         `json:"recoveryKey,omitempty"`
+	Address     *staticAddress `json:"address,omitempty"`
 }
 
-// restoreReply is one line the helper sends back: a step it begins, or how
-// the restore ended.
-type restoreReply struct {
+// setupReply is one line the helper sends back: a step it begins, or how
+// the request ended.
+type setupReply struct {
 	Step  string `json:"step,omitempty"`
 	Done  bool   `json:"done,omitempty"`
 	Error string `json:"error,omitempty"`
 }
 
-// restoreHelperCommand restores a fresh Lanvoy machine from a backup, as
-// root, for the console, which runs as the lanvoy user: systemd starts it for
-// each connection to restoreSocket, with the connection as its input and
-// output.
-func restoreHelperCommand(ctx context.Context, _ func(string) string, t *terminal) error {
-	reply := func(r restoreReply) {
+// setupHelperCommand does as root what the console, which runs as the
+// lanvoy user, needs before the machine is set up: it restores the machine
+// from a backup, or sets its address. systemd starts it for each connection
+// to setupSocket, with the connection as its input and output.
+func setupHelperCommand(ctx context.Context, _ func(string) string, t *terminal) error {
+	reply := func(r setupReply) {
 		line, _ := json.Marshal(r)
 		t.show("%s\n", line)
 	}
-	err := machinePaths.restore(ctx, t.in, func(step string) { reply(restoreReply{Step: step}) })
+	action, err := machinePaths.handle(ctx, t.in, func(step string) { reply(setupReply{Step: step}) })
 	if err != nil {
-		reply(restoreReply{Error: err.Error()})
+		reply(setupReply{Error: err.Error()})
 		return err
 	}
-	reply(restoreReply{Done: true})
+	reply(setupReply{Done: true})
+	if action != restoreAction {
+		return nil
+	}
 	// The consoles start again with the restored data key; one of them is
 	// waiting for this reply.
 	return exec.CommandContext(ctx, "systemctl", "try-restart", "--no-block",
 		"getty@tty1.service", "serial-getty@ttyS0.service").Run()
 }
 
-// restorePaths are where the helper finds the machine's state; tests point
-// them elsewhere.
-type restorePaths struct {
+// setupPaths are where the helper finds the machine's state and network;
+// tests point them elsewhere.
+type setupPaths struct {
 	setUp   string // The mark that the machine is set up.
 	backups string // The folder the console downloads backups to.
+	network string // The network file an address set by hand goes to.
+	// interfaces lists the machine's network interfaces, addressesOf the
+	// addresses one holds, and apply has systemd-networkd take up the
+	// network file for one.
+	interfaces  func() ([]net.Interface, error)
+	addressesOf func(name string) ([]net.Addr, error)
+	apply       func(ctx context.Context, name string) error
 }
 
-var machinePaths = restorePaths{setUp: filepath.Join(defaultStateDirectory, setUpFile), backups: restoreDir}
+var machinePaths = setupPaths{
+	setUp:       filepath.Join(defaultStateDirectory, setUpFile),
+	backups:     restoreDir,
+	network:     networkFile,
+	interfaces:  net.Interfaces,
+	addressesOf: interfaceAddresses,
+	apply:       applyNetwork,
+}
 
-// restore reads one request from in and carries it out, telling each step it
-// begins. It refuses on a machine already set up, and checks the request
-// before it touches anything.
-func (paths restorePaths) restore(ctx context.Context, in *bufio.Reader, step func(string)) (err error) {
-	if _, err := os.Stat(paths.setUp); err == nil {
-		return errors.New("this machine is set up already; a restore replaces only a fresh machine's record")
-	}
+// handle reads one request from in and carries it out, telling each step it
+// begins, and returns its action. It refuses on a machine already set up.
+func (paths setupPaths) handle(ctx context.Context, in *bufio.Reader, step func(string)) (string, error) {
 	line, err := in.ReadString('\n')
 	if err != nil {
-		return fmt.Errorf("read the request: %w", err)
+		return "", fmt.Errorf("read the request: %w", err)
 	}
-	var req restoreRequest
+	var req setupRequest
 	if err := json.Unmarshal([]byte(line), &req); err != nil {
-		return fmt.Errorf("read the request: %w", err)
+		return "", fmt.Errorf("read the request: %w", err)
 	}
+	_, statErr := os.Stat(paths.setUp)
+	setUp := statErr == nil
+	switch req.Action {
+	case restoreAction:
+		if setUp {
+			return req.Action, errors.New("this machine is set up already; a restore replaces only a fresh machine's record")
+		}
+		return req.Action, paths.restore(ctx, req, step)
+	case addressAction:
+		if setUp {
+			return req.Action, errors.New("this machine is set up already; its address is set before setup, since the certificate names it")
+		}
+		if req.Address == nil {
+			return req.Action, errors.New("the request holds no address")
+		}
+		return req.Action, paths.setAddress(ctx, *req.Address, step)
+	}
+	return req.Action, fmt.Errorf("no such action: %q", req.Action)
+}
+
+// restore restores the machine from the backup the request names, telling
+// each step it begins. It checks the request before it touches anything.
+func (paths setupPaths) restore(ctx context.Context, req setupRequest, step func(string)) (err error) {
 	if filepath.Dir(filepath.Clean(req.Backup)) != paths.backups {
 		return fmt.Errorf("the backup to restore is in %s", paths.backups)
 	}

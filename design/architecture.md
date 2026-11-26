@@ -60,4 +60,4 @@ A session ends after 30 minutes without activity, and after 12 hours in any case
 
 ## Requirements
 
-The Lanvoy machine needs a TPM 2.0, a fixed address and outbound internet access to official sources. The processor, memory and disk it needs are not decided yet; they will be measured on a working build ([#9](https://github.com/Alexandru-Arhip/lanvoy/issues/9)).
+The Lanvoy machine needs a TPM 2.0, a fixed address, from a DHCP reservation or set at its console before setup, and outbound internet access to official sources. The processor, memory and disk it needs are not decided yet; they will be measured on a working build ([#9](https://github.com/Alexandru-Arhip/lanvoy/issues/9)).

@@ -1,0 +1,13 @@
+[Unit]
+Description=Set up Lanvoy for its console
+Documentation=https://github.com/Alexandru-Arhip/lanvoy
+
+[Service]
+# As root: a restore replaces the database as PostgreSQL's administrator,
+# seals the data key to the TPM and writes the settings; an address set by
+# hand goes to systemd-networkd's files. Both refuse on a machine already
+# set up.
+ExecStart=/usr/bin/lanvoy setup-helper
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal

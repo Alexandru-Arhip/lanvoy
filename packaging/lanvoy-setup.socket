@@ -1,0 +1,16 @@
+[Unit]
+Description=Set up Lanvoy, for its console
+Documentation=https://github.com/Alexandru-Arhip/lanvoy
+
+[Socket]
+# Only Lanvoy's console, which runs as the lanvoy user, may ask for a restore
+# or an address before the machine is set up.
+ListenStream=/run/lanvoy/setup.sock
+SocketUser=root
+SocketGroup=lanvoy
+SocketMode=0660
+Accept=yes
+MaxConnections=1
+
+[Install]
+WantedBy=sockets.target
