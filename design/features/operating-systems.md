@@ -32,7 +32,10 @@ Lanvoy does not edit arbitrary files, templates or scripts. Engineers who need t
 - A machine that does not answer when an account changes is brought in line when it answers again. Until then a flag says so, to act on now while it still lets a locked person sign in.
 - Lanvoy never takes over a user it did not create: an existing user with a person's name stops the change that would create the account.
 - Lanvoy's own account serves Lanvoy's steps only; no one's terminal uses it.
-- Other local users, such as service accounts, can be created and removed through Lanvoy. Users that already exist on adopted machines are shown, not changed.
+- Other local users, such as service accounts, are created, given new keys and removed through Lanvoy, each change on the machines the engineer chooses. Users that already exist on adopted machines are shown, not changed.
+- A local user signs in with the SSH keys the engineer gives, never with a password, and gets no administrator rights: root belongs to people, whom disabling locks out. A service that needs root is set up from an engineer's terminal.
+- Checking that a local user can sign in asks what sshd itself would: the account has not expired and has a login shell, its keys are in place with the ownership sshd requires, and sshd's configuration lets it in.
+- A local user takes neither a person's user name nor Lanvoy's own, and a person takes no local user's name.
 
 ## Terminal
 
@@ -48,15 +51,16 @@ The terminal signs in as the engineer's own account on the machine, so the machi
 
 ## Actions
 
-| Action              | Steps                                                          | Effects                                                                       |
-| ------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Change a setting    | Write the setting, apply it, read it back                      | A new name changes the DNS records the machine needs, which the preview lists |
-| Install a package   | Install it from the official repository, check it is installed | Services it replaces restart                                                  |
-| Remove a package    | Check what depends on it, remove it, check it is gone          | Stops the services that need it                                               |
-| Apply updates       | Install the chosen updates, check the new versions             | Services restart as their packages require; a needed restart is shown         |
-| Restart             | Restart cleanly, wait until the machine answers                | Stops what runs on it, briefly                                                |
-| Create a local user | Create the account and its keys, check it can sign in          | None                                                                          |
-| Remove a local user | Lock the account, then remove it and its files                 | Destroys the user's files; cannot be undone                                   |
+| Action                     | Steps                                                          | Effects                                                                       |
+| -------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Change a setting           | Write the setting, apply it, read it back                      | A new name changes the DNS records the machine needs, which the preview lists |
+| Install a package          | Install it from the official repository, check it is installed | Services it replaces restart                                                  |
+| Remove a package           | Check what depends on it, remove it, check it is gone          | Stops the services that need it                                               |
+| Apply updates              | Install the chosen updates, check the new versions             | Services restart as their packages require; a needed restart is shown         |
+| Restart                    | Restart cleanly, wait until the machine answers                | Stops what runs on it, briefly                                                |
+| Create a local user        | Create the account and its keys, check it can sign in          | None                                                                          |
+| Change a local user's keys | Replace its keys, check it can sign in                         | None                                                                          |
+| Remove a local user        | Lock the account, then remove it and its files                 | Destroys the user's files; cannot be undone                                   |
 
 ## What Lanvoy reads
 

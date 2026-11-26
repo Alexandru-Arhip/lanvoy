@@ -41,6 +41,9 @@ type LocalUser struct {
 	Lanvoy  bool     `json:"lanvoy"`  // Lanvoy keeps it: its comment ends with LanvoyMark.
 	Expired bool     `json:"expired"` // No one signs in with it.
 	Keys    []string `json:"keys"`    // Its SSH keys' fingerprints.
+	// Local is whether Lanvoy created it as a local user, as the record
+	// says; reading a machine does not tell.
+	Local bool `json:"-"`
 }
 
 // LanvoyMark ends the comment of every account Lanvoy keeps for a person.

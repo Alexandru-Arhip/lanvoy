@@ -2,7 +2,6 @@ package access
 
 import (
 	"context"
-	"crypto/rsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,18 +10,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/sshkey"
 )
 
 // SetKeysKind is the change that sets a person's SSH keys: in their profile,
 // and on every machine their scopes cover.
 const SetKeysKind = "set-ssh-keys"
-
-// minRSABits is the shortest RSA key a profile takes.
-const minRSABits = 3072
 
 // MachineAccounts keeps people's accounts on machines; the machines package
 // provides it.
@@ -42,34 +38,6 @@ type Key struct {
 	Line        string // As authorized_keys holds it.
 	Comment     string
 	AddedAt     time.Time
-}
-
-// ParseKey checks an SSH public key, as a profile takes it: Ed25519, ECDSA,
-// or RSA of at least 3072 bits. It returns the key as authorized_keys holds
-// it, and its fingerprint.
-func ParseKey(text string) (line, fingerprint string, err error) {
-	key, comment, _, _, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(text)))
-	if err != nil {
-		return "", "", errors.New("that is not an SSH public key, such as the line in ~/.ssh/id_ed25519.pub")
-	}
-	switch key.Type() {
-	case ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521:
-	case ssh.KeyAlgoRSA:
-		crypto, ok := key.(ssh.CryptoPublicKey)
-		if !ok {
-			return "", "", errors.New("the RSA key cannot be read")
-		}
-		if public, ok := crypto.CryptoPublicKey().(*rsa.PublicKey); !ok || public.N.BitLen() < minRSABits {
-			return "", "", fmt.Errorf("an RSA key needs at least %d bits; an Ed25519 key is shorter and stronger", minRSABits)
-		}
-	default:
-		return "", "", fmt.Errorf("a %s key is not taken: use Ed25519, ECDSA or RSA", key.Type())
-	}
-	line = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
-	if comment = strings.Join(strings.Fields(comment), " "); comment != "" {
-		line += " " + comment
-	}
-	return line, ssh.FingerprintSHA256(key), nil
 }
 
 // Keys lists the SSH keys in person's profile, oldest first.
@@ -110,7 +78,7 @@ type SetKeysParameters struct {
 
 // AddKeyParameters adds a key to person's profile, at requester's asking.
 func (s *Service) AddKeyParameters(ctx context.Context, person, requester int64, text string) (SetKeysParameters, error) {
-	line, fingerprint, err := ParseKey(text)
+	line, fingerprint, err := sshkey.Parse(text)
 	if err != nil {
 		return SetKeysParameters{}, err
 	}
@@ -257,7 +225,7 @@ type keysStep struct{ a *setKeys }
 func (s *keysStep) Name() string {
 	fingerprints := make([]string, 0, len(s.a.p.Keys))
 	for _, line := range s.a.p.Keys {
-		if _, fp, err := ParseKey(line); err == nil {
+		if _, fp, err := sshkey.Parse(line); err == nil {
 			fingerprints = append(fingerprints, fp)
 		}
 	}
@@ -292,7 +260,7 @@ func (s *keysStep) Do(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.a.s.db, func(tx pgx.Tx) error {
 		keep := []string{}
 		for _, line := range s.a.p.Keys {
-			parsed, fingerprint, err := ParseKey(line)
+			parsed, fingerprint, err := sshkey.Parse(line)
 			if err != nil {
 				return err
 			}

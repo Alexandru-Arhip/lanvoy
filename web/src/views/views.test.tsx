@@ -625,6 +625,7 @@ describe("scopes", () => {
               lanvoy: true,
               expired: false,
               keys: ["SHA256:ada"],
+              local: false,
             },
             {
               name: "debian",
@@ -632,6 +633,15 @@ describe("scopes", () => {
               lanvoy: false,
               expired: false,
               keys: [],
+              local: false,
+            },
+            {
+              name: "svc",
+              comment: "Nightly backups (Lanvoy)",
+              lanvoy: true,
+              expired: false,
+              keys: ["SHA256:svc"],
+              local: true,
             },
           ],
           reachable: true,
@@ -655,6 +665,9 @@ describe("scopes", () => {
     );
     expect(screen.getByTestId("user-debian").textContent).toContain(
       "the machine",
+    );
+    expect(screen.getByTestId("user-svc").textContent).toContain(
+      "Lanvoy, as a local user",
     );
     fireEvent.click(
       screen.getByRole("button", { name: "Make every change need approval" }),
@@ -768,5 +781,99 @@ describe("the terminal", () => {
       "your scopes do not cover",
     );
     expect(screen.queryByTestId("terminal")).toBeNull();
+  });
+});
+
+describe("local users", () => {
+  const svc = {
+    name: "svc",
+    comment: "Nightly backups",
+    machines: [
+      {
+        machine: 3,
+        hostName: "lab-1",
+        keys: [{ fingerprint: "SHA256:svc", comment: "backup@vault" }],
+        present: true,
+      },
+      { machine: 4, hostName: "lab-2", keys: [], present: false },
+    ],
+  };
+
+  test("a local user is created on the machines chosen", async () => {
+    const requests = renderApp("/local-users", [
+      session,
+      { method: "GET", path: "/local-users", status: 200, body: [] },
+      {
+        method: "GET",
+        path: "/machines",
+        status: 200,
+        body: [
+          { id: 3, hostName: "lab-1", state: "adopted" },
+          { id: 4, hostName: "lab-2", state: "adopted" },
+          { id: 5, hostName: "lab-9", state: "observed" },
+        ],
+      },
+      {
+        method: "POST",
+        path: "/local-users",
+        status: 201,
+        body: { ...report, change: 16 },
+      },
+      { method: "GET", path: "/changes/16", status: 200, body: report },
+    ]);
+    expect(
+      await screen.findByText("Lanvoy has created no local user yet."),
+    ).toBeDefined();
+    fireEvent.change(screen.getByRole("textbox", { name: "User name" }), {
+      target: { value: "svc" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "What it is for" }), {
+      target: { value: "Nightly backups" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: /SSH public keys/ }), {
+      target: { value: "ssh-ed25519 AAAA backup@vault\n\n" },
+    });
+    expect(screen.queryByRole("checkbox", { name: "lab-9" })).toBeNull();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "lab-2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview creating" }));
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (r) => r.method === "POST" && r.path === "/api/v1/local-users",
+        )?.body,
+      ).toEqual({
+        name: "svc",
+        comment: "Nightly backups",
+        keys: ["ssh-ed25519 AAAA backup@vault"],
+        machines: [4],
+      });
+    });
+  });
+
+  test("a local user is removed from the machines left ticked", async () => {
+    const requests = renderApp("/local-users", [
+      session,
+      { method: "GET", path: "/local-users", status: 200, body: [svc] },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      {
+        method: "POST",
+        path: "/local-users/svc/remove",
+        status: 201,
+        body: { ...report, change: 17 },
+      },
+      { method: "GET", path: "/changes/17", status: 200, body: report },
+    ]);
+    const user = await screen.findByTestId("local-user-svc");
+    expect(user.textContent).toContain("SHA256:svc backup@vault");
+    expect(user.textContent).toContain("missing at the last read");
+    fireEvent.click(screen.getByRole("checkbox", { name: "lab-2" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview removing it and its files" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/local-users/svc/remove")?.body,
+      ).toEqual({ machines: [3] });
+    });
   });
 });

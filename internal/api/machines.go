@@ -151,7 +151,7 @@ func localUsers(list []machines.LocalUser) []LocalUser {
 		if keys == nil {
 			keys = []string{}
 		}
-		out[i] = LocalUser{Name: u.Name, Comment: u.Comment, Lanvoy: u.Lanvoy, Expired: u.Expired, Keys: keys}
+		out[i] = LocalUser{Name: u.Name, Comment: u.Comment, Lanvoy: u.Lanvoy, Expired: u.Expired, Keys: keys, Local: u.Local}
 	}
 	return out
 }

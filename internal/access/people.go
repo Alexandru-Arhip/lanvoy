@@ -185,12 +185,17 @@ func (a *createAccount) Targets() []string { return []string{accountTarget(a.p.U
 func (a *createAccount) Access() bool { return true }
 
 func (a *createAccount) Steps(ctx context.Context) ([]changes.Step, error) {
-	var taken bool
-	if err := a.s.db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM accounts.accounts WHERE username = $1)", a.p.Username).Scan(&taken); err != nil {
+	var taken, local bool
+	if err := a.s.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM accounts.accounts WHERE username = $1),
+		       EXISTS (SELECT FROM live.local_users WHERE username = $1)`, a.p.Username).Scan(&taken, &local); err != nil {
 		return nil, err
 	}
-	if taken {
+	switch {
+	case taken:
 		return nil, ErrUsernameTaken
+	case local:
+		return nil, fmt.Errorf("%w by a local user Lanvoy created on machines", ErrUsernameTaken)
 	}
 	return []changes.Step{&createAccountStep{a: a}}, nil
 }
