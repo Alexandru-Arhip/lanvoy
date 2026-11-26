@@ -277,7 +277,11 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 }
 
 func (s *pretendSession) HostKey() ssh.PublicKey { return s.hostKey }
-func (s *pretendSession) Close() error           { return nil }
+
+func (s *pretendSession) Shell(context.Context, int, int) (sshconn.Shell, error) {
+	return nil, errors.New("the pretend machine has no shell")
+}
+func (s *pretendSession) Close() error { return nil }
 
 // fakeApprovers lets one admin approve with one code.
 type fakeApprovers struct{ admin int64 }

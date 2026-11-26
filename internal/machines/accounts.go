@@ -30,9 +30,10 @@ var errUnreachable = errors.New("the machine does not answer")
 
 // accountScript keeps a person's account, as root. It reads the user name,
 // the comment, active or locked, then the keys, from its input. It refuses a
-// user it does not keep, writes the keys and the administrator rights whole,
-// and locks an account by expiring it, which stops SSH keys too, and ends
-// its sessions. It holds no single quote, since asRoot wraps it in them.
+// user it does not keep, writes the keys, the administrator rights and the
+// principals file for terminal certificates whole, and locks an account by
+// expiring it, which stops SSH keys too, and ends its sessions. It holds no
+// single quote, since asRoot wraps it in them.
 const accountScript = `set -eu
 IFS= read -r user
 IFS= read -r comment
@@ -61,9 +62,11 @@ if [ "$state" = active ]; then
   chmod 440 "$rules.new"
   visudo -cqf "$rules.new"
   mv "$rules.new" "$rules"
+  install -d -m 755 /etc/ssh/lanvoy-principals
+  printf "%s\n" "$user" > "/etc/ssh/lanvoy-principals/$user"
 else
   usermod --expiredate 1 "$user"
-  rm -f "$rules"
+  rm -f "$rules" "/etc/ssh/lanvoy-principals/$user"
   pkill -KILL -u "$user" || true
 fi
 sync`

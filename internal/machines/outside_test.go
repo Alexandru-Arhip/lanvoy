@@ -192,3 +192,25 @@ func TestTheConnectChangeBelongsToItsMachine(t *testing.T) {
 		t.Errorf("the machine's history lists %d entries without the change that connected it", len(entries))
 	}
 }
+
+func TestAnOutsideChangeDuringATerminalSessionNamesIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	m := f.connected(t)
+	var session int64
+	if err := f.db.Superuser.QueryRow(t.Context(), `
+		INSERT INTO history.terminal_sessions (person_id, machine_id) VALUES ($1, $2) RETURNING id`, f.grace, m.ID).Scan(&session); err != nil {
+		t.Fatalf("open a session: %v", err)
+	}
+	f.lab1.mu.Lock()
+	f.lab1.facts.TimeZone = "America/New_York"
+	f.lab1.mu.Unlock()
+	f.observeOnce(t)
+	var during *int64
+	if err := f.db.Superuser.QueryRow(t.Context(), "SELECT during_session FROM history.outside_changes WHERE machine_id = $1", m.ID).Scan(&during); err != nil {
+		t.Fatalf("read the outside change: %v", err)
+	}
+	if during == nil || *during != session {
+		t.Errorf("the outside change was made during session %v, want %d", during, session)
+	}
+}

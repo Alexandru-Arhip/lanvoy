@@ -52,3 +52,10 @@ td {
 [role="alert"] {
   font-weight: bold;
 }
+
+/* The terminal fills the page's width, at a height a shell needs. */
+.terminal {
+  height: 32rem;
+  background: #000;
+  padding: 0.25rem;
+}

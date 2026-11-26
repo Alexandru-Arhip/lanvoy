@@ -168,6 +168,21 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     "Fixes install themselves Monday, from 22:00 to 00:00 UTC.",
   );
 
+  // A terminal on lab-1, signed in as Grace's own account, which adopting
+  // put there.
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await page.getByRole("link", { name: "Open a terminal" }).click();
+  await expect(page.getByTestId("terminal-state")).toHaveText(
+    "The terminal is open.",
+    { timeout: 30_000 },
+  );
+  await page.getByTestId("terminal").click();
+  await page.keyboard.type("echo hello-from-$(id -un)\n");
+  await expect(page.getByTestId("terminal")).toContainText("hello-from-grace", {
+    timeout: 15_000,
+  });
+
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.
   await page.getByRole("link", { name: "People" }).click();

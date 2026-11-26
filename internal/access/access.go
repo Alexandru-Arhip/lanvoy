@@ -58,6 +58,22 @@ type Service struct {
 	setups setupEnrollments
 	// machines keeps people's accounts on machines; nil keeps none.
 	machines MachineAccounts
+	// accessLost hears when a person loses a machine, or every machine when
+	// it is zero, so their open terminals close.
+	accessLost func(person, machine int64)
+}
+
+// OnAccessLost has the service call f when a person loses access to a
+// machine, through a scope, or to every machine, being disabled. Set it
+// before the service is used.
+func (s *Service) OnAccessLost(f func(person, machine int64)) {
+	s.accessLost = f
+}
+
+func (s *Service) lost(person, machine int64) {
+	if s.accessLost != nil {
+		s.accessLost(person, machine)
+	}
 }
 
 // New returns a Service that keeps its data in db, connected as the core's

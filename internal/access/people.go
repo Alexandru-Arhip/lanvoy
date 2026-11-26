@@ -482,8 +482,11 @@ func (s *setEnabledStep) Done(ctx context.Context) (bool, error) {
 }
 
 // Do checks the last admin again, within the update. Disabling also ends
-// the person's sessions and spends any setup code.
+// the person's sessions and terminals, and spends any setup code.
 func (s *setEnabledStep) Do(ctx context.Context) error {
+	if !s.a.enable {
+		defer s.a.s.lost(s.a.person.ID, 0)
+	}
 	return pgx.BeginFunc(ctx, s.a.s.db, func(tx pgx.Tx) error {
 		if s.a.enable {
 			_, err := tx.Exec(ctx, "UPDATE accounts.accounts SET disabled_at = NULL WHERE person_id = $1", s.a.person.ID)

@@ -36,7 +36,7 @@ Lanvoy does not edit arbitrary files, templates or scripts. Engineers who need t
 
 ## Terminal
 
-The terminal signs in as the engineer's own account on the machine, so the machine's own logs show who did what. Who may open one, and what is recorded, is in the [security concept](../concepts/security.md).
+The terminal signs in as the engineer's own account on the machine, so the machine's own logs show who did what. It opens on adopted and built machines, once the engineer's account is in place there. Who may open one, how it signs in, and what is recorded, is in the [security concept](../concepts/security.md).
 
 ## Updates
 

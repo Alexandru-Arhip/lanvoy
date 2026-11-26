@@ -1,0 +1,317 @@
+// Package terminal opens terminals on machines, signed in as the engineer's
+// own account through Lanvoy's SSH certificate authority, as
+// design/features/operating-systems.md and design/concepts/security.md
+// describe: a throwaway key, a certificate valid for a minute naming the
+// engineer and the session, and a session record without what is typed.
+package terminal
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
+	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
+)
+
+const (
+	// certificateBefore and certificateAfter bound a certificate around its
+	// signing: a little before, for clocks that differ, and a minute after.
+	certificateBefore = 30 * time.Second
+	certificateAfter  = time.Minute
+
+	// GrantLifetime is how long a grant to open a terminal lasts.
+	GrantLifetime = 15 * time.Minute
+
+	// authorityPlace binds the authority's encrypted private key.
+	authorityPlace = "Lanvoy's terminal certificate authority"
+)
+
+var (
+	// ErrNotAllowed means the person may not open a terminal there.
+	ErrNotAllowed = errors.New("no terminal may open there")
+	// ErrNeedsGrant means the machine asks approval for every change: a
+	// terminal opens there with a grant.
+	ErrNeedsGrant = errors.New("every change on this machine needs approval: ask for a terminal first")
+)
+
+// Machines reaches machines as people; the machines package provides it.
+type Machines interface {
+	Machine(ctx context.Context, id int64) (machines.Machine, error)
+	DialPerson(ctx context.Context, machine int64, username string, auth sshconn.Auth) (sshconn.Machine, error)
+}
+
+// People reads people; the access package provides it.
+type People interface {
+	Person(ctx context.Context, id int64) (access.Person, error)
+}
+
+// Service opens terminals and keeps the open ones, to close them when their
+// person loses access.
+type Service struct {
+	db       *pgxpool.Pool
+	box      *secrets.Box
+	machines Machines
+	people   People
+	now      func() time.Time
+
+	mu   sync.Mutex
+	open map[int64]*Session // By session.
+}
+
+// New returns a Service on the record in db, connected as the core's role.
+func New(db *pgxpool.Pool, box *secrets.Box, m Machines, p People) *Service {
+	return &Service{db: db, box: box, machines: m, people: p, now: time.Now, open: map[int64]*Session{}}
+}
+
+// authority returns the certificate authority's signer and public key, made
+// on first use.
+func (s *Service) authority(ctx context.Context) (ssh.Signer, string, error) {
+	var public string
+	var sealed []byte
+	err := s.db.QueryRow(ctx, "SELECT public_key, private_key FROM facts.terminal_authority").Scan(&public, &sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		_, private, _ := ed25519.GenerateKey(rand.Reader)
+		block, err := ssh.MarshalPrivateKey(private, authorityPlace)
+		if err != nil {
+			return nil, "", err
+		}
+		signer, err := ssh.NewSignerFromKey(private)
+		if err != nil {
+			return nil, "", err
+		}
+		line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))) + " lanvoy-terminal-authority"
+		if _, err := s.db.Exec(ctx, `
+			INSERT INTO facts.terminal_authority (public_key, private_key, created_at) VALUES ($1, $2, $3)
+			ON CONFLICT (only_one) DO NOTHING`, line, s.box.Seal(pem.EncodeToMemory(block), authorityPlace), s.now()); err != nil {
+			return nil, "", err
+		}
+		return s.authority(ctx)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	private, err := s.box.Open(sealed, authorityPlace)
+	if err != nil {
+		return nil, "", fmt.Errorf("the terminal authority's key: %w", err)
+	}
+	signer, err := ssh.ParsePrivateKey(private)
+	return signer, public, err
+}
+
+// AuthorityKey returns the authority's public key, as authorized_keys holds
+// it, for machines to trust.
+func (s *Service) AuthorityKey(ctx context.Context) (string, error) {
+	_, public, err := s.authority(ctx)
+	return public, err
+}
+
+// certificate signs key for one session of person: their account its only
+// principal, the session and the person in its ID, a terminal and nothing
+// else allowed.
+func (s *Service) certificate(ctx context.Context, session int64, p access.Person, key ssh.PublicKey) (*ssh.Certificate, error) {
+	ca, _, err := s.authority(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	cert := &ssh.Certificate{
+		Key:             key,
+		Serial:          uint64(session), //nolint:gosec // Session numbers are positive.
+		CertType:        ssh.UserCert,
+		KeyId:           fmt.Sprintf("lanvoy terminal session %d for %s (%s)", session, p.Name, p.Username),
+		ValidPrincipals: []string{p.Username},
+		ValidAfter:      uint64(now.Add(-certificateBefore).Unix()), //nolint:gosec // After 1970.
+		ValidBefore:     uint64(now.Add(certificateAfter).Unix()),   //nolint:gosec // After 1970.
+		Permissions:     ssh.Permissions{Extensions: map[string]string{"permit-pty": ""}},
+	}
+	if err := cert.SignCert(rand.Reader, ca); err != nil {
+		return nil, err
+	}
+	return cert, nil
+}
+
+// Allowed checks that person may open a terminal on machine, and returns
+// the grant it would use there, if the machine asks one.
+func (s *Service) Allowed(ctx context.Context, person, machine int64) (access.Person, int64, error) {
+	p, err := s.people.Person(ctx, person)
+	if err != nil {
+		return access.Person{}, 0, err
+	}
+	if p.State != access.Active {
+		return access.Person{}, 0, fmt.Errorf("%w: your account is %s", ErrNotAllowed, p.State)
+	}
+	m, err := s.machines.Machine(ctx, machine)
+	if err != nil {
+		return access.Person{}, 0, err
+	}
+	switch {
+	case m.State == machines.Observed:
+		return access.Person{}, 0, fmt.Errorf("%w: %s is only observed; adopt it first", ErrNotAllowed, m.HostName)
+	case !m.Reachable:
+		return access.Person{}, 0, fmt.Errorf("%w: %s does not answer", ErrNotAllowed, m.HostName)
+	}
+	var covered, inPlace bool
+	if err := s.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM accounts.scopes WHERE person_id = $1 AND machine_id = $2 AND level IN ('whole', 'guests')),
+		       EXISTS (SELECT FROM live.machine_accounts WHERE person_id = $1 AND machine_id = $2 AND active AND owed_since IS NULL)`,
+		person, machine).Scan(&covered, &inPlace); err != nil {
+		return access.Person{}, 0, err
+	}
+	switch {
+	case !covered:
+		return access.Person{}, 0, fmt.Errorf("%w: your scopes do not cover the whole of %s or its guests", ErrNotAllowed, m.HostName)
+	case !inPlace:
+		return access.Person{}, 0, fmt.Errorf("%w: your account on %s is not in place yet", ErrNotAllowed, m.HostName)
+	case !m.ApprovalForEveryChange:
+		return p, 0, nil
+	}
+	var grant int64
+	err = s.db.QueryRow(ctx, `
+		SELECT change_id FROM live.terminal_grants
+		WHERE person_id = $1 AND machine_id = $2 AND NOT used AND expires_at > $3
+		ORDER BY expires_at LIMIT 1`, person, machine, s.now()).Scan(&grant)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return access.Person{}, 0, ErrNeedsGrant
+	}
+	return p, grant, err
+}
+
+// Session is an open terminal.
+type Session struct {
+	ID      int64
+	Person  int64
+	Machine int64
+	shell   sshconn.Shell
+	conn    sshconn.Machine
+	s       *Service
+	once    sync.Once
+	closed  chan struct{}
+}
+
+// Shell is the session's shell, for its input and output.
+func (t *Session) Shell() sshconn.Shell { return t.shell }
+
+// Closed closes once the session ends.
+func (t *Session) Closed() <-chan struct{} { return t.closed }
+
+// Close ends the session and records when.
+func (t *Session) Close() {
+	t.once.Do(func() {
+		_ = t.shell.Close()
+		_ = t.conn.Close()
+		close(t.closed)
+		t.s.mu.Lock()
+		delete(t.s.open, t.ID)
+		t.s.mu.Unlock()
+		_, _ = t.s.db.Exec(context.Background(),
+			"INSERT INTO history.terminal_session_ends (session_id) VALUES ($1) ON CONFLICT DO NOTHING", t.ID)
+	})
+}
+
+// Open opens a terminal of cols by rows for person on machine, signed in as
+// their own account, and records the session. A grant it uses is spent.
+func (s *Service) Open(ctx context.Context, person, machine int64, cols, rows int) (*Session, error) {
+	p, grant, err := s.Allowed(ctx, person, machine)
+	if err != nil {
+		return nil, err
+	}
+	var id int64
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if grant != 0 {
+			tag, err := tx.Exec(ctx, "UPDATE live.terminal_grants SET used = true WHERE change_id = $1 AND NOT used", grant)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return ErrNeedsGrant
+			}
+		}
+		var grantChange *int64
+		if grant != 0 {
+			grantChange = &grant
+		}
+		return tx.QueryRow(ctx, "INSERT INTO history.terminal_sessions (person_id, machine_id, grant_change) VALUES ($1, $2, $3) RETURNING id",
+			person, machine, grantChange).Scan(&id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	end := func() {
+		_, _ = s.db.Exec(context.Background(), "INSERT INTO history.terminal_session_ends (session_id) VALUES ($1) ON CONFLICT DO NOTHING", id)
+	}
+	public, private, _ := ed25519.GenerateKey(rand.Reader)
+	key, _ := ssh.NewPublicKey(public)
+	block, err := ssh.MarshalPrivateKey(private, "")
+	if err != nil {
+		end()
+		return nil, err
+	}
+	cert, err := s.certificate(ctx, id, p, key)
+	if err != nil {
+		end()
+		return nil, err
+	}
+	conn, err := s.machines.DialPerson(ctx, machine, p.Username, sshconn.Auth{PrivateKey: pem.EncodeToMemory(block), Certificate: cert})
+	if err != nil {
+		end()
+		return nil, fmt.Errorf("sign in as %s: %w", p.Username, err)
+	}
+	shell, err := conn.Shell(context.WithoutCancel(ctx), cols, rows)
+	if err != nil {
+		_ = conn.Close()
+		end()
+		return nil, err
+	}
+	t := &Session{ID: id, Person: person, Machine: machine, shell: shell, conn: conn, s: s, closed: make(chan struct{})}
+	s.mu.Lock()
+	s.open[id] = t
+	s.mu.Unlock()
+	// A shell that ends, as when its person types exit, ends the session.
+	go func() {
+		_ = shell.Wait()
+		t.Close()
+	}()
+	return t, nil
+}
+
+// CloseFor closes person's open terminals: on machine, or on every machine
+// when machine is zero, as when they lose a scope or are disabled.
+func (s *Service) CloseFor(person, machine int64) {
+	s.mu.Lock()
+	var closing []*Session
+	for _, t := range s.open {
+		if t.Person == person && (machine == 0 || t.Machine == machine) {
+			closing = append(closing, t)
+		}
+	}
+	s.mu.Unlock()
+	for _, t := range closing {
+		t.Close()
+	}
+}
+
+// CloseAll closes every open terminal, as when Lanvoy stops.
+func (s *Service) CloseAll() {
+	s.mu.Lock()
+	all := make([]*Session, 0, len(s.open))
+	for _, t := range s.open {
+		all = append(all, t)
+	}
+	s.mu.Unlock()
+	for _, t := range all {
+		t.Close()
+	}
+}

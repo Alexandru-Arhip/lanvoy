@@ -195,6 +195,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/terminal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A terminal on the machine, as a WebSocket
+         * @description Upgrades to a WebSocket carrying a terminal, signed in as one's own
+         *     account on the machine through Lanvoy's certificate authority: binary
+         *     messages carry what is typed and what the terminal shows; a text
+         *     message {"cols": 80, "rows": 24} resizes it. It opens only on an
+         *     adopted machine one's whole or guests scope covers, where one's
+         *     account is in place; on a machine where every change needs approval,
+         *     it spends an approved grant. From the same origin only.
+         */
+        get: operations["terminal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/terminal/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether one may open a terminal on the machine now
+         * @description A browser's WebSocket cannot read why an upgrade was refused; the page asks here first.
+         */
+        get: operations["checkTerminal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/terminal/grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview a grant to open one terminal on a machine where every change needs approval */
+        post: operations["previewTerminalGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}/time-zone": {
         parameters: {
             query?: never;
@@ -1032,6 +1101,11 @@ export interface components {
             scopes: components["schemas"]["Scope"][];
             keys: components["schemas"]["SSHKey"][];
         };
+        TerminalCheck: {
+            /** @enum {string} */
+            state: "allowed" | "needs grant" | "not allowed";
+            reason: string;
+        };
         SSHKey: {
             fingerprint: string;
             comment: string;
@@ -1157,7 +1231,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -1521,6 +1595,79 @@ export interface operations {
             201: components["responses"]["Previewed"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    terminal: {
+        parameters: {
+            query?: {
+                cols?: number;
+                rows?: number;
+            };
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description The machine needs a grant first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checkTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether a terminal opens, needs a grant first, or may not open, and why. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalCheck"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewTerminalGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
         };

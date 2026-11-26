@@ -29,6 +29,8 @@ const (
 	Update          = "update"
 	SetupCode       = "setup code"
 	AccountSetUp    = "account set up"
+	AccountCaughtUp = "account caught up"
+	TerminalSession = "terminal session"
 )
 
 // Entry is one event in the history.
