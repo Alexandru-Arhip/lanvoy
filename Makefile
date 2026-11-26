@@ -22,8 +22,24 @@ DEB_VERSION ?= 0.1.0~dev.$(shell TZ=UTC git log -1 --format=%cd --date=format-lo
 PACKAGE     := bin/lanvoy_$(DEB_VERSION)_amd64.deb
 RELEASE     := bin/release/lanvoy
 
-# The tools that build the image, from image/Containerfile.
+# The tools that build the repository and the image, from image/Containerfile.
 IMAGE_TOOLS := lanvoy-image-tools
+
+# The Debian snapshot the repository is built from; move it on purpose.
+SNAPSHOT := 20261125T000000Z
+
+# Where machines made from the image find Lanvoy's repository: the lab's,
+# until the public one is chosen (#74).
+REPOSITORY_URL ?= http://192.168.150.1:8080/
+
+# The key that signs development builds of the repository, outside git.
+REPOSITORY_GNUPG := .dev/repository-gnupg
+
+# Runs a command in the tools' container, with the files it writes given back
+# to the developer.
+in_tools = docker run --rm --privileged --volume "$(CURDIR):/src" --workdir /src $(IMAGE_TOOLS) sh -c \
+	'$(1); status=$$?; chown -R $(shell id -u):$(shell id -g) $(2); exit $$status'
+
 
 # The end-to-end test's own database, made anew each run.
 E2E_DATABASE_URL  := postgres://lanvoy@127.0.0.1:5432/lanvoy_e2e?sslmode=disable
@@ -34,7 +50,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build package image check clean generate serve web-dev db-up db-down create-admin lab-up lab-down lab-test lab-e2e lab-image \
+.PHONY: help fmt lint test build package repository image check clean generate serve web-dev db-up db-down create-admin lab-up lab-down lab-test lab-e2e lab-image \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
 
@@ -44,7 +60,7 @@ help: ## List the tasks
 fmt: web/node_modules ## Format the Go code, the interface and the shell scripts
 	$(TOOLS) golangci-lint fmt
 	$(NPM) run format
-	$(TOOLS) shfmt -w lab packaging image
+	$(TOOLS) shfmt -w lab packaging image repository
 
 lint: go-lint web-lint shell-lint ## Verify formatting, lint, check types and find known vulnerabilities
 
@@ -57,15 +73,13 @@ package: web-build ## Build a release of Lanvoy and its Debian package, as bin/l
 	go build -trimpath -tags webui -ldflags "-X main.version=$(VERSION)" -o $(RELEASE) ./cmd/lanvoy
 	packaging/build.sh '$(DEB_VERSION)' $(RELEASE) $(PACKAGE)
 
-image: package ## Build the Lanvoy machine image, as bin/image/lanvoy.raw and lanvoy.qcow2
+repository: package $(REPOSITORY_GNUPG) ## Build Lanvoy's package repository, in bin/repository, signed with the development key
 	docker build --quiet --tag $(IMAGE_TOOLS) --file image/Containerfile image
-	rm -rf bin/image && mkdir -p bin/image/packages bin/image-cache
-	cp $(PACKAGE) bin/image/packages/
-	docker run --rm --privileged --volume "$(CURDIR):/src" --workdir /src/image $(IMAGE_TOOLS) sh -c ' \
-		mkosi --package-directory=/src/bin/image/packages --cache-directory=/src/bin/image-cache \
-			--output-directory=/src/bin/image --force build \
-		&& qemu-img convert -O qcow2 /src/bin/image/lanvoy.raw /src/bin/image/lanvoy.qcow2; \
-		status=$$?; chown -R $(shell id -u):$(shell id -g) /src/bin/image /src/bin/image-cache; exit $$status'
+	rm -rf bin/repository
+	$(call in_tools,repository/build.sh $(SNAPSHOT) /src/$(PACKAGE) /src/$(REPOSITORY_GNUPG) /src/bin/repository /src/bin/repository-cache,/src/bin/repository /src/bin/repository-cache /src/$(REPOSITORY_GNUPG))
+
+image: repository ## Build the Lanvoy machine image from the repository, as bin/image/lanvoy.raw and lanvoy.qcow2
+	$(call in_tools,image/build.sh $(REPOSITORY_URL),/src/bin/image /src/bin/image-trees /src/bin/image-cache)
 
 check: go-check web-check shell-lint ## Do what GitHub Actions verifies on each pull request
 
@@ -103,8 +117,8 @@ lab-up: ## Create the two lab machines in libvirt
 lab-down: ## Destroy the lab machines; the verified image stays
 	lab/lab.sh down
 
-lab-test: db-up package ## Prove the connector and the package on the lab machines; run make lab-up first
-	LANVOY_PACKAGE=$(abspath $(PACKAGE)) \
+lab-test: db-up repository ## Prove the connector, the package and the repository on the lab machines; run make lab-up first
+	LANVOY_PACKAGE=$(abspath $(PACKAGE)) LANVOY_REPOSITORY=$(abspath bin/repository) \
 		go test -tags '$(TAGS) lab' -count=1 -timeout 30m -v -run '^TestLab' ./internal/machines/ ./packaging/
 
 lab-e2e: db-up build ## Walk the done condition in a browser on the lab; run make lab-up first
@@ -121,9 +135,17 @@ lab-image: image ## Boot the image in the lab, set it up through its serial cons
 	lab/lab.sh image-down
 
 shell-lint:
-	$(TOOLS) shfmt -d lab packaging image
+	$(TOOLS) shfmt -d lab packaging image repository
 	docker run --rm --volume "$(CURDIR):/mnt:ro" --workdir /mnt $(SHELLCHECK) \
-		lab/lab.sh image/mkosi.postinst.chroot packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
+		lab/lab.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
+
+# A signing key for development builds of the repository, made in the tools'
+# container.
+$(REPOSITORY_GNUPG):
+	docker build --quiet --tag $(IMAGE_TOOLS) --file image/Containerfile image
+	mkdir -p .dev
+	$(call in_tools,mkdir -m 0700 /src/$@ && GNUPGHOME=/src/$@ gpg --batch --passphrase "" --quick-generate-key \
+		"Lanvoy repository (development) <development@lanvoy.invalid>" ed25519 sign never,/src/$@)
 
 # A random data key, readable by its owner only.
 $(DEV_KEY_FILE):

@@ -55,6 +55,22 @@ func TestLabImage(t *testing.T) {
 		}
 	}
 
+	// The image lists only Lanvoy's repository, and trusts only its key.
+	root := rootFileSystem(t)
+	if got := root.list(t, "/etc/apt/sources.list.d"); !slices.Equal(got, []string{"lanvoy.sources"}) {
+		t.Errorf("the image's apt sources are %v, want Lanvoy's alone", got)
+	}
+	if got := root.list(t, "/usr/share/keyrings"); !slices.Equal(got, []string{"lanvoy-archive-keyring.pgp"}) {
+		t.Errorf("the image's keyrings are %v, want Lanvoy's alone", got)
+	}
+	if got := root.list(t, "/etc/apt"); slices.Contains(got, "sources.list") || slices.Contains(got, "trusted.gpg") || slices.Contains(got, "trusted.gpg.d") {
+		t.Errorf("/etc/apt holds %v, want no other sources or trusted keys", got)
+	}
+	if sources := root.read(t, "/etc/apt/sources.list.d/lanvoy.sources"); !strings.Contains(sources, "URIs: http://192.168.150.1:8080/") ||
+		!strings.Contains(sources, "Signed-By: /usr/share/keyrings/lanvoy-archive-keyring.pgp") {
+		t.Errorf("the image's source reads:\n%s", sources)
+	}
+
 	d := labtest.NewDomain(t, "lanvoy-lab-image")
 	console := boot(t, d)
 
@@ -216,6 +232,83 @@ func checkBackup(t *testing.T, storage *labtest.Storage, b backup, recoveryKey s
 		!bytes.Contains(files["backup.json"], []byte(`"format": 1`)) {
 		t.Errorf("the backup holds %d bytes of dump, settings %q and meta %q", len(files["record.dump"]), files["lanvoy.env"], files["backup.json"])
 	}
+}
+
+// fileSystem is the image's root file system, copied out of bin/image to be
+// read without booting it.
+type fileSystem string
+
+func rootFileSystem(t *testing.T) fileSystem {
+	t.Helper()
+	const image = "../bin/image/lanvoy.raw"
+	out, err := exec.CommandContext(t.Context(), "sfdisk", "--json", image).Output()
+	if err != nil {
+		t.Fatalf("read the image's partitions: %v", err)
+	}
+	var table struct {
+		PartitionTable struct {
+			SectorSize int64 `json:"sectorsize"`
+			Partitions []struct {
+				Type        string
+				Start, Size int64
+			}
+		}
+	}
+	if err := json.Unmarshal(out, &table); err != nil {
+		t.Fatalf("read the image's partitions: %v", err)
+	}
+	for _, p := range table.PartitionTable.Partitions {
+		if !strings.EqualFold(p.Type, rootPartition) {
+			continue
+		}
+		src, err := os.Open(image)
+		if err != nil {
+			t.Fatalf("open the image: %v", err)
+		}
+		defer func() { _ = src.Close() }()
+		path := filepath.Join(t.TempDir(), "root.img")
+		dst, err := os.Create(path)
+		if err != nil {
+			t.Fatalf("copy the root file system: %v", err)
+		}
+		sector := table.PartitionTable.SectorSize
+		if _, err := io.Copy(dst, io.NewSectionReader(src, p.Start*sector, p.Size*sector)); err != nil {
+			t.Fatalf("copy the root file system: %v", err)
+		}
+		_ = dst.Close()
+		return fileSystem(path)
+	}
+	t.Fatal("the image has no root partition")
+	return ""
+}
+
+func (fs fileSystem) debugfs(t *testing.T, request string) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "debugfs", "-R", request, string(fs)).Output()
+	if err != nil {
+		t.Fatalf("debugfs %s: %v", request, err)
+	}
+	return string(out)
+}
+
+// list names what a folder of the image holds.
+func (fs fileSystem) list(t *testing.T, dir string) []string {
+	t.Helper()
+	var names []string
+	// ls -p prints /inode/mode/uid/gid/name/size/ for each entry.
+	for _, line := range strings.Split(fs.debugfs(t, "ls -p "+dir), "\n") {
+		if fields := strings.Split(line, "/"); len(fields) > 5 && fields[5] != "." && fields[5] != ".." {
+			names = append(names, fields[5])
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// read returns a file of the image.
+func (fs fileSystem) read(t *testing.T, path string) string {
+	t.Helper()
+	return fs.debugfs(t, "cat "+path)
 }
 
 // loginServers are Debian's packages that let someone sign in over the
