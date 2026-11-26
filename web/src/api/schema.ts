@@ -293,6 +293,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/updates/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply the newest version now
+         * @description Only admins may. Lanvoy installs the version named at once, if it is
+         *     still the newest, within the window or not: a fix or a feature update.
+         *     It backs up and takes a snapshot first, and undoes the update if it
+         *     fails.
+         */
+        post: operations["applyUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/updates/window": {
         parameters: {
             query?: never;
@@ -548,6 +571,10 @@ export interface components {
             destination?: components["schemas"]["Destination"];
             backups: components["schemas"]["Backup"][];
         };
+        ApplyUpdate: {
+            /** @description The version to apply, as the state of updates showed it. */
+            version: string;
+        };
         /** @description When fixes install themselves, for two hours from the hour given, in UTC. */
         UpdateWindow: {
             days: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
@@ -753,7 +780,7 @@ export interface components {
         /** @description Something changed; fetch it again. */
         Event: {
             /** @enum {string} */
-            kind: "machine" | "change" | "backup" | "flag";
+            kind: "machine" | "change" | "backup" | "flag" | "update";
             /** Format: int64 */
             id: number;
         };
@@ -1225,6 +1252,32 @@ export interface operations {
                     "application/json": components["schemas"]["Updates"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    applyUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyUpdate"];
+            };
+        };
+        responses: {
+            /** @description The update has started; the state of updates follows it. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];

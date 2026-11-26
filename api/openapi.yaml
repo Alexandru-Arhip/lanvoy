@@ -336,6 +336,32 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+  /updates/apply:
+    post:
+      operationId: applyUpdate
+      summary: Apply the newest version now
+      description: |
+        Only admins may. Lanvoy installs the version named at once, if it is
+        still the newest, within the window or not: a fix or a feature update.
+        It backs up and takes a snapshot first, and undoes the update if it
+        fails.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplyUpdate"
+      responses:
+        "202":
+          description: The update has started; the state of updates follows it.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /updates/window:
     post:
       operationId: previewUpdateWindow
@@ -738,6 +764,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Backup"
+    ApplyUpdate:
+      type: object
+      required: [version]
+      properties:
+        version:
+          description: The version to apply, as the state of updates showed it.
+          type: string
     UpdateWindow:
       description: When fixes install themselves, for two hours from the hour given, in UTC.
       type: object
@@ -1119,7 +1152,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [machine, change, backup, flag]
+          enum: [machine, change, backup, flag, update]
         id:
           type: integer
           format: int64

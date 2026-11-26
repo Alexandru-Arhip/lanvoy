@@ -73,6 +73,7 @@ const (
 	EventKindChange  EventKind = "change"
 	EventKindFlag    EventKind = "flag"
 	EventKindMachine EventKind = "machine"
+	EventKindUpdate  EventKind = "update"
 )
 
 // Valid indicates whether the value is a known member of the EventKind enum.
@@ -85,6 +86,8 @@ func (e EventKind) Valid() bool {
 	case EventKindFlag:
 		return true
 	case EventKindMachine:
+		return true
+	case EventKindUpdate:
 		return true
 	default:
 		return false
@@ -311,6 +314,12 @@ func (e UpdatesKind) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// ApplyUpdate defines model for ApplyUpdate.
+type ApplyUpdate struct {
+	// Version The version to apply, as the state of updates showed it.
+	Version string `json:"version"`
 }
 
 // Approval defines model for Approval.
@@ -723,6 +732,9 @@ type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
 // SignInJSONRequestBody defines body for SignIn for application/json ContentType.
 type SignInJSONRequestBody = SignIn
 
+// ApplyUpdateJSONRequestBody defines body for ApplyUpdate for application/json ContentType.
+type ApplyUpdateJSONRequestBody = ApplyUpdate
+
 // PreviewUpdateWindowJSONRequestBody defines body for PreviewUpdateWindow for application/json ContentType.
 type PreviewUpdateWindowJSONRequestBody = UpdateWindow
 
@@ -803,6 +815,9 @@ type ServerInterface interface {
 	// GetUpdates The state of updates
 	// (GET /updates)
 	GetUpdates(w http.ResponseWriter, r *http.Request)
+	// ApplyUpdate Apply the newest version now
+	// (POST /updates/apply)
+	ApplyUpdate(w http.ResponseWriter, r *http.Request)
 	// CheckUpdates Check for updates now
 	// (POST /updates/check)
 	CheckUpdates(w http.ResponseWriter, r *http.Request)
@@ -1362,6 +1377,20 @@ func (siw *ServerInterfaceWrapper) GetUpdates(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// ApplyUpdate operation middleware
+func (siw *ServerInterfaceWrapper) ApplyUpdate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApplyUpdate(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CheckUpdates operation middleware
 func (siw *ServerInterfaceWrapper) CheckUpdates(w http.ResponseWriter, r *http.Request) {
 
@@ -1528,6 +1557,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups/destination", wrapper.PreviewBackupDestination)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/updates", wrapper.GetUpdates)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/updates/check", wrapper.CheckUpdates)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/updates/apply", wrapper.ApplyUpdate)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/updates/window", wrapper.PreviewUpdateWindow)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/emergency-keys", wrapper.ListEmergencyKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/emergency-keys", wrapper.PreviewEmergencyKeys)
@@ -2909,6 +2939,78 @@ func (response GetUpdates401JSONResponse) VisitGetUpdatesResponse(w http.Respons
 	return err
 }
 
+type ApplyUpdateRequestObject struct {
+	Body *ApplyUpdateJSONRequestBody
+}
+
+type ApplyUpdateResponseObject interface {
+	VisitApplyUpdateResponse(w http.ResponseWriter) error
+}
+
+type ApplyUpdate202Response struct {
+}
+
+func (response ApplyUpdate202Response) VisitApplyUpdateResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type ApplyUpdate400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ApplyUpdate400JSONResponse) VisitApplyUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApplyUpdate401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ApplyUpdate401JSONResponse) VisitApplyUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApplyUpdate403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ApplyUpdate403JSONResponse) VisitApplyUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApplyUpdate409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ApplyUpdate409JSONResponse) VisitApplyUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CheckUpdatesRequestObject struct {
 }
 
@@ -3113,6 +3215,9 @@ type StrictServerInterface interface {
 	// GetUpdates The state of updates
 	// (GET /updates)
 	GetUpdates(ctx context.Context, request GetUpdatesRequestObject) (GetUpdatesResponseObject, error)
+	// ApplyUpdate Apply the newest version now
+	// (POST /updates/apply)
+	ApplyUpdate(ctx context.Context, request ApplyUpdateRequestObject) (ApplyUpdateResponseObject, error)
 	// CheckUpdates Check for updates now
 	// (POST /updates/check)
 	CheckUpdates(ctx context.Context, request CheckUpdatesRequestObject) (CheckUpdatesResponseObject, error)
@@ -3832,6 +3937,37 @@ func (sh *strictHandler) GetUpdates(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetUpdatesResponseObject); ok {
 		if err := validResponse.VisitGetUpdatesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApplyUpdate operation middleware
+func (sh *strictHandler) ApplyUpdate(w http.ResponseWriter, r *http.Request) {
+	var request ApplyUpdateRequestObject
+
+	var body ApplyUpdateJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ApplyUpdate(ctx, request.(ApplyUpdateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApplyUpdate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApplyUpdateResponseObject); ok {
+		if err := validResponse.VisitApplyUpdateResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -244,3 +244,125 @@ describe("backups", () => {
     });
   });
 });
+
+const updatesState = {
+  installed: "0.1.1",
+  newest: "0.2.0",
+  kind: "feature",
+  checkedAt: "2026-11-26T10:00:00Z",
+  updating: false,
+  window: { days: ["saturday", "sunday"], startHour: 22 },
+  updates: [
+    {
+      at: "2026-11-26T03:10:00Z",
+      from: "0.1.1",
+      to: "0.1.2",
+      kind: "fix",
+      outcome: "failed",
+      reason: "apt-get full-upgrade failed",
+    },
+    {
+      at: "2026-11-25T03:05:00Z",
+      startedBy: "Grace Example",
+      from: "0.1.0",
+      to: "0.1.1",
+      kind: "fix",
+      outcome: "succeeded",
+    },
+  ],
+};
+
+describe("updates", () => {
+  test("the versions, the window and the latest updates are shown, and an update is applied once confirmed", async () => {
+    const requests = renderApp("/updates", [
+      session,
+      { method: "GET", path: "/updates", status: 200, body: updatesState },
+      { method: "POST", path: "/updates/apply", status: 202 },
+    ]);
+    expect((await screen.findByTestId("versions")).textContent).toContain(
+      "Lanvoy 0.1.1 is installed; 0.2.0 is a feature update, which waits for an admin.",
+    );
+    expect(screen.getByTestId("window").textContent).toBe(
+      "Fixes install themselves Saturday, Sunday, from 22:00 to 00:00 UTC.",
+    );
+    expect(
+      screen.getByText("failed and undone: apt-get full-upgrade failed"),
+    ).toBeDefined();
+    expect(screen.getByText("Lanvoy, within the window")).toBeDefined();
+    expect(screen.getByText("Grace Example")).toBeDefined();
+
+    // Nothing is applied before the admin confirms.
+    fireEvent.click(screen.getByRole("button", { name: "Apply 0.2.0 now" }));
+    expect(screen.getByText(/should the update fail/)).toBeDefined();
+    expect(requests.some((r) => r.path === "/api/v1/updates/apply")).toBe(
+      false,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Apply 0.2.0" }));
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/updates/apply")?.body,
+      ).toEqual({ version: "0.2.0" });
+    });
+  });
+
+  test("a new window is previewed as a change", async () => {
+    const requests = renderApp("/updates", [
+      session,
+      { method: "GET", path: "/updates", status: 200, body: updatesState },
+      {
+        method: "POST",
+        path: "/updates/window",
+        status: 201,
+        body: { ...report, change: 9 },
+      },
+      { method: "GET", path: "/changes/9", status: 200, body: report },
+    ]);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Monday" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Sunday" }));
+    fireEvent.change(screen.getByRole("combobox", { name: /From, in UTC/ }), {
+      target: { value: "3" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview the change" }));
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/updates/window")?.body,
+      ).toEqual({ days: ["monday", "saturday"], startHour: 3 });
+    });
+    expect(
+      await screen.findByText("Register the company's emergency keys"),
+    ).toBeDefined();
+  });
+
+  test("an update that runs is shown, and offers nothing to apply", async () => {
+    renderApp("/updates", [
+      session,
+      {
+        method: "GET",
+        path: "/updates",
+        status: 200,
+        body: { ...updatesState, updating: true },
+      },
+    ]);
+    expect((await screen.findByTestId("updating")).textContent).toContain(
+      "An update runs",
+    );
+    expect(screen.queryByRole("button", { name: /Apply/ })).toBeNull();
+  });
+
+  test("a check that fails says why", async () => {
+    renderApp("/updates", [
+      session,
+      { method: "GET", path: "/updates", status: 200, body: updatesState },
+      {
+        method: "POST",
+        path: "/updates/check",
+        status: 409,
+        body: { message: "reach the update helper: connection refused" },
+      },
+    ]);
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "reach the update helper: connection refused",
+    );
+  });
+});

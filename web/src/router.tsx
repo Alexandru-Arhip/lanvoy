@@ -16,6 +16,7 @@ import { Layout } from "./views/Layout";
 import { Machine } from "./views/Machine";
 import { Machines } from "./views/Machines";
 import { SignIn } from "./views/SignIn";
+import { Updates } from "./views/Updates";
 
 const id = {
   parse: (value: string) => Number(value),
@@ -69,6 +70,12 @@ const backupsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/backups",
   component: Backups,
+});
+
+const updatesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/updates",
+  component: Updates,
 });
 
 const certificateRoute = createRoute({
@@ -125,6 +132,7 @@ export const routeTree = rootRoute.addChildren([
     keysRoute,
     certificateRoute,
     backupsRoute,
+    updatesRoute,
     changeRoute,
     historyRoute,
   ]),

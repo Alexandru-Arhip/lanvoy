@@ -123,3 +123,18 @@ func (s *Server) PreviewUpdateWindow(ctx context.Context, req PreviewUpdateWindo
 	}
 	return PreviewUpdateWindow201JSONResponse{p}, nil
 }
+
+// ApplyUpdate installs the newest version now, at an admin's request.
+func (s *Server) ApplyUpdate(ctx context.Context, req ApplyUpdateRequestObject) (ApplyUpdateResponseObject, error) {
+	who := session(ctx)
+	if who.Role != access.Admin {
+		return nil, fail(http.StatusForbidden, errors.New("only admins apply updates"))
+	}
+	if req.Body == nil || req.Body.Version == "" {
+		return nil, fail(http.StatusBadRequest, errors.New("name the version to apply"))
+	}
+	if err := s.Updates.Apply(ctx, s.Background, who.PersonID, req.Body.Version); err != nil {
+		return nil, fail(http.StatusConflict, err)
+	}
+	return ApplyUpdate202Response{}, nil
+}

@@ -77,9 +77,11 @@ type Service struct {
 	opts    Options
 	now     func() time.Time
 
-	mu        sync.Mutex // Guards state.
-	state     State
-	recording sync.Mutex // One reader of the outcomes at a time.
+	mu         sync.Mutex // Guards state, installing and onChange.
+	state      State
+	installing bool // Lanvoy holds the engine for an update.
+	onChange   func()
+	recording  sync.Mutex // One reader of the outcomes at a time.
 	// refusedIn is when the window last opened in which a refusal entered
 	// the history, so each window records it once.
 	refusedIn time.Time
@@ -98,6 +100,28 @@ func (s *Service) UseEngine(engine *changes.Engine) {
 	engine.SetGate(s.Gate)
 }
 
+// Refusal says why an update cannot be applied now.
+type Refusal string
+
+func (r Refusal) Error() string { return string(r) }
+
+// OnChange calls f whenever what Lanvoy knows of updates changes, for live
+// state.
+func (s *Service) OnChange(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onChange = f
+}
+
+func (s *Service) changed() {
+	s.mu.Lock()
+	f := s.onChange
+	s.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
 // Gate keeps changes from starting while an update runs, even past the
 // restart of the core that began it.
 func (s *Service) Gate(context.Context) error {
@@ -112,7 +136,7 @@ func (s *Service) State() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.state
-	st.Updating = s.Gate(context.Background()) != nil
+	st.Updating = s.installing || s.Gate(context.Background()) != nil
 	return st
 }
 
@@ -146,30 +170,11 @@ func (s *Service) ask(ctx context.Context, req Request, each func(Reply) error) 
 // Check asks the repository for updates, raises or clears the flag, and
 // starts a fix when the window is open, in the background.
 func (s *Service) Check(ctx context.Context, background context.Context) (State, error) {
-	if _, err := s.RecordOutcomes(ctx); err != nil {
-		return State{}, err
+	st, err := s.refresh(ctx)
+	if err != nil || st.Updating {
+		return st, err
 	}
-	if st := s.State(); st.Updating {
-		// The helper's apt holds the package database; its outcome, once
-		// recorded, brings a new check.
-		return st, nil
-	}
-	var reply Reply
-	if err := s.ask(ctx, Request{Action: "check"}, func(r Reply) error {
-		reply = r
-		return nil
-	}); err != nil {
-		return State{}, err
-	}
-	now := s.now()
-	s.mu.Lock()
-	s.state = State{Installed: reply.Installed, Newest: reply.Candidate, CheckedAt: now, Refused: reply.Refused, Unreachable: reply.Unreachable}
-	if reply.Candidate != "" && reply.Candidate != reply.Installed {
-		s.state.Kind = KindOf(reply.Installed, reply.Candidate)
-	}
-	st := s.state
-	s.mu.Unlock()
-
+	now := st.CheckedAt
 	w, err := s.Window(ctx)
 	if err != nil {
 		return st, err
@@ -211,6 +216,76 @@ func (s *Service) Check(ctx context.Context, background context.Context) (State,
 	return st, nil
 }
 
+// refresh records what updates the helper finished, then asks it which
+// version is installed and which is the newest, unless an update runs.
+func (s *Service) refresh(ctx context.Context) (State, error) {
+	if _, err := s.RecordOutcomes(ctx); err != nil {
+		return State{}, err
+	}
+	if st := s.State(); st.Updating {
+		// The helper's apt holds the package database; its outcome, once
+		// recorded, brings a new check.
+		return st, nil
+	}
+	var reply Reply
+	if err := s.ask(ctx, Request{Action: "check"}, func(r Reply) error {
+		reply = r
+		return nil
+	}); err != nil {
+		return State{}, err
+	}
+	s.mu.Lock()
+	s.state = State{Installed: reply.Installed, Newest: reply.Candidate, CheckedAt: s.now(), Refused: reply.Refused, Unreachable: reply.Unreachable}
+	if reply.Candidate != "" && reply.Candidate != reply.Installed {
+		s.state.Kind = KindOf(reply.Installed, reply.Candidate)
+	}
+	st := s.state
+	s.mu.Unlock()
+	s.changed()
+	return st, nil
+}
+
+// Apply installs the newest version at once, at the request of an admin,
+// within the window or not: a fix or a feature update. version is the one
+// the admin saw; it must still be the newest.
+func (s *Service) Apply(ctx, background context.Context, person int64, version string) error {
+	st, err := s.refresh(ctx)
+	if err != nil {
+		return err
+	}
+	switch {
+	case st.Updating:
+		return Refusal("an update runs already")
+	case st.Unreachable != "":
+		return Refusal("the repository cannot be reached: " + st.Unreachable)
+	case st.Refused != "":
+		return Refusal("the repository was refused: " + st.Refused)
+	case st.Kind == "":
+		return Refusal(fmt.Sprintf("nothing to apply: %s is installed, the newest", st.Installed))
+	case st.Newest != version:
+		return Refusal(fmt.Sprintf("the newest version is now %s, not %s", st.Newest, version))
+	}
+	failed, err := s.failed(ctx, st.Newest)
+	if err != nil {
+		return err
+	}
+	if failed != "" {
+		return Refusal(fmt.Sprintf("the update to %s failed and was undone: %s; the next version published replaces it", st.Newest, failed))
+	}
+	release, err := s.engine.Hold(ctx)
+	if errors.Is(err, changes.ErrBusy) {
+		return Refusal("a change or an update runs; apply the update once it ends")
+	}
+	if err != nil {
+		return err
+	}
+	go func() {
+		defer release()
+		s.installHeld(background, st, person)
+	}()
+	return nil
+}
+
 // windowOpened returns when the window holding now opened.
 func windowOpened(w Window, now time.Time) time.Time {
 	for _, day := range []time.Time{now.UTC(), now.UTC().Add(-24 * time.Hour)} {
@@ -234,8 +309,8 @@ func (s *Service) failed(ctx context.Context, version string) (string, error) {
 	return reason, err
 }
 
-// install installs an update: it holds Lanvoy so no change starts, backs it
-// up, and hands the rest to the helper, which outlives Lanvoy's restart.
+// install installs a fix within the window: it holds Lanvoy so no change
+// starts, unless one runs, which the next check waits for.
 func (s *Service) install(ctx context.Context, st State) {
 	release, err := s.engine.Hold(ctx)
 	if errors.Is(err, changes.ErrBusy) {
@@ -246,7 +321,16 @@ func (s *Service) install(ctx context.Context, st State) {
 		return
 	}
 	defer release()
-	if _, err := s.backups.BackUp(ctx, 0); err != nil {
+	s.installHeld(ctx, st, 0)
+}
+
+// installHeld installs an update, at the request of person or of no one,
+// while Lanvoy is held: it backs up, and hands the rest to the helper,
+// which outlives Lanvoy's restart.
+func (s *Service) installHeld(ctx context.Context, st State, person int64) {
+	s.setInstalling(true)
+	defer s.setInstalling(false)
+	if _, err := s.backups.BackUp(ctx, person); err != nil {
 		_ = s.flags.Raise(ctx, FlagSubject, flags.ActNow,
 			fmt.Sprintf("The update to %s waits: the backup before it failed: %v.", st.Newest, err))
 		return
@@ -254,10 +338,17 @@ func (s *Service) install(ctx context.Context, st State) {
 	// The helper restarts Lanvoy, which ends this process, and records the
 	// outcome itself; an answer here means the update failed before it
 	// changed anything.
-	err = s.ask(ctx, Request{Action: "update", From: st.Installed, To: st.Newest, Kind: st.Kind}, func(Reply) error { return nil })
+	err := s.ask(ctx, Request{Action: "update", From: st.Installed, To: st.Newest, Kind: st.Kind, StartedBy: person}, func(Reply) error { return nil })
 	if err != nil {
 		_ = s.flags.Raise(ctx, FlagSubject, flags.ActNow, fmt.Sprintf("The update to %s could not start: %v.", st.Newest, err))
 	}
+}
+
+func (s *Service) setInstalling(on bool) {
+	s.mu.Lock()
+	s.installing = on
+	s.mu.Unlock()
+	s.changed()
 }
 
 // Run checks for updates every CheckInterval until ctx ends, and checks
@@ -317,6 +408,9 @@ func (s *Service) RecordOutcomes(ctx context.Context) (int, error) {
 		if err := os.Remove(file); err != nil {
 			return n, err
 		}
+	}
+	if len(files) > 0 {
+		s.changed()
 	}
 	return len(files), nil
 }
