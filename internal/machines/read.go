@@ -22,9 +22,42 @@ type Facts struct {
 	Kernel       string
 	StartedAt    time.Time
 	TimeZone     string
+	// Products are what the machine runs beyond its distribution; nil
+	// until read.
+	Products []Product
 
 	// BootID changes at every start, so a new one means a restart.
 	BootID string
+}
+
+// Product is software that makes a machine more than its distribution, such
+// as Proxmox VE on Debian, with its version.
+type Product struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// products are the products Lanvoy reads: each from the package whose
+// version is the product's, as the product itself reports it.
+var products = []struct{ key, name string }{
+	{"proxmox_ve", "Proxmox VE"},                       // pve-manager, as pveversion shows.
+	{"proxmox_backup_server", "Proxmox Backup Server"}, // proxmox-backup-server.
+}
+
+// productsText writes products on one line, "none" for none, and nothing
+// for products not read yet.
+func productsText(list []Product) string {
+	if list == nil {
+		return ""
+	}
+	if len(list) == 0 {
+		return "none"
+	}
+	parts := make([]string, len(list))
+	for i, p := range list {
+		parts[i] = p.Name + " " + p.Version
+	}
+	return strings.Join(parts, ", ")
 }
 
 // readScript prints one fact per line. The system UUID needs root, so an
@@ -40,6 +73,9 @@ printf 'kernel=%s\n' "$(uname -r)"
 printf 'started=%s\n' "$(awk '/^btime/ {print $2}' /proc/stat)"
 printf 'time_zone=%s\n' "$(timedatectl show --property=Timezone --value 2>/dev/null || cat /etc/timezone)"
 printf 'boot_id=%s\n' "$(cat /proc/sys/kernel/random/boot_id)"
+installed() { dpkg-query -W -f='${db:Status-Abbrev} ${Version}' "$1" 2>/dev/null | awk '$1 == "ii" {print $2}'; }
+printf 'proxmox_ve=%s\n' "$(installed pve-manager)"
+printf 'proxmox_backup_server=%s\n' "$(installed proxmox-backup-server)"
 `
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -66,6 +102,12 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 		Kernel:       values["kernel"],
 		TimeZone:     values["time_zone"],
 		BootID:       values["boot_id"],
+		Products:     []Product{},
+	}
+	for _, p := range products {
+		if v := values[p.key]; v != "" {
+			f.Products = append(f.Products, Product{Name: p.name, Version: v})
+		}
 	}
 	if !uuidPattern.MatchString(f.SystemUUID) {
 		return Facts{}, fmt.Errorf("the machine reports no usable system UUID: %q", values["system_uuid"])

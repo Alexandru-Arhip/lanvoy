@@ -54,6 +54,32 @@ func TestATimeZoneChangedByHandIsAnOutsideChange(t *testing.T) {
 	}
 }
 
+func TestAProductUpdatedByHandIsAnOutsideChange(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	runs := func(products ...Product) {
+		f.lab1.mu.Lock()
+		f.lab1.facts.Products = products
+		f.lab1.mu.Unlock()
+	}
+	runs(Product{Name: "Proxmox VE", Version: "9.0.10"})
+	m := f.connected(t)
+	runs(Product{Name: "Proxmox VE", Version: "9.0.11"})
+	f.observeOnce(t)
+	runs()
+	f.observeOnce(t)
+
+	if got, want := f.outsideChanges(t, m.ID), []string{
+		"products: Proxmox VE 9.0.10 → Proxmox VE 9.0.11",
+		"products: Proxmox VE 9.0.11 → none",
+	}; !slices.Equal(got, want) {
+		t.Errorf("the outside changes are %q, want %q", got, want)
+	}
+	if got := f.machine(t, m.ID).Products; len(got) != 0 {
+		t.Errorf("the machine runs %+v, want no products", got)
+	}
+}
+
 func TestLanvoysOwnChangeIsNoOutsideChange(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

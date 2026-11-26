@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Creates and destroys the lab: two Debian machines in libvirt, made from the
-# official cloud image, the same way every time, and a third that runs the
-# Lanvoy machine image. See CONTRIBUTING.md.
+# Creates and destroys the lab in libvirt, the same way every time: two Debian
+# machines and an Ubuntu one, made from the official cloud images; a Proxmox
+# machine, made from a disk built once; and one that runs the Lanvoy machine
+# image. See CONTRIBUTING.md.
 #
-#   lab.sh up          create both Debian machines, and wait until they answer
+#   lab.sh up          create the Debian, Ubuntu and Proxmox machines, and wait
+#                      until they answer; builds the Proxmox disk if missing
+#   lab.sh pve-base    build the Proxmox disk again, from today's packages
 #   lab.sh image-up    create the image's machine from bin/image/lanvoy.qcow2,
 #                      without starting it; its test starts it
 #   lab.sh image-down  destroy the image's machine
-#   lab.sh down        destroy every machine; the verified image stays
+#   lab.sh down        destroy every machine; the verified images and the
+#                      Proxmox disk stay
 
 set -euo pipefail
 
@@ -33,6 +37,20 @@ IMAGE=debian-13-genericcloud-amd64-$IMAGE_BUILD.qcow2
 IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/$IMAGE_BUILD/$IMAGE
 IMAGE_SHA512=76488ba3bea2349cc595fedad7748b8ba98d6b36da398eaf2bbbae3db896ba1017d4ff41cd277926784cef2c1c11145a0d600f9b4afde9b8f174d698db0cda03
 
+# Ubuntu 24.04 LTS, pinned to one build, checked against its published
+# checksum.
+UBUNTU_BUILD=20261017
+UBUNTU_IMAGE=ubuntu-24.04-server-cloudimg-amd64-$UBUNTU_BUILD.img
+UBUNTU_URL=https://cloud-images.ubuntu.com/releases/noble/release-$UBUNTU_BUILD/ubuntu-24.04-server-cloudimg-amd64.img
+UBUNTU_SHA256=04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94
+
+# The Proxmox disk: Debian 13 with Proxmox VE and Proxmox Backup Server,
+# built once by lab/proxmox.sh, since Proxmox's repositories keep no dated
+# snapshots. Its versions are written beside it.
+PVE_MACHINE=lab-pve
+PVE_BASE=lanvoy-pve-base.qcow2
+PVE_VERSIONS=$STATE/pve-base-versions
+
 say() { printf 'lab: %s\n' "$*"; }
 die() {
 	printf 'lab: %s\n' "$*" >&2
@@ -44,9 +62,27 @@ hosts() {
 	sed -n "s/.*<host mac='\([^']*\)' name='\([^']*\)' ip='\([^']*\)'.*/\2 \1 \3/p" "$LAB/network.xml"
 }
 
-# machines prints the hosts made from Debian's cloud image.
+# machines prints the hosts lab.sh up creates: all but the image's.
 machines() {
-	hosts | grep -E '^lab-[0-9]+ '
+	hosts | grep -v -E "^$IMAGE_MACHINE "
+}
+
+# base names the volume a machine's disk starts from.
+base() {
+	case $1 in
+	"$PVE_MACHINE") echo "$PVE_BASE" ;;
+	lab-3) echo "$UBUNTU_IMAGE" ;;
+	*) echo "$IMAGE" ;;
+	esac
+}
+
+# memory gives a machine's memory, in GiB: Proxmox needs more.
+memory() {
+	case $1 in
+	"$PVE_MACHINE") echo 4 ;;
+	lab-3) echo 1 ;;
+	*) echo 2 ;;
+	esac
 }
 
 exists() { virsh "$1" "${@:2}" >/dev/null 2>&1; }
@@ -66,10 +102,14 @@ up() {
 	WORK=$(mktemp -d "$STATE/lab.XXXXXX")
 	trap 'rm -rf "$WORK"' EXIT
 	ensure_pool
-	ensure_image
+	fetch "$IMAGE" "$IMAGE_URL" sha512sum "$IMAGE_SHA512"
+	fetch "$UBUNTU_IMAGE" "$UBUNTU_URL" sha256sum "$UBUNTU_SHA256"
 	ensure_network
+	if ! exists vol-info --pool "$POOL" "$PVE_BASE"; then
+		build_pve_base
+	fi
 	while read -r name mac address; do
-		create "$name" "$mac"
+		create "$name" "$mac" "$(memory "$name")" "$(base "$name")"
 	done < <(machines)
 	while read -r name mac address; do
 		wait_ready "$name" "$address"
@@ -100,17 +140,21 @@ ensure_pool() {
 	fi
 }
 
-ensure_image() {
-	if exists vol-info --pool "$POOL" "$IMAGE"; then
+# fetch downloads a cloud image into the pool once, checked against its
+# published checksum.
+fetch() {
+	local volume=$1 url=$2 check=$3 sum=$4
+	if exists vol-info --pool "$POOL" "$volume"; then
 		return
 	fi
-	say "downloading $IMAGE"
-	curl -fL --progress-bar -o "$WORK/$IMAGE" "$IMAGE_URL"
-	echo "$IMAGE_SHA512  $WORK/$IMAGE" | sha512sum --check --quiet ||
-		die "$IMAGE does not match its published checksum"
-	virsh -q vol-create-as "$POOL" "$IMAGE" "$(stat -c %s "$WORK/$IMAGE")" --format raw >/dev/null
-	virsh -q vol-upload --pool "$POOL" "$IMAGE" "$WORK/$IMAGE"
-	say "kept the verified image in the pool $POOL"
+	say "downloading $volume"
+	curl -fL --progress-bar -o "$WORK/$volume" "$url"
+	echo "$sum  $WORK/$volume" | "$check" --check --quiet ||
+		die "$volume does not match its published checksum"
+	virsh -q vol-create-as "$POOL" "$volume" "$(stat -c %s "$WORK/$volume")" --format raw >/dev/null
+	virsh -q vol-upload --pool "$POOL" "$volume" "$WORK/$volume"
+	rm -f "$WORK/$volume"
+	say "kept the verified image $volume in the pool $POOL"
 }
 
 ensure_network() {
@@ -122,15 +166,16 @@ ensure_network() {
 	fi
 }
 
-# create makes a machine's disk over the image, its cloud-init disc and the
-# machine itself, then starts it.
+# create makes a machine's disk over the volume it starts from, its
+# cloud-init disc and the machine itself, then starts it. The domain may be
+# named apart from the host, as the Proxmox disk's build is.
 create() {
-	local name=$1 mac=$2 domain=lanvoy-$1
+	local name=$1 mac=$2 memory=$3 base=$4 domain=${5:-lanvoy-$1}
 	local work=$WORK/$domain
 	mkdir "$work"
 
 	virsh -q vol-create-as "$POOL" "$domain.qcow2" "$DISK_SIZE" --format qcow2 \
-		--backing-vol "$IMAGE" --backing-vol-format qcow2 >/dev/null
+		--backing-vol "$base" --backing-vol-format qcow2 >/dev/null
 
 	printf 'instance-id: %s\nlocal-hostname: %s\n' "$domain" "$name" >"$work/meta-data"
 	sed "s|{{key}}|$(cat "$KEY.pub")|" "$LAB/user-data.yaml" >"$work/user-data"
@@ -138,7 +183,7 @@ create() {
 	virsh -q vol-create-as "$POOL" "$domain-seed.iso" "$(stat -c %s "$work/seed.iso")" --format raw >/dev/null
 	virsh -q vol-upload --pool "$POOL" "$domain-seed.iso" "$work/seed.iso"
 
-	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" "$LAB/machine.xml" >"$work/machine.xml"
+	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" -e "s|{{memory}}|$memory|g" "$LAB/machine.xml" >"$work/machine.xml"
 	virsh -q define "$work/machine.xml" >/dev/null
 	virsh -q start "$domain" >/dev/null
 	say "started $domain"
@@ -147,19 +192,85 @@ create() {
 # wait_ready waits until the machine answers over SSH with its host name and
 # cloud-init has finished, then has it write what it holds in memory to its
 # disk: the host keys cloud-init makes at first boot would otherwise be lost
-# if the machine is stopped hard within the next half minute.
+# if the machine is stopped hard within the next half minute. cloud-init's
+# "degraded done" counts as finished: on Proxmox, root's authorized_keys lives
+# in Proxmox's cluster file system, which is not mounted yet when cloud-init
+# would write it, and the lab signs in as debian.
 wait_ready() {
 	local name=$1 address=$2 deadline=$((SECONDS + READY_TIMEOUT))
 	# shellcheck disable=SC2016 # $(hostname) runs on the machine.
 	until ssh -n -q -i "$KEY" -o BatchMode=yes -o ConnectTimeout=3 \
 		-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KNOWN_HOSTS" \
-		"debian@$address" 'cloud-init status --wait >/dev/null && sync && [ "$(hostname)" = '"$name"' ]' 2>/dev/null; do
+		"debian@$address" 'cloud-init status --wait >/dev/null; s=$?; { [ $s -eq 0 ] || [ $s -eq 2 ]; } && sync && [ "$(hostname)" = '"$name"' ]' 2>/dev/null; do
 		if ((SECONDS > deadline)); then
 			die "lanvoy-$name did not answer at $address within $READY_TIMEOUT seconds"
 		fi
 		sleep 3
 	done
 	say "lanvoy-$name answers at $address"
+}
+
+# lab_ssh runs a command on a lab machine as the lab's user.
+lab_ssh() {
+	local address=$1
+	ssh -q -i "$KEY" -o BatchMode=yes -o ConnectTimeout=5 \
+		-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KNOWN_HOSTS" "debian@$address" "${@:2}"
+}
+
+# build_pve_base installs Proxmox VE and Proxmox Backup Server on a Debian 13
+# machine with lab-pve's name and address, as lab/proxmox.sh does, and keeps
+# a copy of its disk as the one lab-pve is made from. Only a build that
+# finishes replaces that disk.
+build_pve_base() {
+	local name mac address domain=lanvoy-pve-build
+	read -r name mac address < <(hosts | grep -E "^$PVE_MACHINE ")
+	exists dominfo "lanvoy-$PVE_MACHINE" && die "lanvoy-$PVE_MACHINE exists; run make lab-down first"
+	destroy "$domain"
+	say "building $PVE_BASE: Proxmox VE and Proxmox Backup Server on Debian 13; this takes a while"
+	# The build's host keys are not lab-pve's.
+	local KNOWN_HOSTS=$WORK/pve-base-known-hosts
+	create "$name" "$mac" "$(memory "$name")" "$IMAGE" "$domain"
+	wait_ready "$name" "$address"
+	lab_ssh "$address" sudo bash -s -- kernel "$address" <"$LAB/proxmox.sh" >"$STATE/pve-base-kernel.log" 2>&1 ||
+		die "installing Proxmox's kernel failed; see $STATE/pve-base-kernel.log, and the machine $domain"
+	lab_ssh "$address" sudo systemctl reboot || true
+	local deadline=$((SECONDS + READY_TIMEOUT))
+	until lab_ssh "$address" 'uname -r | grep -q pve' 2>/dev/null; do
+		((SECONDS > deadline)) && die "$domain did not come back with Proxmox's kernel within $READY_TIMEOUT seconds"
+		sleep 5
+	done
+	lab_ssh "$address" sudo bash -s -- packages <"$LAB/proxmox.sh" >"$STATE/pve-base-packages.log" 2>&1 ||
+		die "installing Proxmox VE and Proxmox Backup Server failed; see $STATE/pve-base-packages.log, and the machine $domain"
+	grep -E '^(proxmox-ve|proxmox-backup-server|pve-manager) ' "$STATE/pve-base-packages.log" >"$PVE_VERSIONS"
+	lab_ssh "$address" sudo systemctl poweroff || true
+	deadline=$((SECONDS + READY_TIMEOUT))
+	until [[ $(virsh domstate "$domain") == "shut off" ]]; do
+		((SECONDS > deadline)) && die "$domain did not stop within $READY_TIMEOUT seconds"
+		sleep 2
+	done
+	virsh -q undefine --nvram --tpm "$domain" >/dev/null
+	virsh -q vol-delete --pool "$POOL" "$domain-seed.iso" >/dev/null
+	if exists vol-info --pool "$POOL" "$PVE_BASE"; then
+		virsh -q vol-delete --pool "$POOL" "$PVE_BASE" >/dev/null
+	fi
+	# A whole copy, which no longer depends on Debian's image.
+	virsh -q vol-clone --pool "$POOL" "$domain.qcow2" "$PVE_BASE" >/dev/null
+	virsh -q vol-delete --pool "$POOL" "$domain.qcow2" >/dev/null
+	say "kept $PVE_BASE in the pool $POOL, with:"
+	sed 's/^/lab:   /' "$PVE_VERSIONS"
+}
+
+# pve_base builds the Proxmox disk again, on purpose.
+pve_base() {
+	command -v virsh >/dev/null || die "virsh is missing; install libvirt"
+	exists dominfo "lanvoy-$PVE_MACHINE" && die "lanvoy-$PVE_MACHINE is made from the Proxmox disk; run make lab-down first"
+	ensure_key
+	WORK=$(mktemp -d "$STATE/lab.XXXXXX")
+	trap 'rm -rf "$WORK"' EXIT
+	ensure_pool
+	fetch "$IMAGE" "$IMAGE_URL" sha512sum "$IMAGE_SHA512"
+	ensure_network
+	build_pve_base
 }
 
 image_up() {
@@ -221,8 +332,9 @@ down() {
 
 case ${1:-} in
 up) up ;;
+pve-base) pve_base ;;
 image-up) image_up ;;
 image-down) image_down ;;
 down) down ;;
-*) die "usage: lab.sh up|image-up|image-down|down" ;;
+*) die "usage: lab.sh up|pve-base|image-up|image-down|down" ;;
 esac

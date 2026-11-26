@@ -128,6 +128,31 @@ func TestAdoptingNeedsApprovalAndTheRequirement(t *testing.T) {
 	}
 }
 
+func TestProxmoxIsOfferedWithItsDebian(t *testing.T) {
+	t.Parallel()
+	now := date(2026, 11, 26)
+	pve := Facts{Distribution: "debian", Version: "13", Products: []Product{
+		{Name: "Proxmox VE", Version: "9.0.11"}, {Name: "Proxmox Backup Server", Version: "4.0.15"},
+	}}
+	r, err := offered(pve, now)
+	if err != nil || r.name != "Debian 13 with Proxmox VE 9 and Proxmox Backup Server 4" {
+		t.Errorf("Proxmox VE 9 and Proxmox Backup Server 4 on Debian 13: %q, %v", r.name, err)
+	}
+	old := Facts{Distribution: "debian", Version: "13", Products: []Product{{Name: "Proxmox VE", Version: "8.4.1"}}}
+	if _, err := offered(old, now); err == nil || !strings.Contains(err.Error(), "Proxmox VE 8.4.1 is not in the catalog") {
+		t.Errorf("Proxmox VE 8 returned %v, want it outside the catalog", err)
+	}
+	// Proxmox's support ends with Debian 13's, so the product is checked on
+	// its own.
+	ve := Product{Name: "Proxmox VE", Version: "9.0.11"}
+	if _, err := offeredProduct(ve, date(2028, 8, 8)); err != nil {
+		t.Errorf("Proxmox VE 9 the day before its support ends: %v", err)
+	}
+	if _, err := offeredProduct(ve, date(2028, 8, 9)); err == nil || !strings.Contains(err.Error(), "Proxmox VE 9 left the catalog") {
+		t.Errorf("Proxmox VE 9 the day its support ends returned %v, want it out of the catalog", err)
+	}
+}
+
 func TestAVersionLeavesTheCatalogWhenItsSupportEnds(t *testing.T) {
 	t.Parallel()
 	ubuntu := Facts{Distribution: "ubuntu", Version: "22.04"}

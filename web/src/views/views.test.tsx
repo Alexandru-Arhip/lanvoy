@@ -366,3 +366,40 @@ describe("updates", () => {
     );
   });
 });
+
+describe("a machine", () => {
+  test("its system shows the products it runs beside its distribution", async () => {
+    renderApp("/machines/3", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/3",
+        status: 200,
+        body: {
+          id: 3,
+          systemUuid: "8d81009b-2d94-4d01-bfd9-f92ebd3808c6",
+          address: "192.168.150.14",
+          state: "adopted",
+          connectedAt: "2026-11-26T10:00:00Z",
+          readAt: "2026-11-26T10:05:00Z",
+          hostName: "lab-pve",
+          distribution: "debian",
+          version: "13",
+          kernel: "6.14.11-4-pve",
+          startedAt: "2026-11-26T09:00:00Z",
+          timeZone: "Etc/UTC",
+          products: [
+            { name: "Proxmox VE", version: "9.0.11" },
+            { name: "Proxmox Backup Server", version: "4.0.15" },
+          ],
+          reachable: true,
+          missedReads: 0,
+          readError: "",
+        },
+      },
+    ]);
+    expect((await screen.findByTestId("system")).textContent).toBe(
+      "debian 13 · Proxmox VE 9.0.11 · Proxmox Backup Server 4.0.15, kernel 6.14.11-4-pve",
+    );
+  });
+});

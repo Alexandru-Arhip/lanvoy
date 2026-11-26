@@ -29,14 +29,21 @@ const labAddress = "192.168.150.11"
 // labFixture connects to the real lab-1 with the lab's own key.
 func labFixture(t *testing.T) (*Service, *changes.Engine, int64, Credentials) {
 	t.Helper()
+	return labFixtureAt(t, labAddress)
+}
+
+// labFixtureAt connects to the real lab machine at address with the lab's
+// own key.
+func labFixtureAt(t *testing.T, address string) (*Service, *changes.Engine, int64, Credentials) {
+	t.Helper()
 	labKey, err := os.ReadFile(filepath.Join("..", "..", ".dev", "lab_ed25519"))
 	if err != nil {
 		t.Fatalf("read the lab's key; run make lab-up first: %v", err)
 	}
 	given := Credentials{Username: "debian", PrivateKey: labKey}
-	probe, err := (sshconn.Client{}).Dial(t.Context(), labAddress, "debian", given.auth(), nil)
+	probe, err := (sshconn.Client{}).Dial(t.Context(), address, "debian", given.auth(), nil)
 	if err != nil {
-		t.Fatalf("reach lab-1 at %s; run make lab-up first: %v", labAddress, err)
+		t.Fatalf("reach the lab machine at %s; run make lab-up first: %v", address, err)
 	}
 	_ = probe.Close()
 
@@ -131,13 +138,20 @@ func labConnect(t *testing.T) (*Service, Machine) {
 // engine and the admin who approves.
 func labConnectWithEngine(t *testing.T) (*Service, *changes.Engine, int64, Machine) {
 	t.Helper()
-	svc, engine, grace, given := labFixture(t)
+	return labConnectAt(t, labAddress)
+}
+
+// labConnectAt connects the real lab machine at address and returns it,
+// with the engine and the admin who approves.
+func labConnectAt(t *testing.T, address string) (*Service, *changes.Engine, int64, Machine) {
+	t.Helper()
+	svc, engine, grace, given := labFixtureAt(t, address)
 	ctx := t.Context()
 	handle, err := svc.GiveCredentials(ctx, given)
 	if err != nil {
 		t.Fatalf("give credentials: %v", err)
 	}
-	p, err := engine.Preview(ctx, grace, ConnectKind, ConnectParameters{Address: labAddress, Credentials: handle})
+	p, err := engine.Preview(ctx, grace, ConnectKind, ConnectParameters{Address: address, Credentials: handle})
 	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
@@ -147,7 +161,7 @@ func labConnectWithEngine(t *testing.T) (*Service, *changes.Engine, int64, Machi
 	if report, err := engine.Start(ctx, p.ChangeID, grace); err != nil || report.State != changes.Succeeded {
 		t.Fatalf("connect: %s, %v", report.State, err)
 	}
-	m, err := svc.machineAt(ctx, labAddress)
+	m, err := svc.machineAt(ctx, address)
 	if err != nil {
 		t.Fatalf("find the machine: %v", err)
 	}
@@ -343,4 +357,45 @@ func TestLabATimeZoneChangedByHandIsAnOutsideChange(t *testing.T) {
 	if e := entries[0]; e.Kind != history.OutsideChange || e.Summary != want || e.Who() != "outside Lanvoy" {
 		t.Errorf("the latest entry is a %s by %s: %q, want an outside change from outside Lanvoy: %q", e.Kind, e.Who(), e.Summary, want)
 	}
+}
+
+func TestLabAdoptProxmoxAndUbuntu(t *testing.T) {
+	for _, c := range []struct {
+		name, address, system, products, runs string
+	}{
+		{"lab-pve", "192.168.150.14", "debian 13", "Proxmox VE 9.*, Proxmox Backup Server 4.*",
+			"Debian 13 with Proxmox VE 9 and Proxmox Backup Server 4"},
+		{"lab-3", "192.168.150.15", "ubuntu 24.04", "none", "Ubuntu 24.04 LTS"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, engine, grace, m := labConnectAt(t, c.address)
+			ctx := t.Context()
+			if got := m.Distribution + " " + m.Version; got != c.system {
+				t.Errorf("%s runs %s, want %s", c.name, got, c.system)
+			}
+			if got := productsText(m.Products); !matches(c.products, got) {
+				t.Errorf("%s runs the products %q, want %q", c.name, got, c.products)
+			}
+			t.Logf("%s: %s %s, %s, kernel %s", c.name, m.Distribution, m.Version, productsText(m.Products), m.Kernel)
+
+			emergency, _ := newSSHKey(t)
+			keyLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(emergency.PublicKey()))) + " lab-emergency"
+			labRun(t, engine, grace, func() (changes.Preview, error) {
+				return engine.Preview(ctx, grace, EmergencyKeysKind, EmergencyKeysParameters{Keys: []string{keyLine}})
+			})
+			report := labRun(t, engine, grace, func() (changes.Preview, error) {
+				return engine.Preview(ctx, grace, AdoptKind, MachineParameters{Machine: m.ID})
+			})
+			if last := report.Steps[len(report.Steps)-1].Name; !strings.HasSuffix(last, "it runs "+c.runs+", which the catalog offers") {
+				t.Errorf("the adopt change's last step reads %q, want it to name %s", last, c.runs)
+			}
+		})
+	}
+}
+
+// matches reports whether text matches pattern, where * stands for any
+// run of characters.
+func matches(pattern, text string) bool {
+	ok, err := filepath.Match(pattern, text)
+	return err == nil && ok
 }

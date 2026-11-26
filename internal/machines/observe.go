@@ -96,11 +96,11 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 		var missed int
 		var held Facts
 		if err := tx.QueryRow(ctx, `
-			SELECT reachable, missed_reads, host_name, distribution, version, kernel, started_at, time_zone, boot_id,
+			SELECT reachable, missed_reads, host_name, distribution, version, kernel, started_at, time_zone, boot_id, products,
 			       EXISTS (SELECT FROM engine.locks WHERE target = $2)
 			FROM live.machines WHERE id = $1 FOR UPDATE`, id, machineTarget(id)).Scan(
 			&reachable, &missed, &held.HostName, &held.Distribution, &held.Version, &held.Kernel,
-			&held.StartedAt, &held.TimeZone, &held.BootID, &changing); err != nil {
+			&held.StartedAt, &held.TimeZone, &held.BootID, &held.Products, &changing); err != nil {
 			return err
 		}
 
@@ -118,10 +118,11 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 			if _, err := tx.Exec(ctx, `
 				UPDATE live.machines
 				SET read_at = $2, host_name = $3, distribution = $4, version = $5, kernel = $6,
-				    started_at = $7, time_zone = $8, boot_id = $9, reachable = true, missed_reads = 0, read_error = ''
+				    started_at = $7, time_zone = $8, boot_id = $9, products = $10,
+				    reachable = true, missed_reads = 0, read_error = ''
 				WHERE id = $1`,
 				id, now, facts.HostName, facts.Distribution, facts.Version, facts.Kernel,
-				facts.StartedAt, facts.TimeZone, facts.BootID); err != nil {
+				facts.StartedAt, facts.TimeZone, facts.BootID, facts.Products); err != nil {
 				return err
 			}
 			if !reachable {
@@ -189,6 +190,7 @@ func differences(held, read Facts) []difference {
 	compare("system", strings.TrimSpace(held.Distribution+" "+held.Version), strings.TrimSpace(read.Distribution+" "+read.Version))
 	compare("kernel", held.Kernel, read.Kernel)
 	compare("time zone", held.TimeZone, read.TimeZone)
+	compare("products", productsText(held.Products), productsText(read.Products))
 	if held.BootID != "" && held.BootID != read.BootID {
 		found = append(found, difference{"restart",
 			"started " + held.StartedAt.UTC().Format(time.RFC3339), "started " + read.StartedAt.UTC().Format(time.RFC3339)})

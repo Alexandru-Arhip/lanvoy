@@ -837,6 +837,14 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Update"
+    Product:
+      type: object
+      required: [name, version]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
     Certificate:
       type: object
       required: [fingerprint, names, issuer, notBefore, notAfter]
@@ -950,7 +958,7 @@ components:
           description: Needed when the change is the approver's own.
     Machine:
       type: object
-      required: [id, systemUuid, address, state, connectedAt, readAt, hostName, distribution, version, kernel, startedAt, timeZone, reachable, missedReads, readError]
+      required: [id, systemUuid, address, state, connectedAt, readAt, hostName, distribution, version, kernel, startedAt, timeZone, products, reachable, missedReads, readError]
       properties:
         id:
           type: integer
@@ -982,6 +990,11 @@ components:
           format: date-time
         timeZone:
           type: string
+        products:
+          description: What the machine runs beyond its distribution, such as Proxmox VE.
+          type: array
+          items:
+            $ref: "#/components/schemas/Product"
         reachable:
           type: boolean
         missedReads:

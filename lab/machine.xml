@@ -1,5 +1,5 @@
 <!--
-  A lab machine. lab.sh fills in {{name}} and {{mac}}. libvirt gives each new
+  A lab machine. lab.sh fills in {{name}}, {{mac}} and {{memory}}. libvirt gives each new
   machine a new system UUID, so a machine created again is a new machine, as
   in real life.
 
@@ -13,7 +13,7 @@
 -->
 <domain type='kvm'>
   <name>{{name}}</name>
-  <memory unit='GiB'>2</memory>
+  <memory unit='GiB'>{{memory}}</memory>
   <vcpu>2</vcpu>
   <os firmware='efi'>
     <type arch='x86_64' machine='q35'>hvm</type>
