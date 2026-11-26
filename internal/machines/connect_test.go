@@ -300,3 +300,28 @@ func TestConnectingAgainRepairsLanvoysRights(t *testing.T) {
 		t.Error("Lanvoy's account is still without sudo")
 	}
 }
+
+func TestConnectingGivesTheRequesterTheWholeScope(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	p, err := f.engine.Preview(t.Context(), f.grace, ConnectKind, ConnectParameters{
+		Address: f.lab1.address, Credentials: f.give(t, Credentials{Username: "debian", Password: "correct horse battery"}), RequestedBy: f.grace,
+	})
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if i := slices.IndexFunc(p.Steps, func(s changes.PlannedStep) bool {
+		return s.Name == "Give Grace Example, who asked, the whole scope on lab-1"
+	}); i < 0 {
+		t.Fatalf("the preview's steps are %+v, want one giving Grace the whole scope", p.Steps)
+	}
+	if err := f.engine.Approve(t.Context(), p.ChangeID, f.grace, "123456", "connecting the lab"); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if report, err := f.engine.Start(t.Context(), p.ChangeID, f.grace); err != nil || report.State != changes.Succeeded {
+		t.Fatalf("connect: %s, %v", report.State, err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM accounts.scopes WHERE person_id = $1 AND level = 'whole'", f.grace); n != 1 {
+		t.Errorf("Grace holds %d whole scopes, want the one on lab-1", n)
+	}
+}

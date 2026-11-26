@@ -31,7 +31,7 @@ Lanvoy holds the keys to every machine, cluster and management interface it mana
 The terminal in the browser is the one way to change the infrastructure through Lanvoy without a preview or checks.
 
 - A terminal opens only on a machine that the engineer's scopes cover at the whole or guests level.
-- In a scope that requires approval for every change, opening a terminal needs approval too.
+- On a cluster or machine where every change needs approval, opening a terminal needs approval too.
 - The history keeps who opened a terminal, on which machine, when and for how long. What is typed is not recorded.
 - A change detected during a session is recorded as an outside change made during that engineer's terminal session, since Lanvoy cannot prove the session made it.
 

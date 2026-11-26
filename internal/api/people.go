@@ -19,9 +19,72 @@ func (s *Server) ListPeople(ctx context.Context, _ ListPeopleRequestObject) (Lis
 	}
 	out := make(ListPeople200JSONResponse, len(people))
 	for i, p := range people {
-		out[i] = Account{Person: p.ID, Name: p.Name, Username: p.Username, Role: AccountRole(p.Role), State: AccountState(p.State), CreatedAt: p.CreatedAt}
+		scopes := make([]Scope, len(p.Scopes))
+		for j, sc := range p.Scopes {
+			scopes[j] = Scope{Machine: sc.Machine, HostName: sc.HostName, Level: ScopeLevel(sc.Level)}
+		}
+		out[i] = Account{Person: p.ID, Name: p.Name, Username: p.Username, Role: AccountRole(p.Role), State: AccountState(p.State), CreatedAt: p.CreatedAt, Scopes: scopes}
 	}
 	return out, nil
+}
+
+// PreviewGiveScope previews the access change that gives a person a scope.
+func (s *Server) PreviewGiveScope(ctx context.Context, req PreviewGiveScopeRequestObject) (PreviewGiveScopeResponseObject, error) {
+	if err := onlyAdmins(ctx, "give scopes"); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the machine and the level"))
+	}
+	if _, err := s.Access.Person(ctx, req.Person); err != nil {
+		return nil, personError(err)
+	}
+	params, err := s.Access.GiveScopeParametersFor(ctx, req.Person, req.Body.Machine, access.ScopeLevel(req.Body.Level))
+	if err != nil {
+		return nil, previewError(err)
+	}
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, access.GiveScopeKind, params)
+	if err != nil {
+		return nil, personError(err)
+	}
+	return PreviewGiveScope201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
+}
+
+// PreviewRemoveScope previews the access change that removes a person's
+// scope on a machine.
+func (s *Server) PreviewRemoveScope(ctx context.Context, req PreviewRemoveScopeRequestObject) (PreviewRemoveScopeResponseObject, error) {
+	if err := onlyAdmins(ctx, "remove scopes"); err != nil {
+		return nil, err
+	}
+	if _, err := s.Access.Person(ctx, req.Person); err != nil {
+		return nil, personError(err)
+	}
+	params, err := s.Access.RemoveScopeParametersFor(ctx, req.Person, req.Machine)
+	if err != nil {
+		return nil, previewError(err)
+	}
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, access.RemoveScopeKind, params)
+	if err != nil {
+		return nil, personError(err)
+	}
+	return PreviewRemoveScope201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
+}
+
+// PreviewApprovalForEveryChange previews the access change that marks a
+// machine as needing approval for every change, or unmarks it.
+func (s *Server) PreviewApprovalForEveryChange(ctx context.Context, req PreviewApprovalForEveryChangeRequestObject) (PreviewApprovalForEveryChangeResponseObject, error) {
+	if err := onlyAdmins(ctx, "mark machines"); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send whether every change needs approval"))
+	}
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, access.SetEveryChangeKind,
+		access.SetEveryChangeParameters{Machine: req.Machine, Required: req.Body.Required})
+	if err != nil {
+		return nil, previewError(err)
+	}
+	return PreviewApprovalForEveryChange201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
 }
 
 // onlyAdmins refuses an engineer what only admins may do.

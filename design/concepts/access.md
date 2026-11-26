@@ -22,14 +22,16 @@ A scope is a cluster or a machine, at one of three levels, read downward along *
 - A person can hold several scopes.
 - Everyone sees everything; a scope limits only what a person can change.
 - Logs are the exception: reading a workload's logs needs a scope that covers it, at any level, because logs carry data, not only the shape of the infrastructure.
-- A change whose preview reaches outside the person's scopes needs approval from an admin whose scopes cover what is affected.
-- A scope can require approval for every change made in it, not only for risky ones.
+- A change whose preview reaches outside the person's scopes needs approval from an admin whose scopes cover what is affected. When no active admin's scopes cover a machine, any admin approves changes reaching it, so that no machine becomes one no one can change.
+- A cluster or machine can be marked so that every change reaching it needs approval, not only risky ones, whoever asks.
+- Connecting a machine gives the person who asked for it the whole scope on it. Every other scope is given or removed by an admin.
+- Lanvoy's own settings, such as its backups, updates and certificate, the emergency keys and the people's accounts, are on no cluster or machine: only admins change them, whatever their scopes.
 
 ## Admins
 
 Admins manage accounts and scopes for the whole company: they create and disable accounts, choose each person's role and give out scopes. Their approval of changes stays within their own scopes.
 
-- An access change, such as making someone an admin, widening a scope or connecting a new machine or cluster, needs another admin's approval, or the admin's own with a reason and their second factor, as for a risky change.
+- An access change, such as making someone an admin, giving or removing a scope, marking a machine so every change needs approval, or connecting a new machine or cluster, needs another admin's approval, or the admin's own with a reason and their second factor, as for a risky change.
 - The last admin cannot be disabled or made an engineer.
 - The first admin is created when the Lanvoy machine is set up.
 - A new person sets their own password and second factor from a setup code an admin gives them. The code works once, for 72 hours, and never enters the history; the account cannot sign in until it is set up.

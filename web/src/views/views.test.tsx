@@ -412,6 +412,7 @@ const peopleList = [
     role: "admin",
     state: "active",
     createdAt: "2026-11-20T10:00:00Z",
+    scopes: [{ machine: 3, hostName: "lab-1", level: "whole" }],
   },
   {
     person: 2,
@@ -420,6 +421,7 @@ const peopleList = [
     role: "engineer",
     state: "pending",
     createdAt: "2026-11-26T10:00:00Z",
+    scopes: [],
   },
 ];
 
@@ -437,6 +439,10 @@ describe("people", () => {
     ]);
     const ada = await screen.findByTestId("person-ada");
     expect(ada.textContent).toContain("waits for its setup");
+    expect(screen.getByTestId("scopes-grace").textContent).toContain(
+      "lab-1, whole",
+    );
+    expect(screen.getByTestId("scopes-ada").textContent).toBe("none");
     expect(screen.getByTestId("person-grace").textContent).not.toContain(
       "Make a setup",
     );
@@ -538,5 +544,90 @@ describe("setting up an account", () => {
       screen.getByRole("heading", { name: "Set up your account" }),
     ).toBeDefined();
     window.location.hash = "";
+  });
+});
+
+describe("scopes", () => {
+  test("a scope is given through a previewed change", async () => {
+    const requests = renderApp("/people", [
+      session,
+      { method: "GET", path: "/people", status: 200, body: peopleList },
+      {
+        method: "GET",
+        path: "/machines",
+        status: 200,
+        body: [{ id: 3, hostName: "lab-1" }],
+      },
+      {
+        method: "POST",
+        path: "/people/2/scopes",
+        status: 201,
+        body: { ...report, change: 12 },
+      },
+      { method: "GET", path: "/changes/12", status: 200, body: report },
+    ]);
+    await screen.findByTestId("person-ada");
+    fireEvent.change(screen.getByRole("combobox", { name: "Person" }), {
+      target: { value: "2" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Machine" }), {
+      target: { value: "3" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview giving the whole scope" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/people/2/scopes")?.body,
+      ).toEqual({ machine: 3, level: "whole" });
+    });
+  });
+
+  test("a machine is marked as needing approval for every change", async () => {
+    const requests = renderApp("/machines/3", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/3",
+        status: 200,
+        body: {
+          id: 3,
+          systemUuid: "8d81009b-2d94-4d01-bfd9-f92ebd3808c6",
+          address: "192.168.150.11",
+          state: "adopted",
+          connectedAt: "2026-11-26T10:00:00Z",
+          readAt: "2026-11-26T10:05:00Z",
+          hostName: "lab-1",
+          distribution: "debian",
+          version: "13",
+          kernel: "6.12.118",
+          startedAt: "2026-11-26T09:00:00Z",
+          timeZone: "Etc/UTC",
+          products: [],
+          approvalForEveryChange: false,
+          reachable: true,
+          missedReads: 0,
+          readError: "",
+        },
+      },
+      {
+        method: "POST",
+        path: "/machines/3/approval",
+        status: 201,
+        body: { ...report, change: 13 },
+      },
+      { method: "GET", path: "/changes/13", status: 200, body: report },
+    ]);
+    expect((await screen.findByTestId("approval")).textContent).toContain(
+      "risky changes need approval",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Make every change need approval" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/machines/3/approval")?.body,
+      ).toEqual({ required: true });
+    });
   });
 });

@@ -166,12 +166,30 @@ type fakeApprovers struct {
 	admins        map[int64]bool
 	codes         map[int64]string
 	confirmations int
+	// reasons are the scope reasons each requester's changes get.
+	reasons map[int64][]string
 }
 
-func (a *fakeApprovers) IsActiveAdmin(_ context.Context, personID int64) (bool, error) {
+func (a *fakeApprovers) MayApprove(_ context.Context, personID int64, _ []string) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.admins[personID], nil
+}
+
+func (a *fakeApprovers) ScopeReasons(_ context.Context, requester int64, _ []string) ([]string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.reasons[requester], nil
+}
+
+// setScopeReasons gives requester's changes the scope reasons listed.
+func (a *fakeApprovers) setScopeReasons(requester int64, reasons ...string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.reasons == nil {
+		a.reasons = map[int64][]string{}
+	}
+	a.reasons[requester] = reasons
 }
 
 func (a *fakeApprovers) ConfirmSecondFactor(_ context.Context, personID int64, code string) error {

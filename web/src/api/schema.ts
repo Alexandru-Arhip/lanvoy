@@ -173,6 +173,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview marking a machine as needing approval for every change, or unmarking it
+         * @description Only admins may. An access change.
+         */
+        post: operations["previewApprovalForEveryChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}/time-zone": {
         parameters: {
             query?: never;
@@ -374,6 +396,51 @@ export interface paths {
          * @description Only admins may. An access change; the last admin stays an admin.
          */
         post: operations["previewSetRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/people/{person}/scopes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview giving a person a scope on a machine
+         * @description Only admins may. An access change; it replaces the person's scope on that machine, if any.
+         */
+        post: operations["previewGiveScope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/people/{person}/scopes/{machine}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview removing a person's scope on a machine
+         * @description Only admins may. An access change.
+         */
+        post: operations["previewRemoveScope"];
         delete?: never;
         options?: never;
         head?: never;
@@ -854,6 +921,8 @@ export interface components {
             timeZone: string;
             /** @description What the machine runs beyond its distribution, such as Proxmox VE. */
             products: components["schemas"]["Product"][];
+            /** @description Every change reaching the machine needs approval, not only risky ones. */
+            approvalForEveryChange: boolean;
             reachable: boolean;
             missedReads: number;
             readError: string;
@@ -894,6 +963,25 @@ export interface components {
             state: "pending" | "active" | "disabled";
             /** Format: date-time */
             createdAt: string;
+            scopes: components["schemas"]["Scope"][];
+        };
+        /** @description A machine a person may change, at a level. */
+        Scope: {
+            /** Format: int64 */
+            machine: number;
+            hostName: string;
+            /** @enum {string} */
+            level: "whole" | "guests" | "workloads";
+        };
+        NewScope: {
+            /** Format: int64 */
+            machine: number;
+            /** @enum {string} */
+            level: "whole" | "guests" | "workloads";
+        };
+        ApprovalMark: {
+            /** @description Whether every change on the machine needs approval. */
+            required: boolean;
         };
         NewAccount: {
             name: string;
@@ -1318,6 +1406,28 @@ export interface operations {
             422: components["responses"]["Unprocessable"];
         };
     };
+    previewApprovalForEveryChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalMark"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
     previewTimeZone: {
         parameters: {
             query?: never;
@@ -1573,6 +1683,48 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewGiveScope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewScope"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRemoveScope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
         };
     };

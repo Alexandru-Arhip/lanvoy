@@ -214,6 +214,58 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await ada.getByRole("button", { name: "Sign in" }).click();
   await expect(ada.getByRole("link", { name: "People" })).toBeVisible();
 
+  // Scopes: Ada, an engineer without a scope on lab-1, needs approval to
+  // change it; with the whole scope Grace gives her, she needs none; once
+  // Grace marks lab-1, every change there needs approval again.
+  const adaPreviewsAZone = async (zone: string) => {
+    await ada.getByRole("link", { name: "Machines" }).click();
+    await ada.getByRole("link", { name: "lab-1" }).click();
+    await ada.getByLabel("New time zone").fill(zone);
+    await ada.getByRole("button", { name: "Preview the change" }).click();
+    await expect(ada.getByText(new RegExp(`to ${zone}`))).toBeVisible({
+      timeout: 30_000,
+    });
+  };
+  await adaPreviewsAZone("Europe/Paris");
+  await expect(
+    ada.getByText("it reaches outside its requester's scopes: lab-1"),
+  ).toBeVisible();
+
+  await page.getByRole("link", { name: "People" }).click();
+  await page
+    .getByRole("combobox", { name: /^Person/ })
+    .selectOption({ label: "Ada Example (ada)" });
+  await page
+    .getByRole("combobox", { name: /^Machine/ })
+    .selectOption({ label: "lab-1" });
+  await page
+    .getByRole("button", { name: "Preview giving the whole scope" })
+    .click();
+  await expect(
+    page.getByText(/Give Ada Example \(ada\) the whole scope on lab-1/),
+  ).toBeVisible();
+  await approveOwn(page);
+  await startAndSucceed(page);
+
+  await adaPreviewsAZone("Europe/Paris");
+  await expect(
+    ada.getByText("An admin approves this change because:"),
+  ).toHaveCount(0);
+  await startAndSucceed(ada);
+
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await page
+    .getByRole("button", { name: "Make every change need approval" })
+    .click();
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await adaPreviewsAZone("Etc/UTC");
+  await expect(
+    ada.getByText("lab-1 needs approval for every change"),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "People" }).click();
+
   await page
     .getByTestId("person-ada")
     .getByRole("button", { name: "Disable" })

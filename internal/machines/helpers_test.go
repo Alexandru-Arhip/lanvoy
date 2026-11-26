@@ -227,8 +227,13 @@ func (s *pretendSession) Close() error           { return nil }
 // fakeApprovers lets one admin approve with one code.
 type fakeApprovers struct{ admin int64 }
 
-func (a fakeApprovers) IsActiveAdmin(_ context.Context, personID int64) (bool, error) {
+func (a fakeApprovers) MayApprove(_ context.Context, personID int64, _ []string) (bool, error) {
 	return personID == a.admin, nil
+}
+
+// ScopeReasons: the machines tests give everyone every scope.
+func (a fakeApprovers) ScopeReasons(context.Context, int64, []string) ([]string, error) {
+	return nil, nil
 }
 
 func (a fakeApprovers) ConfirmSecondFactor(_ context.Context, personID int64, code string) error {

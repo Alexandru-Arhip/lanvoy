@@ -87,6 +87,8 @@ type storedChange struct {
 	parameters json.RawMessage
 	preview    Preview
 	report     Report
+	// scopeReasons are the reasons the scopes gave at the preview.
+	scopeReasons []string
 }
 
 type querier interface {
@@ -99,8 +101,8 @@ func (e *Engine) load(ctx context.Context, db querier, changeID int64) (storedCh
 	c := storedChange{report: Report{ChangeID: changeID}}
 	c.preview.ChangeID = changeID
 	err := db.QueryRow(ctx,
-		"SELECT action, parameters, targets, access, requested_by, coalesce(undoes, 0) FROM history.changes WHERE id = $1", changeID).Scan(
-		&c.kind, &c.parameters, &c.preview.Targets, &c.preview.Access, &c.report.RequestedBy, &c.report.Undoes)
+		"SELECT action, parameters, targets, access, requested_by, coalesce(undoes, 0), scope_reasons FROM history.changes WHERE id = $1", changeID).Scan(
+		&c.kind, &c.parameters, &c.preview.Targets, &c.preview.Access, &c.report.RequestedBy, &c.report.Undoes, &c.scopeReasons)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedChange{}, ErrNoChange
 	}
@@ -124,7 +126,7 @@ func (e *Engine) load(ctx context.Context, db querier, changeID int64) (storedCh
 	}
 
 	c.preview.Undoes = c.report.Undoes
-	c.preview.ApprovalReasons = approvalReasons(c.preview.Access, c.preview.Targets, c.preview.Steps)
+	c.preview.ApprovalReasons = append(approvalReasons(c.preview.Access, c.preview.Targets, c.preview.Steps), c.scopeReasons...)
 	c.report.ApprovalReasons = c.preview.ApprovalReasons
 	var approval Approval
 	err = db.QueryRow(ctx, `
