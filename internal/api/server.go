@@ -101,9 +101,17 @@ const (
 	hostKey
 )
 
-// public lists the operations that need no session.
+// public lists the operations that need no session: signing in, and a new
+// person's setup from a setup code.
 func public(r *http.Request) bool {
-	return r.Method == http.MethodPost && r.URL.Path == BasePath+"/session"
+	if r.Method != http.MethodPost {
+		return false
+	}
+	switch r.URL.Path {
+	case BasePath + "/session", BasePath + "/setup/start", BasePath + "/setup/finish":
+		return true
+	}
+	return false
 }
 
 // withSession finds the request's session, refuses requests without one

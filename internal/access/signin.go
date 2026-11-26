@@ -88,10 +88,17 @@ func (s *Service) signIn(ctx context.Context, tx pgx.Tx, username, password, cod
 	}
 
 	// Both are always checked, so the time taken does not tell which failed.
-	passwordOK, err := checkPassword(ctx, account.passwordHash, password)
+	// An account not yet set up has no password, and is checked against the
+	// decoy, so it takes as long as any.
+	hash := account.passwordHash
+	if hash == "" {
+		hash = decoyHash()
+	}
+	passwordOK, err := checkPassword(ctx, hash, password)
 	if err != nil {
 		return "", nil, err
 	}
+	passwordOK = passwordOK && account.passwordHash != ""
 	authenticatorID, step, codeOK, err := s.checkCode(ctx, tx, account.id, code, now)
 	if err != nil {
 		return "", nil, err
@@ -121,7 +128,7 @@ type account struct {
 }
 
 // accountColumns are the columns lockAccount reads, in order.
-const accountColumns = `id, person_id, password_hash, disabled_at IS NOT NULL,
+const accountColumns = `id, person_id, coalesce(password_hash, ''), disabled_at IS NOT NULL,
 	failed_sign_ins, next_attempt_at, locked_until`
 
 // lockAccount reads one account and holds its row until the transaction

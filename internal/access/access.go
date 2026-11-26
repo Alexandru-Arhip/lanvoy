@@ -52,15 +52,16 @@ var usernamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // Service holds accounts, signs people in and keeps their sessions.
 type Service struct {
-	db  *pgxpool.Pool
-	box *secrets.Box
-	now func() time.Time
+	db     *pgxpool.Pool
+	box    *secrets.Box
+	now    func() time.Time
+	setups setupEnrollments
 }
 
 // New returns a Service that keeps its data in db, connected as the core's
 // role, and encrypts secrets with box.
 func New(db *pgxpool.Pool, box *secrets.Box) *Service {
-	return &Service{db: db, box: box, now: time.Now}
+	return &Service{db: db, box: box, now: time.Now, setups: setupEnrollments{byKey: map[string]setupEnrollment{}}}
 }
 
 // SetClock makes the service read the time from now. It exists for tests in
@@ -69,9 +70,9 @@ func (s *Service) SetClock(now func() time.Time) {
 	s.now = now
 }
 
-// Enrollment is an account while it gets a new authenticator at the Lanvoy
-// machine's console: the first admin, or an admin a recovery restores or
-// creates. The secret is chosen, and nothing is saved until a code from the
+// Enrollment is an account while it gets a new authenticator: the first
+// admin, or an admin a recovery restores or creates, at the Lanvoy machine's
+// console; or an account its person sets up from a setup code. The secret is chosen, and nothing is saved until a code from the
 // app proves it holds the secret.
 type Enrollment struct {
 	kind         enrollmentKind
@@ -89,6 +90,7 @@ const (
 	firstAdmin enrollmentKind = iota
 	restoredAdmin
 	newAdmin
+	setUpAccount
 )
 
 // AuthenticatorText returns the secret to type into an authenticator app.

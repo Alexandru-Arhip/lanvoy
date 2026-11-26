@@ -8,12 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Alexandru-Arhip/lanvoy/internal/access"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 )
-
-// The access service is what the core gives the engine as its approvers.
-var _ Approvers = (*access.Service)(nil)
 
 // world is a pretend infrastructure: how each step behaves, and a log of
 // the steps that acted.

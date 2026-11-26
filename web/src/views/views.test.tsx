@@ -403,3 +403,140 @@ describe("a machine", () => {
     );
   });
 });
+
+const peopleList = [
+  {
+    person: 1,
+    name: "Grace Example",
+    username: "grace",
+    role: "admin",
+    state: "active",
+    createdAt: "2026-11-20T10:00:00Z",
+  },
+  {
+    person: 2,
+    name: "Ada Example",
+    username: "ada",
+    role: "engineer",
+    state: "pending",
+    createdAt: "2026-11-26T10:00:00Z",
+  },
+];
+
+describe("people", () => {
+  test("everyone is listed, and a pending account gets a setup link shown once", async () => {
+    renderApp("/people", [
+      session,
+      { method: "GET", path: "/people", status: 200, body: peopleList },
+      {
+        method: "POST",
+        path: "/people/2/setup-code",
+        status: 201,
+        body: { code: "abcdefgh", expiresAt: "2026-11-29T10:00:00Z" },
+      },
+    ]);
+    const ada = await screen.findByTestId("person-ada");
+    expect(ada.textContent).toContain("waits for its setup");
+    expect(screen.getByTestId("person-grace").textContent).not.toContain(
+      "Make a setup",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Make a setup code" }));
+    expect((await screen.findByTestId("setup-code")).textContent).toContain(
+      `${window.location.origin}/setup#abcdefgh`,
+    );
+  });
+
+  test("a new account is previewed as a change", async () => {
+    const requests = renderApp("/people", [
+      session,
+      { method: "GET", path: "/people", status: 200, body: peopleList },
+      {
+        method: "POST",
+        path: "/people",
+        status: 201,
+        body: { ...report, change: 11 },
+      },
+      { method: "GET", path: "/changes/11", status: 200, body: report },
+    ]);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), {
+      target: { value: "Bob Example" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: /User name/ }), {
+      target: { value: "bob" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Role" }), {
+      target: { value: "admin" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview the change" }));
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.method === "POST" && r.path === "/api/v1/people")
+          ?.body,
+      ).toEqual({
+        name: "Bob Example",
+        username: "bob",
+        role: "admin",
+      });
+    });
+    expect(
+      await screen.findByText("Register the company's emergency keys"),
+    ).toBeDefined();
+  });
+});
+
+describe("setting up an account", () => {
+  test("a password, then a code from the app, sets the account up, and a wrong code stays on the page", async () => {
+    window.location.hash = "#abcdefgh";
+    const requests = renderApp("/setup", [
+      {
+        method: "POST",
+        path: "/setup/start",
+        status: 200,
+        body: {
+          username: "ada",
+          uri: "otpauth://totp/Lanvoy:ada?secret=AAAA",
+          text: "AAAA BBBB",
+        },
+      },
+      {
+        method: "POST",
+        path: "/setup/finish",
+        status: 401,
+        body: { message: "the code from the app is wrong" },
+      },
+    ]);
+    fireEvent.change(await screen.findByLabelText("Password"), {
+      target: { value: "a long enough password" },
+    });
+    fireEvent.change(screen.getByLabelText("The password again"), {
+      target: { value: "a long enough passworD" },
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The two passwords differ.",
+    );
+    fireEvent.change(screen.getByLabelText("The password again"), {
+      target: { value: "a long enough password" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(
+      (await screen.findByTestId("authenticator-secret")).textContent,
+    ).toBe("AAAA BBBB");
+    expect(
+      requests.find((r) => r.path === "/api/v1/setup/start")?.body,
+    ).toEqual({
+      code: "abcdefgh",
+      password: "a long enough password",
+    });
+    fireEvent.change(screen.getByLabelText("Code from the app"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "the code from the app is wrong",
+    );
+    expect(
+      screen.getByRole("heading", { name: "Set up your account" }),
+    ).toBeDefined();
+    window.location.hash = "";
+  });
+});

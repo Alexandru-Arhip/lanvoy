@@ -16,10 +16,50 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AccountRole.
+const (
+	AccountRoleAdmin    AccountRole = "admin"
+	AccountRoleEngineer AccountRole = "engineer"
+)
+
+// Valid indicates whether the value is a known member of the AccountRole enum.
+func (e AccountRole) Valid() bool {
+	switch e {
+	case AccountRoleAdmin:
+		return true
+	case AccountRoleEngineer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AccountState.
+const (
+	Active   AccountState = "active"
+	Disabled AccountState = "disabled"
+	Pending  AccountState = "pending"
+)
+
+// Valid indicates whether the value is a known member of the AccountState enum.
+func (e AccountState) Valid() bool {
+	switch e {
+	case Active:
+		return true
+	case Disabled:
+		return true
+	case Pending:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EntryKind.
 const (
 	EntryKindAccessChange    EntryKind = "access change"
 	EntryKindAccountCreated  EntryKind = "account created"
+	EntryKindAccountSetUp    EntryKind = "account set up"
 	EntryKindApproval        EntryKind = "approval"
 	EntryKindBackup          EntryKind = "backup"
 	EntryKindChange          EntryKind = "change"
@@ -29,6 +69,7 @@ const (
 	EntryKindRecovery        EntryKind = "recovery"
 	EntryKindRun             EntryKind = "run"
 	EntryKindSelfApproval    EntryKind = "self-approval"
+	EntryKindSetupCode       EntryKind = "setup code"
 	EntryKindSignInLock      EntryKind = "sign-in lock"
 	EntryKindUpdate          EntryKind = "update"
 )
@@ -39,6 +80,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindAccessChange:
 		return true
 	case EntryKindAccountCreated:
+		return true
+	case EntryKindAccountSetUp:
 		return true
 	case EntryKindApproval:
 		return true
@@ -57,6 +100,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindRun:
 		return true
 	case EntryKindSelfApproval:
+		return true
+	case EntryKindSetupCode:
 		return true
 	case EntryKindSignInLock:
 		return true
@@ -133,6 +178,24 @@ func (e MachineState) Valid() bool {
 	}
 }
 
+// Defines values for NewAccountRole.
+const (
+	NewAccountRoleAdmin    NewAccountRole = "admin"
+	NewAccountRoleEngineer NewAccountRole = "engineer"
+)
+
+// Valid indicates whether the value is a known member of the NewAccountRole enum.
+func (e NewAccountRole) Valid() bool {
+	switch e {
+	case NewAccountRoleAdmin:
+		return true
+	case NewAccountRoleEngineer:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NoticeKind.
 const (
 	Created  NoticeKind = "created"
@@ -178,18 +241,36 @@ func (e ReportState) Valid() bool {
 	}
 }
 
+// Defines values for RoleChoiceRole.
+const (
+	RoleChoiceRoleAdmin    RoleChoiceRole = "admin"
+	RoleChoiceRoleEngineer RoleChoiceRole = "engineer"
+)
+
+// Valid indicates whether the value is a known member of the RoleChoiceRole enum.
+func (e RoleChoiceRole) Valid() bool {
+	switch e {
+	case RoleChoiceRoleAdmin:
+		return true
+	case RoleChoiceRoleEngineer:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SessionRole.
 const (
-	Admin    SessionRole = "admin"
-	Engineer SessionRole = "engineer"
+	SessionRoleAdmin    SessionRole = "admin"
+	SessionRoleEngineer SessionRole = "engineer"
 )
 
 // Valid indicates whether the value is a known member of the SessionRole enum.
 func (e SessionRole) Valid() bool {
 	switch e {
-	case Admin:
+	case SessionRoleAdmin:
 		return true
-	case Engineer:
+	case SessionRoleEngineer:
 		return true
 	default:
 		return false
@@ -315,6 +396,24 @@ func (e UpdatesKind) Valid() bool {
 		return false
 	}
 }
+
+// Account A person with an account.
+type Account struct {
+	CreatedAt time.Time   `json:"createdAt"`
+	Name      string      `json:"name"`
+	Person    int64       `json:"person"`
+	Role      AccountRole `json:"role"`
+
+	// State Pending until its person sets it up from a setup code.
+	State    AccountState `json:"state"`
+	Username string       `json:"username"`
+}
+
+// AccountRole defines model for Account.Role.
+type AccountRole string
+
+// AccountState Pending until its person sets it up from a setup code.
+type AccountState string
 
 // ApplyUpdate defines model for ApplyUpdate.
 type ApplyUpdate struct {
@@ -488,6 +587,18 @@ type Machine struct {
 // MachineState defines model for Machine.State.
 type MachineState string
 
+// NewAccount defines model for NewAccount.
+type NewAccount struct {
+	Name string         `json:"name"`
+	Role NewAccountRole `json:"role"`
+
+	// Username Follows Linux's rules for account names, since it becomes the person's account on machines.
+	Username string `json:"username"`
+}
+
+// NewAccountRole defines model for NewAccount.Role.
+type NewAccountRole string
+
 // NewCertificate defines model for NewCertificate.
 type NewCertificate struct {
 	// Certificate The certificate, then its intermediates, in PEM.
@@ -577,6 +688,14 @@ type Report struct {
 // ReportState defines model for Report.State.
 type ReportState string
 
+// RoleChoice defines model for RoleChoice.
+type RoleChoice struct {
+	Role RoleChoiceRole `json:"role"`
+}
+
+// RoleChoiceRole defines model for RoleChoice.Role.
+type RoleChoiceRole string
+
 // Session defines model for Session.
 type Session struct {
 	Name string `json:"name"`
@@ -590,6 +709,36 @@ type Session struct {
 
 // SessionRole defines model for Session.Role.
 type SessionRole string
+
+// SetupAuthenticator defines model for SetupAuthenticator.
+type SetupAuthenticator struct {
+	// Text The secret, to type into an app.
+	Text string `json:"text"`
+
+	// Uri The otpauth link that adds the authenticator to an app.
+	Uri      string `json:"uri"`
+	Username string `json:"username"`
+}
+
+// SetupCode defines model for SetupCode.
+type SetupCode struct {
+	Code      string    `json:"code"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+// SetupFinish defines model for SetupFinish.
+type SetupFinish struct {
+	Code string `json:"code"`
+
+	// Totp A code from the authenticator app.
+	Totp string `json:"totp"`
+}
+
+// SetupStart defines model for SetupStart.
+type SetupStart struct {
+	Code     string `json:"code"`
+	Password string `json:"password"`
+}
 
 // SignIn defines model for SignIn.
 type SignIn struct {
@@ -679,6 +828,9 @@ type ChangeID = int64
 // MachineID defines model for MachineID.
 type MachineID = int64
 
+// PersonID defines model for PersonID.
+type PersonID = int64
+
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
 
@@ -738,8 +890,20 @@ type PreviewConnectJSONRequestBody = ConnectRequest
 // PreviewTimeZoneJSONRequestBody defines body for PreviewTimeZone for application/json ContentType.
 type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
 
+// PreviewCreateAccountJSONRequestBody defines body for PreviewCreateAccount for application/json ContentType.
+type PreviewCreateAccountJSONRequestBody = NewAccount
+
+// PreviewSetRoleJSONRequestBody defines body for PreviewSetRole for application/json ContentType.
+type PreviewSetRoleJSONRequestBody = RoleChoice
+
 // SignInJSONRequestBody defines body for SignIn for application/json ContentType.
 type SignInJSONRequestBody = SignIn
+
+// FinishSetupJSONRequestBody defines body for FinishSetup for application/json ContentType.
+type FinishSetupJSONRequestBody = SetupFinish
+
+// StartSetupJSONRequestBody defines body for StartSetup for application/json ContentType.
+type StartSetupJSONRequestBody = SetupStart
 
 // ApplyUpdateJSONRequestBody defines body for ApplyUpdate for application/json ContentType.
 type ApplyUpdateJSONRequestBody = ApplyUpdate
@@ -809,6 +973,24 @@ type ServerInterface interface {
 	// PreviewTimeZone Preview changing a machine's time zone
 	// (POST /machines/{machine}/time-zone)
 	PreviewTimeZone(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// ListPeople Everyone with an account
+	// (GET /people)
+	ListPeople(w http.ResponseWriter, r *http.Request)
+	// PreviewCreateAccount Preview creating an account
+	// (POST /people)
+	PreviewCreateAccount(w http.ResponseWriter, r *http.Request)
+	// PreviewDisableAccount Preview disabling a person
+	// (POST /people/{person}/disable)
+	PreviewDisableAccount(w http.ResponseWriter, r *http.Request, person PersonID)
+	// PreviewEnableAccount Preview enabling a disabled person again
+	// (POST /people/{person}/enable)
+	PreviewEnableAccount(w http.ResponseWriter, r *http.Request, person PersonID)
+	// PreviewSetRole Preview changing a person's role
+	// (POST /people/{person}/role)
+	PreviewSetRole(w http.ResponseWriter, r *http.Request, person PersonID)
+	// IssueSetupCode Make a setup code for an account not yet set up
+	// (POST /people/{person}/setup-code)
+	IssueSetupCode(w http.ResponseWriter, r *http.Request, person PersonID)
 	// SignOut Sign out
 	// (DELETE /session)
 	SignOut(w http.ResponseWriter, r *http.Request)
@@ -821,6 +1003,12 @@ type ServerInterface interface {
 	// DismissNotice Dismiss a notice
 	// (DELETE /session/notices/{notice})
 	DismissNotice(w http.ResponseWriter, r *http.Request, notice int64)
+	// FinishSetup Confirm the authenticator and finish the setup
+	// (POST /setup/finish)
+	FinishSetup(w http.ResponseWriter, r *http.Request)
+	// StartSetup Choose a password from a setup code
+	// (POST /setup/start)
+	StartSetup(w http.ResponseWriter, r *http.Request)
 	// GetUpdates The state of updates
 	// (GET /updates)
 	GetUpdates(w http.ResponseWriter, r *http.Request)
@@ -1304,6 +1492,138 @@ func (siw *ServerInterfaceWrapper) PreviewTimeZone(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ListPeople operation middleware
+func (siw *ServerInterfaceWrapper) ListPeople(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPeople(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewCreateAccount operation middleware
+func (siw *ServerInterfaceWrapper) PreviewCreateAccount(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewCreateAccount(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewDisableAccount operation middleware
+func (siw *ServerInterfaceWrapper) PreviewDisableAccount(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "person" -------------
+	var person PersonID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewDisableAccount(w, r, person)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewEnableAccount operation middleware
+func (siw *ServerInterfaceWrapper) PreviewEnableAccount(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "person" -------------
+	var person PersonID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewEnableAccount(w, r, person)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewSetRole operation middleware
+func (siw *ServerInterfaceWrapper) PreviewSetRole(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "person" -------------
+	var person PersonID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewSetRole(w, r, person)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// IssueSetupCode operation middleware
+func (siw *ServerInterfaceWrapper) IssueSetupCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "person" -------------
+	var person PersonID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.IssueSetupCode(w, r, person)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SignOut operation middleware
 func (siw *ServerInterfaceWrapper) SignOut(w http.ResponseWriter, r *http.Request) {
 
@@ -1363,6 +1683,34 @@ func (siw *ServerInterfaceWrapper) DismissNotice(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DismissNotice(w, r, notice)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishSetup operation middleware
+func (siw *ServerInterfaceWrapper) FinishSetup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishSetup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartSetup operation middleware
+func (siw *ServerInterfaceWrapper) StartSetup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartSetup(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1568,6 +1916,14 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/updates/check", wrapper.CheckUpdates)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/updates/apply", wrapper.ApplyUpdate)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/updates/window", wrapper.PreviewUpdateWindow)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/people", wrapper.ListPeople)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people", wrapper.PreviewCreateAccount)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/role", wrapper.PreviewSetRole)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/disable", wrapper.PreviewDisableAccount)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/enable", wrapper.PreviewEnableAccount)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/setup-code", wrapper.IssueSetupCode)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/setup/start", wrapper.StartSetup)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/setup/finish", wrapper.FinishSetup)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/emergency-keys", wrapper.ListEmergencyKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/emergency-keys", wrapper.PreviewEmergencyKeys)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/changes/{change}", wrapper.GetChange)
@@ -2710,6 +3066,474 @@ func (response PreviewTimeZone422JSONResponse) VisitPreviewTimeZoneResponse(w ht
 	return err
 }
 
+type ListPeopleRequestObject struct {
+}
+
+type ListPeopleResponseObject interface {
+	VisitListPeopleResponse(w http.ResponseWriter) error
+}
+
+type ListPeople200JSONResponse []Account
+
+func (response ListPeople200JSONResponse) VisitListPeopleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPeople401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListPeople401JSONResponse) VisitListPeopleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreateAccountRequestObject struct {
+	Body *PreviewCreateAccountJSONRequestBody
+}
+
+type PreviewCreateAccountResponseObject interface {
+	VisitPreviewCreateAccountResponse(w http.ResponseWriter) error
+}
+
+type PreviewCreateAccount201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewCreateAccount201JSONResponse) VisitPreviewCreateAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreateAccount400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewCreateAccount400JSONResponse) VisitPreviewCreateAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreateAccount401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewCreateAccount401JSONResponse) VisitPreviewCreateAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreateAccount403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewCreateAccount403JSONResponse) VisitPreviewCreateAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreateAccount409JSONResponse struct{ ConflictJSONResponse }
+
+func (response PreviewCreateAccount409JSONResponse) VisitPreviewCreateAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreateAccount422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewCreateAccount422JSONResponse) VisitPreviewCreateAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDisableAccountRequestObject struct {
+	Person PersonID `json:"person"`
+}
+
+type PreviewDisableAccountResponseObject interface {
+	VisitPreviewDisableAccountResponse(w http.ResponseWriter) error
+}
+
+type PreviewDisableAccount201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewDisableAccount201JSONResponse) VisitPreviewDisableAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDisableAccount401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewDisableAccount401JSONResponse) VisitPreviewDisableAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDisableAccount403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewDisableAccount403JSONResponse) VisitPreviewDisableAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDisableAccount404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewDisableAccount404JSONResponse) VisitPreviewDisableAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDisableAccount409JSONResponse struct{ ConflictJSONResponse }
+
+func (response PreviewDisableAccount409JSONResponse) VisitPreviewDisableAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDisableAccount422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewDisableAccount422JSONResponse) VisitPreviewDisableAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewEnableAccountRequestObject struct {
+	Person PersonID `json:"person"`
+}
+
+type PreviewEnableAccountResponseObject interface {
+	VisitPreviewEnableAccountResponse(w http.ResponseWriter) error
+}
+
+type PreviewEnableAccount201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewEnableAccount201JSONResponse) VisitPreviewEnableAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewEnableAccount401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewEnableAccount401JSONResponse) VisitPreviewEnableAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewEnableAccount403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewEnableAccount403JSONResponse) VisitPreviewEnableAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewEnableAccount404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewEnableAccount404JSONResponse) VisitPreviewEnableAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewEnableAccount422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewEnableAccount422JSONResponse) VisitPreviewEnableAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetRoleRequestObject struct {
+	Person PersonID `json:"person"`
+	Body   *PreviewSetRoleJSONRequestBody
+}
+
+type PreviewSetRoleResponseObject interface {
+	VisitPreviewSetRoleResponse(w http.ResponseWriter) error
+}
+
+type PreviewSetRole201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewSetRole201JSONResponse) VisitPreviewSetRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetRole401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewSetRole401JSONResponse) VisitPreviewSetRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetRole403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewSetRole403JSONResponse) VisitPreviewSetRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetRole404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewSetRole404JSONResponse) VisitPreviewSetRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetRole409JSONResponse struct{ ConflictJSONResponse }
+
+func (response PreviewSetRole409JSONResponse) VisitPreviewSetRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetRole422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewSetRole422JSONResponse) VisitPreviewSetRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueSetupCodeRequestObject struct {
+	Person PersonID `json:"person"`
+}
+
+type IssueSetupCodeResponseObject interface {
+	VisitIssueSetupCodeResponse(w http.ResponseWriter) error
+}
+
+type IssueSetupCode201JSONResponse SetupCode
+
+func (response IssueSetupCode201JSONResponse) VisitIssueSetupCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueSetupCode401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response IssueSetupCode401JSONResponse) VisitIssueSetupCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueSetupCode403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response IssueSetupCode403JSONResponse) VisitIssueSetupCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueSetupCode404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response IssueSetupCode404JSONResponse) VisitIssueSetupCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueSetupCode409JSONResponse struct{ ConflictJSONResponse }
+
+func (response IssueSetupCode409JSONResponse) VisitIssueSetupCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SignOutRequestObject struct {
 }
 
@@ -2909,6 +3733,174 @@ func (response DismissNotice404JSONResponse) VisitDismissNoticeResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishSetupRequestObject struct {
+	Body *FinishSetupJSONRequestBody
+}
+
+type FinishSetupResponseObject interface {
+	VisitFinishSetupResponse(w http.ResponseWriter) error
+}
+
+type FinishSetup204Response struct {
+}
+
+func (response FinishSetup204Response) VisitFinishSetupResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type FinishSetup400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response FinishSetup400JSONResponse) VisitFinishSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishSetup401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response FinishSetup401JSONResponse) VisitFinishSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishSetup403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response FinishSetup403JSONResponse) VisitFinishSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishSetup429JSONResponse struct{ TooManyAttemptsJSONResponse }
+
+func (response FinishSetup429JSONResponse) VisitFinishSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSetupRequestObject struct {
+	Body *StartSetupJSONRequestBody
+}
+
+type StartSetupResponseObject interface {
+	VisitStartSetupResponse(w http.ResponseWriter) error
+}
+
+type StartSetup200JSONResponse SetupAuthenticator
+
+func (response StartSetup200JSONResponse) VisitStartSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSetup400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response StartSetup400JSONResponse) VisitStartSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSetup403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response StartSetup403JSONResponse) VisitStartSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSetup422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response StartSetup422JSONResponse) VisitStartSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSetup429JSONResponse struct{ TooManyAttemptsJSONResponse }
+
+func (response StartSetup429JSONResponse) VisitStartSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3209,6 +4201,24 @@ type StrictServerInterface interface {
 	// PreviewTimeZone Preview changing a machine's time zone
 	// (POST /machines/{machine}/time-zone)
 	PreviewTimeZone(ctx context.Context, request PreviewTimeZoneRequestObject) (PreviewTimeZoneResponseObject, error)
+	// ListPeople Everyone with an account
+	// (GET /people)
+	ListPeople(ctx context.Context, request ListPeopleRequestObject) (ListPeopleResponseObject, error)
+	// PreviewCreateAccount Preview creating an account
+	// (POST /people)
+	PreviewCreateAccount(ctx context.Context, request PreviewCreateAccountRequestObject) (PreviewCreateAccountResponseObject, error)
+	// PreviewDisableAccount Preview disabling a person
+	// (POST /people/{person}/disable)
+	PreviewDisableAccount(ctx context.Context, request PreviewDisableAccountRequestObject) (PreviewDisableAccountResponseObject, error)
+	// PreviewEnableAccount Preview enabling a disabled person again
+	// (POST /people/{person}/enable)
+	PreviewEnableAccount(ctx context.Context, request PreviewEnableAccountRequestObject) (PreviewEnableAccountResponseObject, error)
+	// PreviewSetRole Preview changing a person's role
+	// (POST /people/{person}/role)
+	PreviewSetRole(ctx context.Context, request PreviewSetRoleRequestObject) (PreviewSetRoleResponseObject, error)
+	// IssueSetupCode Make a setup code for an account not yet set up
+	// (POST /people/{person}/setup-code)
+	IssueSetupCode(ctx context.Context, request IssueSetupCodeRequestObject) (IssueSetupCodeResponseObject, error)
 	// SignOut Sign out
 	// (DELETE /session)
 	SignOut(ctx context.Context, request SignOutRequestObject) (SignOutResponseObject, error)
@@ -3221,6 +4231,12 @@ type StrictServerInterface interface {
 	// DismissNotice Dismiss a notice
 	// (DELETE /session/notices/{notice})
 	DismissNotice(ctx context.Context, request DismissNoticeRequestObject) (DismissNoticeResponseObject, error)
+	// FinishSetup Confirm the authenticator and finish the setup
+	// (POST /setup/finish)
+	FinishSetup(ctx context.Context, request FinishSetupRequestObject) (FinishSetupResponseObject, error)
+	// StartSetup Choose a password from a setup code
+	// (POST /setup/start)
+	StartSetup(ctx context.Context, request StartSetupRequestObject) (StartSetupResponseObject, error)
 	// GetUpdates The state of updates
 	// (GET /updates)
 	GetUpdates(ctx context.Context, request GetUpdatesRequestObject) (GetUpdatesResponseObject, error)
@@ -3824,6 +4840,172 @@ func (sh *strictHandler) PreviewTimeZone(w http.ResponseWriter, r *http.Request,
 	}
 }
 
+// ListPeople operation middleware
+func (sh *strictHandler) ListPeople(w http.ResponseWriter, r *http.Request) {
+	var request ListPeopleRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListPeople(ctx, request.(ListPeopleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPeople")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPeopleResponseObject); ok {
+		if err := validResponse.VisitListPeopleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewCreateAccount operation middleware
+func (sh *strictHandler) PreviewCreateAccount(w http.ResponseWriter, r *http.Request) {
+	var request PreviewCreateAccountRequestObject
+
+	var body PreviewCreateAccountJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewCreateAccount(ctx, request.(PreviewCreateAccountRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewCreateAccount")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewCreateAccountResponseObject); ok {
+		if err := validResponse.VisitPreviewCreateAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewDisableAccount operation middleware
+func (sh *strictHandler) PreviewDisableAccount(w http.ResponseWriter, r *http.Request, person PersonID) {
+	var request PreviewDisableAccountRequestObject
+
+	request.Person = person
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewDisableAccount(ctx, request.(PreviewDisableAccountRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewDisableAccount")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewDisableAccountResponseObject); ok {
+		if err := validResponse.VisitPreviewDisableAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewEnableAccount operation middleware
+func (sh *strictHandler) PreviewEnableAccount(w http.ResponseWriter, r *http.Request, person PersonID) {
+	var request PreviewEnableAccountRequestObject
+
+	request.Person = person
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewEnableAccount(ctx, request.(PreviewEnableAccountRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewEnableAccount")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewEnableAccountResponseObject); ok {
+		if err := validResponse.VisitPreviewEnableAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewSetRole operation middleware
+func (sh *strictHandler) PreviewSetRole(w http.ResponseWriter, r *http.Request, person PersonID) {
+	var request PreviewSetRoleRequestObject
+
+	request.Person = person
+
+	var body PreviewSetRoleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewSetRole(ctx, request.(PreviewSetRoleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewSetRole")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewSetRoleResponseObject); ok {
+		if err := validResponse.VisitPreviewSetRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// IssueSetupCode operation middleware
+func (sh *strictHandler) IssueSetupCode(w http.ResponseWriter, r *http.Request, person PersonID) {
+	var request IssueSetupCodeRequestObject
+
+	request.Person = person
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.IssueSetupCode(ctx, request.(IssueSetupCodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "IssueSetupCode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(IssueSetupCodeResponseObject); ok {
+		if err := validResponse.VisitIssueSetupCodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // SignOut operation middleware
 func (sh *strictHandler) SignOut(w http.ResponseWriter, r *http.Request) {
 	var request SignOutRequestObject
@@ -3922,6 +5104,68 @@ func (sh *strictHandler) DismissNotice(w http.ResponseWriter, r *http.Request, n
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DismissNoticeResponseObject); ok {
 		if err := validResponse.VisitDismissNoticeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FinishSetup operation middleware
+func (sh *strictHandler) FinishSetup(w http.ResponseWriter, r *http.Request) {
+	var request FinishSetupRequestObject
+
+	var body FinishSetupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.FinishSetup(ctx, request.(FinishSetupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FinishSetup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FinishSetupResponseObject); ok {
+		if err := validResponse.VisitFinishSetupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartSetup operation middleware
+func (sh *strictHandler) StartSetup(w http.ResponseWriter, r *http.Request) {
+	var request StartSetupRequestObject
+
+	var body StartSetupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StartSetup(ctx, request.(StartSetupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartSetup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartSetupResponseObject); ok {
+		if err := validResponse.VisitStartSetupResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

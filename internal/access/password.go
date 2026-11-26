@@ -35,13 +35,19 @@ const (
 // sign-ins cannot exhaust the machine's memory.
 var hashing = make(chan struct{}, 2)
 
-// checkPasswordRules returns an error when password is too short or too long.
+// PasswordError says which rule a password breaks.
+type PasswordError struct{ rule string }
+
+func (e *PasswordError) Error() string { return e.rule }
+
+// checkPasswordRules returns a PasswordError when password is too short or
+// too long.
 func checkPasswordRules(password string) error {
 	switch n := utf8.RuneCountInString(password); {
 	case n < MinPasswordLength:
-		return fmt.Errorf("a password needs at least %d characters", MinPasswordLength)
+		return &PasswordError{fmt.Sprintf("a password needs at least %d characters", MinPasswordLength)}
 	case n > MaxPasswordLength:
-		return fmt.Errorf("a password has at most %d characters", MaxPasswordLength)
+		return &PasswordError{fmt.Sprintf("a password has at most %d characters", MaxPasswordLength)}
 	}
 	return nil
 }

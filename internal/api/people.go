@@ -1,0 +1,185 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"time"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+)
+
+// ListPeople lists everyone with an account.
+func (s *Server) ListPeople(ctx context.Context, _ ListPeopleRequestObject) (ListPeopleResponseObject, error) {
+	people, err := s.Access.People(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(ListPeople200JSONResponse, len(people))
+	for i, p := range people {
+		out[i] = Account{Person: p.ID, Name: p.Name, Username: p.Username, Role: AccountRole(p.Role), State: AccountState(p.State), CreatedAt: p.CreatedAt}
+	}
+	return out, nil
+}
+
+// onlyAdmins refuses an engineer what only admins may do.
+func onlyAdmins(ctx context.Context, what string) error {
+	if session(ctx).Role != access.Admin {
+		return fail(http.StatusForbidden, fmt.Errorf("only admins %s", what))
+	}
+	return nil
+}
+
+// personError answers a person that does not exist with 404.
+func personError(err error) error {
+	if errors.Is(err, access.ErrNoPerson) {
+		return fail(http.StatusNotFound, err)
+	}
+	if errors.Is(err, access.ErrLastAdmin) {
+		return fail(http.StatusConflict, err)
+	}
+	return previewError(err)
+}
+
+// PreviewCreateAccount previews the access change that creates an account.
+func (s *Server) PreviewCreateAccount(ctx context.Context, req PreviewCreateAccountRequestObject) (PreviewCreateAccountResponseObject, error) {
+	if err := onlyAdmins(ctx, "create accounts"); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the name, user name and role"))
+	}
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, access.CreateAccountKind, access.CreateAccountParameters{
+		Name: req.Body.Name, Username: req.Body.Username, Role: access.Role(req.Body.Role), CreatedBy: session(ctx).PersonID,
+	})
+	if errors.Is(err, access.ErrUsernameTaken) {
+		return nil, fail(http.StatusConflict, err)
+	}
+	if err != nil {
+		return nil, previewError(err)
+	}
+	return PreviewCreateAccount201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
+}
+
+// PreviewSetRole previews the access change that changes a person's role.
+func (s *Server) PreviewSetRole(ctx context.Context, req PreviewSetRoleRequestObject) (PreviewSetRoleResponseObject, error) {
+	if err := onlyAdmins(ctx, "change roles"); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the role"))
+	}
+	params, err := s.Access.SetRoleParametersFor(ctx, req.Person, access.Role(req.Body.Role))
+	if err != nil {
+		return nil, personError(err)
+	}
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, access.SetRoleKind, params)
+	if err != nil {
+		return nil, personError(err)
+	}
+	return PreviewSetRole201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
+}
+
+// PreviewDisableAccount previews the access change that disables a person.
+func (s *Server) PreviewDisableAccount(ctx context.Context, req PreviewDisableAccountRequestObject) (PreviewDisableAccountResponseObject, error) {
+	if err := onlyAdmins(ctx, "disable people"); err != nil {
+		return nil, err
+	}
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, access.DisableAccountKind, access.PersonParameters{Person: req.Person})
+	if err != nil {
+		return nil, personError(err)
+	}
+	return PreviewDisableAccount201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
+}
+
+// PreviewEnableAccount previews the access change that enables a disabled
+// person again.
+func (s *Server) PreviewEnableAccount(ctx context.Context, req PreviewEnableAccountRequestObject) (PreviewEnableAccountResponseObject, error) {
+	if err := onlyAdmins(ctx, "enable people"); err != nil {
+		return nil, err
+	}
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, access.EnableAccountKind, access.PersonParameters{Person: req.Person})
+	if err != nil {
+		return nil, personError(err)
+	}
+	return PreviewEnableAccount201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
+}
+
+// IssueSetupCode makes a setup code for an account not yet set up, shown
+// once.
+func (s *Server) IssueSetupCode(ctx context.Context, req IssueSetupCodeRequestObject) (IssueSetupCodeResponseObject, error) {
+	if err := onlyAdmins(ctx, "make setup codes"); err != nil {
+		return nil, err
+	}
+	code, expires, err := s.Access.IssueSetupCode(ctx, session(ctx).PersonID, req.Person)
+	switch {
+	case errors.Is(err, access.ErrNoPerson):
+		return nil, fail(http.StatusNotFound, err)
+	case errors.Is(err, access.ErrSetUpAlready), errors.Is(err, access.ErrAccountDisabled):
+		return nil, fail(http.StatusConflict, err)
+	case err != nil:
+		return nil, err
+	}
+	return IssueSetupCode201JSONResponse{Code: code, ExpiresAt: expires}, nil
+}
+
+// setupLimited bounds setup attempts from one address, with the sign-ins'
+// limit, so codes cannot be guessed in bulk.
+func (s *Server) setupLimited(ctx context.Context) (time.Duration, bool) {
+	address, _ := ctx.Value(addressKey).(string)
+	wait, ok := s.signIns.allow(address)
+	return wait, !ok
+}
+
+func tooManySetups(wait time.Duration) TooManyAttemptsJSONResponse {
+	seconds := max(1, int(math.Ceil(wait.Seconds())))
+	return TooManyAttemptsJSONResponse{
+		Body:    Error{Message: fmt.Sprintf("too many attempts from this address; try again in %d s", seconds)},
+		Headers: TooManyAttemptsResponseHeaders{RetryAfter: &seconds},
+	}
+}
+
+// StartSetup checks a setup code and the chosen password, and returns the
+// authenticator to add.
+func (s *Server) StartSetup(ctx context.Context, req StartSetupRequestObject) (StartSetupResponseObject, error) {
+	if req.Body == nil {
+		return StartSetup400JSONResponse{BadRequestJSONResponse{Message: "send the setup code and the password"}}, nil
+	}
+	if wait, limited := s.setupLimited(ctx); limited {
+		return StartSetup429JSONResponse{tooManySetups(wait)}, nil
+	}
+	e, err := s.Access.StartAccountSetup(ctx, req.Body.Code, req.Body.Password)
+	var weak *access.PasswordError
+	switch {
+	case errors.Is(err, access.ErrSetupCode):
+		return StartSetup403JSONResponse{ForbiddenJSONResponse{Message: err.Error()}}, nil
+	case errors.As(err, &weak):
+		return StartSetup422JSONResponse{UnprocessableJSONResponse{Message: err.Error()}}, nil
+	case err != nil:
+		return nil, err
+	}
+	return StartSetup200JSONResponse{Username: e.Username(), Uri: e.AuthenticatorURI(), Text: e.AuthenticatorText()}, nil
+}
+
+// FinishSetup confirms the authenticator, saves the account's password and
+// authenticator, and spends the setup code.
+func (s *Server) FinishSetup(ctx context.Context, req FinishSetupRequestObject) (FinishSetupResponseObject, error) {
+	if req.Body == nil {
+		return FinishSetup400JSONResponse{BadRequestJSONResponse{Message: "send the setup code and a code from the app"}}, nil
+	}
+	if wait, limited := s.setupLimited(ctx); limited {
+		return FinishSetup429JSONResponse{tooManySetups(wait)}, nil
+	}
+	err := s.Access.FinishAccountSetup(ctx, req.Body.Code, req.Body.Totp)
+	switch {
+	case errors.Is(err, access.ErrSetupCode):
+		return FinishSetup403JSONResponse{ForbiddenJSONResponse{Message: err.Error()}}, nil
+	case errors.Is(err, access.ErrWrongCode):
+		return FinishSetup401JSONResponse{UnauthorizedJSONResponse{Message: "the code from the app is wrong; check the app's time, and type the next code"}}, nil
+	case err != nil:
+		return nil, err
+	}
+	return FinishSetup204Response{}, nil
+}

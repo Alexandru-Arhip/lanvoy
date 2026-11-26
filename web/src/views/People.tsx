@@ -1,0 +1,183 @@
+import { useNavigate } from "@tanstack/react-router";
+import { type SubmitEvent, useState } from "react";
+
+import { $api, message, type Schemas } from "../api/client";
+import { when } from "../format";
+
+type Role = Schemas["NewAccount"]["role"];
+
+const states: Record<Schemas["Account"]["state"], string> = {
+  pending: "waits for its setup",
+  active: "active",
+  disabled: "disabled",
+};
+
+export function People() {
+  const navigate = useNavigate();
+  const people = $api.useQuery("get", "/people");
+  const toChange = (p: Schemas["Preview"]) =>
+    navigate({ to: "/changes/$change", params: { change: p.change } });
+  const create = $api.useMutation("post", "/people", { onSuccess: toChange });
+  const setRole = $api.useMutation("post", "/people/{person}/role", {
+    onSuccess: toChange,
+  });
+  const disable = $api.useMutation("post", "/people/{person}/disable", {
+    onSuccess: toChange,
+  });
+  const enable = $api.useMutation("post", "/people/{person}/enable", {
+    onSuccess: toChange,
+  });
+  const setupCode = $api.useMutation("post", "/people/{person}/setup-code");
+  const [codeFor, setCodeFor] = useState<Schemas["Account"] | undefined>();
+  const [form, setForm] = useState<{
+    name: string;
+    username: string;
+    role: Role;
+  }>({ name: "", username: "", role: "engineer" });
+
+  const submit = (event: SubmitEvent) => {
+    event.preventDefault();
+    create.mutate({ body: form });
+  };
+  const failed = [create, setRole, disable, enable, setupCode].find(
+    (m) => m.isError,
+  );
+
+  return (
+    <>
+      <h1>People</h1>
+      <p>
+        Engineers change the infrastructure; admins also approve changes and
+        manage accounts. Every change to an account is an access change. A new
+        account signs in once its person sets it up from a setup code, which
+        works once and for 72 hours.
+      </p>
+      {failed && <p role="alert">{message(failed.error)}</p>}
+      {codeFor && setupCode.data && (
+        <section data-testid="setup-code">
+          <h2>Setup link for {codeFor.name}</h2>
+          <p>
+            Give {codeFor.name} this link; it is shown only now, works once, and
+            expires at {when(setupCode.data.expiresAt)}:
+          </p>
+          <p>
+            <code>{`${window.location.origin}/setup#${setupCode.data.code}`}</code>
+          </p>
+        </section>
+      )}
+      {people.data && (
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>User name</th>
+              <th>Role</th>
+              <th>State</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {people.data.map((p) => {
+              const path = { params: { path: { person: p.person } } };
+              return (
+                <tr key={p.person} data-testid={`person-${p.username}`}>
+                  <td>{p.name}</td>
+                  <td>{p.username}</td>
+                  <td>{p.role}</td>
+                  <td>{states[p.state]}</td>
+                  <td>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRole.mutate({
+                          ...path,
+                          body: {
+                            role: p.role === "admin" ? "engineer" : "admin",
+                          },
+                        });
+                      }}
+                    >
+                      {p.role === "admin" ? "Make engineer" : "Make admin"}
+                    </button>{" "}
+                    {p.state === "disabled" ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          enable.mutate(path);
+                        }}
+                      >
+                        Enable again
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          disable.mutate(path);
+                        }}
+                      >
+                        Disable
+                      </button>
+                    )}{" "}
+                    {p.state === "pending" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCodeFor(p);
+                          setupCode.mutate(path);
+                        }}
+                      >
+                        Make a setup code
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <h2>Create an account</h2>
+      <form onSubmit={submit}>
+        <label>
+          Name
+          <input
+            name="name"
+            value={form.name}
+            onChange={(e) => {
+              setForm({ ...form, name: e.target.value });
+            }}
+            required
+          />
+        </label>
+        <label>
+          User name, which becomes the account on machines: lower case, such as
+          ada
+          <input
+            name="username"
+            value={form.username}
+            onChange={(e) => {
+              setForm({ ...form, username: e.target.value });
+            }}
+            required
+          />
+        </label>
+        <label>
+          Role
+          <select
+            name="role"
+            value={form.role}
+            onChange={(e) => {
+              setForm({ ...form, role: e.target.value as Role });
+            }}
+          >
+            <option value="engineer">Engineer</option>
+            <option value="admin">Admin</option>
+          </select>
+        </label>
+        <button type="submit" disabled={create.isPending}>
+          Preview the change
+        </button>
+      </form>
+    </>
+  );
+}

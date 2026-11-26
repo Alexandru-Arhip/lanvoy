@@ -27,6 +27,8 @@ const (
 	Recovery        = "recovery"
 	Backup          = "backup"
 	Update          = "update"
+	SetupCode       = "setup code"
+	AccountSetUp    = "account set up"
 )
 
 // Entry is one event in the history.
