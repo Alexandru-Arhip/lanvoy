@@ -225,3 +225,40 @@ func TestARetryNeedsNoNewApproval(t *testing.T) {
 		t.Errorf("retry: %s, %v; want it run under the same approval", report.State, err)
 	}
 }
+
+func TestScopeReasonsAreKeptAndCheckedAgainAtTheStart(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.world.set("a", behavior{})
+	f.approvers.setScopeReasons(f.eve, "it reaches outside its requester's scopes: lab-1")
+	p := f.preview(t, machine1, "a")
+	if p.ApprovalReasons != nil {
+		t.Fatalf("Grace's harmless change needs approval: %q", p.ApprovalReasons)
+	}
+
+	// Eve's needs approval, for the reason the scopes gave, kept with it.
+	eve, err := f.engine.Preview(t.Context(), f.eve, "fake", fakeParameters{Targets: machine1, Steps: []string{"a"}})
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	want := []string{"it reaches outside its requester's scopes: lab-1"}
+	if !slices.Equal(eve.ApprovalReasons, want) {
+		t.Errorf("Eve's change needs approval for %q, want %q", eve.ApprovalReasons, want)
+	}
+	if report, _ := f.engine.Report(t.Context(), eve.ChangeID); !slices.Equal(report.ApprovalReasons, want) {
+		t.Errorf("the report gives %q, want the preview's reasons", report.ApprovalReasons)
+	}
+	if err := f.approve(t, eve.ChangeID, f.ada, ""); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+
+	// A reason the preview did not show stops the run.
+	f.approvers.setScopeReasons(f.eve, "it reaches outside its requester's scopes: lab-1", "lab-1 needs approval for every change")
+	if _, err := f.engine.Start(t.Context(), eve.ChangeID, f.eve); !errors.Is(err, ErrPreviewChanged) {
+		t.Errorf("a new reason at the start: %v, want ErrPreviewChanged", err)
+	}
+	f.approvers.setScopeReasons(f.eve, "it reaches outside its requester's scopes: lab-1")
+	if report := f.start(t, t.Context(), eve.ChangeID); report.State != Succeeded {
+		t.Errorf("the change approved for its reasons %s, want it succeeded", report.State)
+	}
+}

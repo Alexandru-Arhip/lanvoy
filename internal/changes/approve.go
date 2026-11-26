@@ -14,7 +14,13 @@ import (
 // Approvers says who may approve a change and confirms their second factor.
 // access.Service is one.
 type Approvers interface {
-	IsActiveAdmin(ctx context.Context, personID int64) (bool, error)
+	// MayApprove reports whether a person may approve a change on targets:
+	// an active admin whose scopes cover them.
+	MayApprove(ctx context.Context, personID int64, targets []string) (bool, error)
+	// ScopeReasons says why a change on targets needs approval beyond its
+	// effects: it reaches outside its requester's scopes, or onto a machine
+	// that asks approval for every change.
+	ScopeReasons(ctx context.Context, requester int64, targets []string) ([]string, error)
 	ConfirmSecondFactor(ctx context.Context, personID int64, code string) error
 }
 
@@ -29,7 +35,7 @@ var (
 	ErrAlreadyApproved = errors.New("the change is already approved")
 
 	// ErrNotAnApprover means only an active admin can approve a change.
-	ErrNotAnApprover = errors.New("only an active admin can approve a change")
+	ErrNotAnApprover = errors.New("only an active admin whose scopes cover the change can approve it")
 
 	// ErrReasonNeeded means an admin approving their own change must say why.
 	ErrReasonNeeded = errors.New("approving one's own change needs a reason")
@@ -64,11 +70,11 @@ func (e *Engine) Approve(ctx context.Context, changeID, approver int64, code, re
 		return ErrAlreadyApproved
 	}
 
-	admin, err := e.approvers.IsActiveAdmin(ctx, approver)
+	allowed, err := e.approvers.MayApprove(ctx, approver, stored.preview.Targets)
 	if err != nil {
 		return err
 	}
-	if !admin {
+	if !allowed {
 		return ErrNotAnApprover
 	}
 	self := approver == stored.report.RequestedBy

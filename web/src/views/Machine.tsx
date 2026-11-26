@@ -22,6 +22,9 @@ export function Machine() {
   const timeZone = $api.useMutation("post", "/machines/{machine}/time-zone", {
     onSuccess: toChange,
   });
+  const mark = $api.useMutation("post", "/machines/{machine}/approval", {
+    onSuccess: toChange,
+  });
   const [zone, setZone] = useState("");
 
   if (machine.isError) {
@@ -77,8 +80,31 @@ export function Machine() {
             <th>Read</th>
             <td>{when(m.readAt)}</td>
           </tr>
+          <tr>
+            <th>Approval</th>
+            <td data-testid="approval">
+              {m.approvalForEveryChange
+                ? "every change needs approval"
+                : "risky changes need approval"}{" "}
+              <button
+                type="button"
+                disabled={mark.isPending}
+                onClick={() => {
+                  mark.mutate({
+                    ...path,
+                    body: { required: !m.approvalForEveryChange },
+                  });
+                }}
+              >
+                {m.approvalForEveryChange
+                  ? "Let changes that are not risky run without approval"
+                  : "Make every change need approval"}
+              </button>
+            </td>
+          </tr>
         </tbody>
       </table>
+      {mark.isError && <p role="alert">{message(mark.error)}</p>}
 
       {m.state === "observed" ? (
         <section>

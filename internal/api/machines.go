@@ -60,7 +60,9 @@ func (s *Server) PreviewConnect(ctx context.Context, req PreviewConnectRequestOb
 	if req.Body == nil {
 		return nil, fail(http.StatusBadRequest, errors.New("send the address and the credentials' handle"))
 	}
-	p, err := s.preview(ctx, machines.ConnectKind, machines.ConnectParameters{Address: req.Body.Address, Credentials: req.Body.Credentials})
+	p, err := s.preview(ctx, machines.ConnectKind, machines.ConnectParameters{
+		Address: req.Body.Address, Credentials: req.Body.Credentials, RequestedBy: session(ctx).PersonID,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +138,7 @@ func machine(m machines.Machine) Machine {
 		Id: m.ID, SystemUuid: m.SystemUUID, Address: m.Address, State: MachineState(m.State),
 		ConnectedAt: m.ConnectedAt, ReadAt: m.ReadAt,
 		HostName: m.HostName, Distribution: m.Distribution, Version: m.Version, Kernel: m.Kernel,
-		StartedAt: m.StartedAt, TimeZone: m.TimeZone, Products: products(m.Products),
+		StartedAt: m.StartedAt, TimeZone: m.TimeZone, Products: products(m.Products), ApprovalForEveryChange: m.ApprovalForEveryChange,
 		Reachable: m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
 	}
 }

@@ -175,12 +175,16 @@ func (e *Engine) preview(ctx context.Context, requestedBy int64, kind string, pa
 	planned := describe(steps)
 
 	preview := Preview{Targets: action.Targets(), Access: action.Access(), Steps: planned, Undoes: undoes}
-	preview.ApprovalReasons = approvalReasons(preview.Access, preview.Targets, planned)
+	scope, err := e.scopeReasons(ctx, requestedBy, preview.Targets)
+	if err != nil {
+		return Preview{}, err
+	}
+	preview.ApprovalReasons = append(approvalReasons(preview.Access, preview.Targets, planned), scope...)
 	err = pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO history.changes (requested_by, action, parameters, targets, access, undoes)
-			VALUES ($1, $2, $3, $4, $5, NULLIF($6, 0)) RETURNING id`,
-			requestedBy, kind, encoded, preview.Targets, preview.Access, undoes).Scan(&preview.ChangeID); err != nil {
+			INSERT INTO history.changes (requested_by, action, parameters, targets, access, undoes, scope_reasons)
+			VALUES ($1, $2, $3, $4, $5, NULLIF($6, 0), $7) RETURNING id`,
+			requestedBy, kind, encoded, preview.Targets, preview.Access, undoes, nonNil(scope)).Scan(&preview.ChangeID); err != nil {
 			return err
 		}
 		for _, s := range planned {
@@ -198,6 +202,19 @@ func (e *Engine) preview(ctx context.Context, requestedBy int64, kind string, pa
 	}
 	e.notify(preview.ChangeID)
 	return preview, nil
+}
+
+// scopeReasons asks the approvers why a change on targets needs approval
+// beyond its effects; an engine without approvers knows of none.
+func (e *Engine) scopeReasons(ctx context.Context, requester int64, targets []string) ([]string, error) {
+	if e.approvers == nil {
+		return nil, nil
+	}
+	reasons, err := e.approvers.ScopeReasons(ctx, requester, targets)
+	if err != nil {
+		return nil, fmt.Errorf("read the scopes: %w", err)
+	}
+	return reasons, nil
 }
 
 // describe returns steps as a preview shows them.

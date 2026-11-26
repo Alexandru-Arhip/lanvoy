@@ -28,6 +28,16 @@ export function People() {
     onSuccess: toChange,
   });
   const setupCode = $api.useMutation("post", "/people/{person}/setup-code");
+  const giveScope = $api.useMutation("post", "/people/{person}/scopes", {
+    onSuccess: toChange,
+  });
+  const removeScope = $api.useMutation(
+    "post",
+    "/people/{person}/scopes/{machine}/remove",
+    { onSuccess: toChange },
+  );
+  const machines = $api.useQuery("get", "/machines");
+  const [scopeFor, setScopeFor] = useState({ person: 0, machine: 0 });
   const [codeFor, setCodeFor] = useState<Schemas["Account"] | undefined>();
   const [form, setForm] = useState<{
     name: string;
@@ -39,9 +49,22 @@ export function People() {
     event.preventDefault();
     create.mutate({ body: form });
   };
-  const failed = [create, setRole, disable, enable, setupCode].find(
-    (m) => m.isError,
-  );
+  const failed = [
+    create,
+    setRole,
+    disable,
+    enable,
+    setupCode,
+    giveScope,
+    removeScope,
+  ].find((m) => m.isError);
+  const submitScope = (event: SubmitEvent) => {
+    event.preventDefault();
+    giveScope.mutate({
+      params: { path: { person: scopeFor.person } },
+      body: { machine: scopeFor.machine, level: "whole" },
+    });
+  };
 
   return (
     <>
@@ -50,7 +73,9 @@ export function People() {
         Engineers change the infrastructure; admins also approve changes and
         manage accounts. Every change to an account is an access change. A new
         account signs in once its person sets it up from a setup code, which
-        works once and for 72 hours.
+        works once and for 72 hours. A scope says which machines a person may
+        change without approval; connecting a machine gives the person who asked
+        the whole scope on it.
       </p>
       {failed && <p role="alert">{message(failed.error)}</p>}
       {codeFor && setupCode.data && (
@@ -73,6 +98,7 @@ export function People() {
               <th>User name</th>
               <th>Role</th>
               <th>State</th>
+              <th>Scopes</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -85,6 +111,31 @@ export function People() {
                   <td>{p.username}</td>
                   <td>{p.role}</td>
                   <td>{states[p.state]}</td>
+                  <td data-testid={`scopes-${p.username}`}>
+                    {p.scopes.length === 0
+                      ? "none"
+                      : p.scopes.map((s) => (
+                          <span key={s.machine}>
+                            {s.hostName}, {s.level}{" "}
+                            <button
+                              type="button"
+                              aria-label={`Remove the scope of ${p.name} on ${s.hostName}`}
+                              onClick={() => {
+                                removeScope.mutate({
+                                  params: {
+                                    path: {
+                                      person: p.person,
+                                      machine: s.machine,
+                                    },
+                                  },
+                                });
+                              }}
+                            >
+                              Remove
+                            </button>{" "}
+                          </span>
+                        ))}
+                  </td>
                   <td>
                     <button
                       type="button"
@@ -136,6 +187,62 @@ export function People() {
           </tbody>
         </table>
       )}
+      <h2>Give a scope</h2>
+      <p>
+        The whole scope on a machine covers it and everything that runs on it.
+        Scopes on guests and workloads come with virtual machines and services.
+      </p>
+      <form onSubmit={submitScope}>
+        <label>
+          Person
+          <select
+            name="person"
+            value={scopeFor.person}
+            onChange={(e) => {
+              setScopeFor({ ...scopeFor, person: Number(e.target.value) });
+            }}
+            required
+          >
+            <option value={0} disabled>
+              Choose a person
+            </option>
+            {people.data?.map((p) => (
+              <option key={p.person} value={p.person}>
+                {p.name} ({p.username})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Machine
+          <select
+            name="machine"
+            value={scopeFor.machine}
+            onChange={(e) => {
+              setScopeFor({ ...scopeFor, machine: Number(e.target.value) });
+            }}
+            required
+          >
+            <option value={0} disabled>
+              Choose a machine
+            </option>
+            {machines.data?.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.hostName}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="submit"
+          disabled={
+            giveScope.isPending || !scopeFor.person || !scopeFor.machine
+          }
+        >
+          Preview giving the whole scope
+        </button>
+      </form>
+
       <h2>Create an account</h2>
       <form onSubmit={submit}>
         <label>

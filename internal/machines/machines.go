@@ -192,6 +192,10 @@ type Machine struct {
 	Reachable   bool
 	MissedReads int
 	ReadError   string
+
+	// ApprovalForEveryChange: every change reaching the machine needs
+	// approval, not only risky ones.
+	ApprovalForEveryChange bool
 }
 
 // Machines returns every connected machine.
@@ -235,11 +239,11 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 	err := s.db.QueryRow(ctx, `
 		SELECT id, system_uuid::text, address, state, connected_at, read_at,
 		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products,
-		       reachable, missed_reads, read_error
+		       reachable, missed_reads, read_error, approval_for_every_change
 		FROM live.machines WHERE `+where, arg).Scan(
 		&m.ID, &m.SystemUUID, &m.Address, &m.State, &m.ConnectedAt, &m.ReadAt,
 		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone, &m.BootID, &m.Products,
-		&m.Reachable, &m.MissedReads, &m.ReadError)
+		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Machine{}, ErrNoMachine
 	}

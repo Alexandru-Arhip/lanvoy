@@ -67,6 +67,8 @@ type Person struct {
 	Role      Role
 	State     PersonState
 	CreatedAt time.Time
+	// Scopes are filled by People.
+	Scopes []Scope
 }
 
 const personColumns = `p.id, p.name, a.username, a.role, a.created_at,
@@ -78,14 +80,25 @@ func scanPerson(row pgx.Row) (Person, error) {
 	return p, err
 }
 
-// People lists everyone with an account, by name.
+// People lists everyone with an account, by name, with their scopes.
 func (s *Service) People(ctx context.Context) ([]Person, error) {
 	rows, err := s.db.Query(ctx, "SELECT "+personColumns+
 		" FROM accounts.people p JOIN accounts.accounts a ON a.person_id = p.id ORDER BY p.name, p.id")
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Person, error) { return scanPerson(row) })
+	people, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Person, error) { return scanPerson(row) })
+	if err != nil {
+		return nil, err
+	}
+	scopes, err := s.allScopes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range people {
+		people[i].Scopes = scopes[people[i].ID]
+	}
+	return people, nil
 }
 
 // Person returns one person with an account.
@@ -122,6 +135,9 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		SetRoleKind:        s.setRoleAction,
 		DisableAccountKind: s.disableAction,
 		EnableAccountKind:  s.enableAction,
+		GiveScopeKind:      s.giveScopeAction,
+		RemoveScopeKind:    s.removeScopeAction,
+		SetEveryChangeKind: s.setEveryChangeAction,
 	}
 }
 

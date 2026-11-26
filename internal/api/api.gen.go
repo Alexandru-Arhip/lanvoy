@@ -196,6 +196,27 @@ func (e NewAccountRole) Valid() bool {
 	}
 }
 
+// Defines values for NewScopeLevel.
+const (
+	NewScopeLevelGuests    NewScopeLevel = "guests"
+	NewScopeLevelWhole     NewScopeLevel = "whole"
+	NewScopeLevelWorkloads NewScopeLevel = "workloads"
+)
+
+// Valid indicates whether the value is a known member of the NewScopeLevel enum.
+func (e NewScopeLevel) Valid() bool {
+	switch e {
+	case NewScopeLevelGuests:
+		return true
+	case NewScopeLevelWhole:
+		return true
+	case NewScopeLevelWorkloads:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NoticeKind.
 const (
 	Created  NoticeKind = "created"
@@ -253,6 +274,27 @@ func (e RoleChoiceRole) Valid() bool {
 	case RoleChoiceRoleAdmin:
 		return true
 	case RoleChoiceRoleEngineer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ScopeLevel.
+const (
+	ScopeLevelGuests    ScopeLevel = "guests"
+	ScopeLevelWhole     ScopeLevel = "whole"
+	ScopeLevelWorkloads ScopeLevel = "workloads"
+)
+
+// Valid indicates whether the value is a known member of the ScopeLevel enum.
+func (e ScopeLevel) Valid() bool {
+	switch e {
+	case ScopeLevelGuests:
+		return true
+	case ScopeLevelWhole:
+		return true
+	case ScopeLevelWorkloads:
 		return true
 	default:
 		return false
@@ -403,6 +445,7 @@ type Account struct {
 	Name      string      `json:"name"`
 	Person    int64       `json:"person"`
 	Role      AccountRole `json:"role"`
+	Scopes    []Scope     `json:"scopes"`
 
 	// State Pending until its person sets it up from a setup code.
 	State    AccountState `json:"state"`
@@ -427,6 +470,12 @@ type Approval struct {
 	ApprovedBy   Person    `json:"approvedBy"`
 	Reason       string    `json:"reason"`
 	SelfApproval bool      `json:"selfApproval"`
+}
+
+// ApprovalMark defines model for ApprovalMark.
+type ApprovalMark struct {
+	// Required Whether every change on the machine needs approval.
+	Required bool `json:"required"`
 }
 
 // ApprovalRequest defines model for ApprovalRequest.
@@ -562,13 +611,16 @@ type FlagLevel string
 
 // Machine defines model for Machine.
 type Machine struct {
-	Address      string    `json:"address"`
-	ConnectedAt  time.Time `json:"connectedAt"`
-	Distribution string    `json:"distribution"`
-	HostName     string    `json:"hostName"`
-	Id           int64     `json:"id"`
-	Kernel       string    `json:"kernel"`
-	MissedReads  int       `json:"missedReads"`
+	Address string `json:"address"`
+
+	// ApprovalForEveryChange Every change reaching the machine needs approval, not only risky ones.
+	ApprovalForEveryChange bool      `json:"approvalForEveryChange"`
+	ConnectedAt            time.Time `json:"connectedAt"`
+	Distribution           string    `json:"distribution"`
+	HostName               string    `json:"hostName"`
+	Id                     int64     `json:"id"`
+	Kernel                 string    `json:"kernel"`
+	MissedReads            int       `json:"missedReads"`
 
 	// Products What the machine runs beyond its distribution, such as Proxmox VE.
 	Products  []Product `json:"products"`
@@ -625,6 +677,15 @@ type NewDestination struct {
 	// SecretKey The access key's secret; Lanvoy never sends it back.
 	SecretKey string `json:"secretKey"`
 }
+
+// NewScope defines model for NewScope.
+type NewScope struct {
+	Level   NewScopeLevel `json:"level"`
+	Machine int64         `json:"machine"`
+}
+
+// NewScopeLevel defines model for NewScope.Level.
+type NewScopeLevel string
 
 // Notice A recovery at the Lanvoy machine's console, with the recovery key:
 // an admin's access restored, or a new admin created.
@@ -695,6 +756,16 @@ type RoleChoice struct {
 
 // RoleChoiceRole defines model for RoleChoice.Role.
 type RoleChoiceRole string
+
+// Scope A machine a person may change, at a level.
+type Scope struct {
+	HostName string     `json:"hostName"`
+	Level    ScopeLevel `json:"level"`
+	Machine  int64      `json:"machine"`
+}
+
+// ScopeLevel defines model for Scope.Level.
+type ScopeLevel string
 
 // Session defines model for Session.
 type Session struct {
@@ -887,6 +958,9 @@ type PreviewEmergencyKeysJSONRequestBody = EmergencyKeys
 // PreviewConnectJSONRequestBody defines body for PreviewConnect for application/json ContentType.
 type PreviewConnectJSONRequestBody = ConnectRequest
 
+// PreviewApprovalForEveryChangeJSONRequestBody defines body for PreviewApprovalForEveryChange for application/json ContentType.
+type PreviewApprovalForEveryChangeJSONRequestBody = ApprovalMark
+
 // PreviewTimeZoneJSONRequestBody defines body for PreviewTimeZone for application/json ContentType.
 type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
 
@@ -895,6 +969,9 @@ type PreviewCreateAccountJSONRequestBody = NewAccount
 
 // PreviewSetRoleJSONRequestBody defines body for PreviewSetRole for application/json ContentType.
 type PreviewSetRoleJSONRequestBody = RoleChoice
+
+// PreviewGiveScopeJSONRequestBody defines body for PreviewGiveScope for application/json ContentType.
+type PreviewGiveScopeJSONRequestBody = NewScope
 
 // SignInJSONRequestBody defines body for SignIn for application/json ContentType.
 type SignInJSONRequestBody = SignIn
@@ -970,6 +1047,9 @@ type ServerInterface interface {
 	// PreviewAdopt Preview adopting a machine
 	// (POST /machines/{machine}/adopt)
 	PreviewAdopt(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
+	// (POST /machines/{machine}/approval)
+	PreviewApprovalForEveryChange(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// PreviewTimeZone Preview changing a machine's time zone
 	// (POST /machines/{machine}/time-zone)
 	PreviewTimeZone(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -988,6 +1068,12 @@ type ServerInterface interface {
 	// PreviewSetRole Preview changing a person's role
 	// (POST /people/{person}/role)
 	PreviewSetRole(w http.ResponseWriter, r *http.Request, person PersonID)
+	// PreviewGiveScope Preview giving a person a scope on a machine
+	// (POST /people/{person}/scopes)
+	PreviewGiveScope(w http.ResponseWriter, r *http.Request, person PersonID)
+	// PreviewRemoveScope Preview removing a person's scope on a machine
+	// (POST /people/{person}/scopes/{machine}/remove)
+	PreviewRemoveScope(w http.ResponseWriter, r *http.Request, person PersonID, machine MachineID)
 	// IssueSetupCode Make a setup code for an account not yet set up
 	// (POST /people/{person}/setup-code)
 	IssueSetupCode(w http.ResponseWriter, r *http.Request, person PersonID)
@@ -1466,6 +1552,32 @@ func (siw *ServerInterfaceWrapper) PreviewAdopt(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewApprovalForEveryChange operation middleware
+func (siw *ServerInterfaceWrapper) PreviewApprovalForEveryChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewApprovalForEveryChange(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewTimeZone operation middleware
 func (siw *ServerInterfaceWrapper) PreviewTimeZone(w http.ResponseWriter, r *http.Request) {
 
@@ -1589,6 +1701,67 @@ func (siw *ServerInterfaceWrapper) PreviewSetRole(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewSetRole(w, r, person)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewGiveScope operation middleware
+func (siw *ServerInterfaceWrapper) PreviewGiveScope(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "person" -------------
+	var person PersonID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewGiveScope(w, r, person)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRemoveScope operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRemoveScope(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "person" -------------
+	var person PersonID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRemoveScope(w, r, person, machine)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1907,6 +2080,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect", wrapper.PreviewConnect)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}", wrapper.GetMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/adopt", wrapper.PreviewAdopt)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/approval", wrapper.PreviewApprovalForEveryChange)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/time-zone", wrapper.PreviewTimeZone)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
@@ -1919,6 +2093,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/people", wrapper.ListPeople)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people", wrapper.PreviewCreateAccount)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/role", wrapper.PreviewSetRole)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/scopes", wrapper.PreviewGiveScope)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/scopes/{machine}/remove", wrapper.PreviewRemoveScope)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/disable", wrapper.PreviewDisableAccount)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/enable", wrapper.PreviewEnableAccount)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/setup-code", wrapper.IssueSetupCode)
@@ -3001,6 +3177,85 @@ func (response PreviewAdopt422JSONResponse) VisitPreviewAdoptResponse(w http.Res
 	return err
 }
 
+type PreviewApprovalForEveryChangeRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewApprovalForEveryChangeJSONRequestBody
+}
+
+type PreviewApprovalForEveryChangeResponseObject interface {
+	VisitPreviewApprovalForEveryChangeResponse(w http.ResponseWriter) error
+}
+
+type PreviewApprovalForEveryChange201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewApprovalForEveryChange201JSONResponse) VisitPreviewApprovalForEveryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewApprovalForEveryChange401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewApprovalForEveryChange401JSONResponse) VisitPreviewApprovalForEveryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewApprovalForEveryChange403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewApprovalForEveryChange403JSONResponse) VisitPreviewApprovalForEveryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewApprovalForEveryChange404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewApprovalForEveryChange404JSONResponse) VisitPreviewApprovalForEveryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewApprovalForEveryChange422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewApprovalForEveryChange422JSONResponse) VisitPreviewApprovalForEveryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewTimeZoneRequestObject struct {
 	Machine MachineID `json:"machine"`
 	Body    *PreviewTimeZoneJSONRequestBody
@@ -3445,6 +3700,178 @@ func (response PreviewSetRole409JSONResponse) VisitPreviewSetRoleResponse(w http
 type PreviewSetRole422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewSetRole422JSONResponse) VisitPreviewSetRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewGiveScopeRequestObject struct {
+	Person PersonID `json:"person"`
+	Body   *PreviewGiveScopeJSONRequestBody
+}
+
+type PreviewGiveScopeResponseObject interface {
+	VisitPreviewGiveScopeResponse(w http.ResponseWriter) error
+}
+
+type PreviewGiveScope201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewGiveScope201JSONResponse) VisitPreviewGiveScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewGiveScope400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewGiveScope400JSONResponse) VisitPreviewGiveScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewGiveScope401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewGiveScope401JSONResponse) VisitPreviewGiveScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewGiveScope403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewGiveScope403JSONResponse) VisitPreviewGiveScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewGiveScope404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewGiveScope404JSONResponse) VisitPreviewGiveScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewGiveScope422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewGiveScope422JSONResponse) VisitPreviewGiveScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveScopeRequestObject struct {
+	Person  PersonID  `json:"person"`
+	Machine MachineID `json:"machine"`
+}
+
+type PreviewRemoveScopeResponseObject interface {
+	VisitPreviewRemoveScopeResponse(w http.ResponseWriter) error
+}
+
+type PreviewRemoveScope201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRemoveScope201JSONResponse) VisitPreviewRemoveScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveScope401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRemoveScope401JSONResponse) VisitPreviewRemoveScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveScope403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewRemoveScope403JSONResponse) VisitPreviewRemoveScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveScope404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRemoveScope404JSONResponse) VisitPreviewRemoveScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveScope422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRemoveScope422JSONResponse) VisitPreviewRemoveScopeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -4198,6 +4625,9 @@ type StrictServerInterface interface {
 	// PreviewAdopt Preview adopting a machine
 	// (POST /machines/{machine}/adopt)
 	PreviewAdopt(ctx context.Context, request PreviewAdoptRequestObject) (PreviewAdoptResponseObject, error)
+	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
+	// (POST /machines/{machine}/approval)
+	PreviewApprovalForEveryChange(ctx context.Context, request PreviewApprovalForEveryChangeRequestObject) (PreviewApprovalForEveryChangeResponseObject, error)
 	// PreviewTimeZone Preview changing a machine's time zone
 	// (POST /machines/{machine}/time-zone)
 	PreviewTimeZone(ctx context.Context, request PreviewTimeZoneRequestObject) (PreviewTimeZoneResponseObject, error)
@@ -4216,6 +4646,12 @@ type StrictServerInterface interface {
 	// PreviewSetRole Preview changing a person's role
 	// (POST /people/{person}/role)
 	PreviewSetRole(ctx context.Context, request PreviewSetRoleRequestObject) (PreviewSetRoleResponseObject, error)
+	// PreviewGiveScope Preview giving a person a scope on a machine
+	// (POST /people/{person}/scopes)
+	PreviewGiveScope(ctx context.Context, request PreviewGiveScopeRequestObject) (PreviewGiveScopeResponseObject, error)
+	// PreviewRemoveScope Preview removing a person's scope on a machine
+	// (POST /people/{person}/scopes/{machine}/remove)
+	PreviewRemoveScope(ctx context.Context, request PreviewRemoveScopeRequestObject) (PreviewRemoveScopeResponseObject, error)
 	// IssueSetupCode Make a setup code for an account not yet set up
 	// (POST /people/{person}/setup-code)
 	IssueSetupCode(ctx context.Context, request IssueSetupCodeRequestObject) (IssueSetupCodeResponseObject, error)
@@ -4807,6 +5243,39 @@ func (sh *strictHandler) PreviewAdopt(w http.ResponseWriter, r *http.Request, ma
 	}
 }
 
+// PreviewApprovalForEveryChange operation middleware
+func (sh *strictHandler) PreviewApprovalForEveryChange(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewApprovalForEveryChangeRequestObject
+
+	request.Machine = machine
+
+	var body PreviewApprovalForEveryChangeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewApprovalForEveryChange(ctx, request.(PreviewApprovalForEveryChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewApprovalForEveryChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewApprovalForEveryChangeResponseObject); ok {
+		if err := validResponse.VisitPreviewApprovalForEveryChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // PreviewTimeZone operation middleware
 func (sh *strictHandler) PreviewTimeZone(w http.ResponseWriter, r *http.Request, machine MachineID) {
 	var request PreviewTimeZoneRequestObject
@@ -4973,6 +5442,66 @@ func (sh *strictHandler) PreviewSetRole(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewSetRoleResponseObject); ok {
 		if err := validResponse.VisitPreviewSetRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewGiveScope operation middleware
+func (sh *strictHandler) PreviewGiveScope(w http.ResponseWriter, r *http.Request, person PersonID) {
+	var request PreviewGiveScopeRequestObject
+
+	request.Person = person
+
+	var body PreviewGiveScopeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewGiveScope(ctx, request.(PreviewGiveScopeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewGiveScope")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewGiveScopeResponseObject); ok {
+		if err := validResponse.VisitPreviewGiveScopeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRemoveScope operation middleware
+func (sh *strictHandler) PreviewRemoveScope(w http.ResponseWriter, r *http.Request, person PersonID, machine MachineID) {
+	var request PreviewRemoveScopeRequestObject
+
+	request.Person = person
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRemoveScope(ctx, request.(PreviewRemoveScopeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRemoveScope")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRemoveScopeResponseObject); ok {
+		if err := validResponse.VisitPreviewRemoveScopeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -215,6 +215,30 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/approval:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewApprovalForEveryChange
+      summary: Preview marking a machine as needing approval for every change, or unmarking it
+      description: Only admins may. An access change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalMark"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /machines/{machine}/time-zone:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -446,6 +470,51 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /people/{person}/scopes:
+    parameters:
+      - $ref: "#/components/parameters/PersonID"
+    post:
+      operationId: previewGiveScope
+      summary: Preview giving a person a scope on a machine
+      description: Only admins may. An access change; it replaces the person's scope on that machine, if any.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewScope"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /people/{person}/scopes/{machine}/remove:
+    parameters:
+      - $ref: "#/components/parameters/PersonID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewRemoveScope
+      summary: Preview removing a person's scope on a machine
+      description: Only admins may. An access change.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
   /people/{person}/disable:
@@ -1147,7 +1216,7 @@ components:
           description: Needed when the change is the approver's own.
     Machine:
       type: object
-      required: [id, systemUuid, address, state, connectedAt, readAt, hostName, distribution, version, kernel, startedAt, timeZone, products, reachable, missedReads, readError]
+      required: [id, systemUuid, address, state, connectedAt, readAt, hostName, distribution, version, kernel, startedAt, timeZone, products, approvalForEveryChange, reachable, missedReads, readError]
       properties:
         id:
           type: integer
@@ -1184,6 +1253,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Product"
+        approvalForEveryChange:
+          description: Every change reaching the machine needs approval, not only risky ones.
+          type: boolean
         reachable:
           type: boolean
         missedReads:
@@ -1237,7 +1309,7 @@ components:
     Account:
       description: A person with an account.
       type: object
-      required: [person, name, username, role, state, createdAt]
+      required: [person, name, username, role, state, createdAt, scopes]
       properties:
         person:
           type: integer
@@ -1256,6 +1328,40 @@ components:
         createdAt:
           type: string
           format: date-time
+        scopes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Scope"
+    Scope:
+      description: A machine a person may change, at a level.
+      type: object
+      required: [machine, hostName, level]
+      properties:
+        machine:
+          type: integer
+          format: int64
+        hostName:
+          type: string
+        level:
+          type: string
+          enum: [whole, guests, workloads]
+    NewScope:
+      type: object
+      required: [machine, level]
+      properties:
+        machine:
+          type: integer
+          format: int64
+        level:
+          type: string
+          enum: [whole, guests, workloads]
+    ApprovalMark:
+      type: object
+      required: [required]
+      properties:
+        required:
+          description: Whether every change on the machine needs approval.
+          type: boolean
     NewAccount:
       type: object
       required: [name, username, role]

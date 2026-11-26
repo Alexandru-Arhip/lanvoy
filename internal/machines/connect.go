@@ -26,6 +26,9 @@ const ConnectKind = "connect-machine"
 type ConnectParameters struct {
 	Address     string `json:"address"`
 	Credentials string `json:"credentials"`
+	// RequestedBy is the person who asks, who gets the whole scope on the
+	// machine, as design/concepts/access.md says.
+	RequestedBy int64 `json:"requestedBy,omitempty"`
 }
 
 // accountTemplate creates an account, or repairs it, with the public keys it
@@ -103,11 +106,18 @@ func (c *connect) Steps(ctx context.Context) ([]changes.Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []changes.Step{
+	steps := []changes.Step{
 		&recordStep{c: c, seen: seen},
 		&accountStep{c: c, seen: seen},
-		&forgetStep{c: c},
-	}, nil
+	}
+	if c.p.RequestedBy != 0 {
+		var name string
+		if err := c.s.db.QueryRow(ctx, "SELECT name FROM accounts.people WHERE id = $1", c.p.RequestedBy).Scan(&name); err != nil {
+			return nil, fmt.Errorf("find who asks: %w", err)
+		}
+		steps = append(steps, &scopeStep{c: c, seen: seen, name: name})
+	}
+	return append(steps, &forgetStep{c: c}), nil
 }
 
 // look signs in with the given credentials and reads the machine. Once they
@@ -275,6 +285,47 @@ func (s *accountStep) Check(ctx context.Context) error {
 		return errors.New("signing in with Lanvoy's own account and using sudo does not work yet")
 	}
 	return nil
+}
+
+// scopeStep gives the person who asked the whole scope on the machine.
+type scopeStep struct {
+	c    *connect
+	seen sight
+	name string
+}
+
+func (s *scopeStep) Name() string {
+	return fmt.Sprintf("Give %s, who asked, the whole scope on %s", s.name, s.seen.facts.HostName)
+}
+
+func (s *scopeStep) Effects() changes.Effects {
+	return changes.Effects{}
+}
+
+func (s *scopeStep) Done(ctx context.Context) (bool, error) {
+	var given bool
+	err := s.c.s.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM accounts.scopes sc JOIN live.machines m ON m.id = sc.machine_id
+		               WHERE m.system_uuid = $1 AND sc.person_id = $2 AND sc.level = 'whole')`,
+		s.seen.facts.SystemUUID, s.c.p.RequestedBy).Scan(&given)
+	return given, err
+}
+
+func (s *scopeStep) Do(ctx context.Context) error {
+	_, err := s.c.s.db.Exec(ctx, `
+		INSERT INTO accounts.scopes (person_id, machine_id, level, given_at)
+		SELECT $2, id, 'whole', $3 FROM live.machines WHERE system_uuid = $1
+		ON CONFLICT (person_id, machine_id) DO UPDATE SET level = 'whole', given_at = EXCLUDED.given_at`,
+		s.seen.facts.SystemUUID, s.c.p.RequestedBy, s.c.s.now())
+	return err
+}
+
+func (s *scopeStep) Check(ctx context.Context) error {
+	done, err := s.Done(ctx)
+	if err == nil && !done {
+		err = fmt.Errorf("%s holds no whole scope on %s", s.name, s.seen.facts.HostName)
+	}
+	return err
 }
 
 // forgetStep deletes the given credentials, once Lanvoy's own account works.

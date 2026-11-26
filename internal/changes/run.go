@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -126,6 +127,17 @@ func (e *Engine) begin(ctx context.Context, stored storedChange, startedBy int64
 	}
 	if !samePreview(stored.preview, action, describe(steps)) {
 		return nil, ErrPreviewChanged
+	}
+	// The scopes may have changed since the preview: a reason it did not show
+	// was not approved.
+	scope, err := e.scopeReasons(ctx, stored.report.RequestedBy, action.Targets())
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range scope {
+		if !slices.Contains(stored.scopeReasons, r) {
+			return nil, ErrPreviewChanged
+		}
 	}
 	attempt := len(stored.report.Runs) + 1
 	if err := e.startUnlessHeld(ctx, func() error {
