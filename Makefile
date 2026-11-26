@@ -120,9 +120,9 @@ lab-pve-base: ## Build again the disk lab-pve is made from, from today's Proxmox
 lab-down: ## Destroy the lab machines; the verified images and the Proxmox disk stay
 	lab/lab.sh down
 
-lab-test: db-up repository ## Prove the connector, the package and the repository on the lab machines; run make lab-up first
+lab-test: db-up repository ## Prove the connector, people's accounts, the package and the repository on the lab machines, one package at a time; run make lab-up first
 	LANVOY_PACKAGE=$(abspath $(PACKAGE)) LANVOY_REPOSITORY=$(abspath bin/repository) \
-		go test -tags '$(TAGS) lab' -count=1 -timeout 30m -v -run '^TestLab' ./internal/machines/ ./packaging/
+		go test -tags '$(TAGS) lab' -count=1 -p 1 -timeout 30m -v -run '^TestLab' ./internal/machines/ ./internal/access/ ./packaging/
 
 lab-e2e: db-up build ## Walk the done condition in a browser on the lab; run make lab-up first
 	echo "DROP DATABASE IF EXISTS lanvoy_e2e WITH (FORCE)" | docker compose exec -T postgres psql --quiet --username=postgres

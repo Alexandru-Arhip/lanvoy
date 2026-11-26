@@ -20,6 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 )
@@ -55,6 +56,14 @@ type Service struct {
 	readTimeout  time.Duration
 
 	notified func(machineID int64)
+	// flags raises what a machine owes; nil leaves it unflagged.
+	flags *flags.Service
+}
+
+// UseFlags has the service flag the accounts work a machine owes. Set it
+// before the service is used.
+func (s *Service) UseFlags(fl *flags.Service) {
+	s.flags = fl
 }
 
 // OnMachine has the service call f whenever it records something about a
@@ -238,11 +247,11 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 	var m Machine
 	err := s.db.QueryRow(ctx, `
 		SELECT id, system_uuid::text, address, state, connected_at, read_at,
-		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products,
+		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users,
 		       reachable, missed_reads, read_error, approval_for_every_change
 		FROM live.machines WHERE `+where, arg).Scan(
 		&m.ID, &m.SystemUUID, &m.Address, &m.State, &m.ConnectedAt, &m.ReadAt,
-		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone, &m.BootID, &m.Products,
+		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone, &m.BootID, &m.Products, &m.Users,
 		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Machine{}, ErrNoMachine

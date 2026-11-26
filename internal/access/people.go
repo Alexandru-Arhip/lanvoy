@@ -138,6 +138,7 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		GiveScopeKind:      s.giveScopeAction,
 		RemoveScopeKind:    s.removeScopeAction,
 		SetEveryChangeKind: s.setEveryChangeAction,
+		SetKeysKind:        s.setKeysAction,
 	}
 }
 
@@ -392,17 +393,37 @@ func (s *Service) enabledAction(raw json.RawMessage, enable bool) (changes.Actio
 	if err != nil {
 		return nil, err
 	}
-	return &setEnabled{s: s, person: person, enable: enable}, nil
+	// Disabling locks the accounts the person has; enabling unlocks the
+	// ones their scopes cover.
+	var machineIDs []int64
+	if enable {
+		machineIDs, err = s.coveredMachines(context.Background(), p.Person)
+	} else {
+		machineIDs, err = s.accountMachines(context.Background(), p.Person)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &setEnabled{s: s, person: person, enable: enable, machines: machineIDs}, nil
 }
 
-// setEnabled disables a person's account, or enables it again.
+// setEnabled disables a person's account, or enables it again, with their
+// accounts on machines.
 type setEnabled struct {
-	s      *Service
-	person Person
-	enable bool
+	s        *Service
+	person   Person
+	enable   bool
+	machines []int64
 }
 
-func (a *setEnabled) Targets() []string { return []string{accountTarget(a.person.Username)} }
+// Targets: the account, and the machines where it is locked or unlocked.
+func (a *setEnabled) Targets() []string {
+	return append([]string{accountTarget(a.person.Username)}, machineTargets(a.machines)...)
+}
+
+// ScopeTargets: disabling and enabling are account management, judged by
+// role, whichever machines the person reaches.
+func (a *setEnabled) ScopeTargets() []string { return []string{accountTarget(a.person.Username)} }
 
 // Access: a change to accounts.
 func (a *setEnabled) Access() bool { return true }
@@ -421,7 +442,11 @@ func (a *setEnabled) Steps(ctx context.Context) ([]changes.Step, error) {
 			return nil, ErrLastAdmin
 		}
 	}
-	return []changes.Step{&setEnabledStep{a: a}}, nil
+	// The person as they are after the change, for their accounts.
+	after := a.person
+	after.State = Active
+	more, err := a.s.accountSteps(ctx, after, a.enable, nil, a.machines)
+	return append([]changes.Step{&setEnabledStep{a: a}}, more...), err
 }
 
 // Undo enables a disabled account, or disables an enabled one.

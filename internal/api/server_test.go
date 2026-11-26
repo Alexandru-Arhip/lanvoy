@@ -98,6 +98,8 @@ func newFixture(t *testing.T) *fixture {
 	release := make(chan struct{})
 	certs := certificate.New(db.Core, box)
 	fl := flags.New(db.Core)
+	mach.UseFlags(fl)
+	acc.UseMachines(mach)
 	backup := backups.New(db.Core, box, fl, backups.Options{Dump: func(_ context.Context, w io.Writer) error {
 		_, err := io.WriteString(w, "PGDMP the record")
 		return err

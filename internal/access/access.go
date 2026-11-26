@@ -56,6 +56,8 @@ type Service struct {
 	box    *secrets.Box
 	now    func() time.Time
 	setups setupEnrollments
+	// machines keeps people's accounts on machines; nil keeps none.
+	machines MachineAccounts
 }
 
 // New returns a Service that keeps its data in db, connected as the core's

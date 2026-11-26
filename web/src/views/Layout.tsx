@@ -30,6 +30,7 @@ export function Layout() {
           <Link to="/backups">Backups</Link>
           <Link to="/updates">Updates</Link>
           <Link to="/people">People</Link>
+          <Link to="/profile">Your SSH keys</Link>
           <Link to="/history">History</Link>
         </nav>
         {session.data && (

@@ -70,7 +70,15 @@ func (e *Engine) Approve(ctx context.Context, changeID, approver int64, code, re
 		return ErrAlreadyApproved
 	}
 
-	allowed, err := e.approvers.MayApprove(ctx, approver, stored.preview.Targets)
+	build, ok := e.kinds[stored.kind]
+	if !ok {
+		return fmt.Errorf("no action of kind %q", stored.kind)
+	}
+	action, err := build(stored.parameters)
+	if err != nil {
+		return fmt.Errorf("build the action: %w", err)
+	}
+	allowed, err := e.approvers.MayApprove(ctx, approver, scopeTargets(action))
 	if err != nil {
 		return err
 	}

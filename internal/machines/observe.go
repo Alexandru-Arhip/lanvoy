@@ -83,10 +83,16 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
+	// What a change owed the machine while it did not answer, it gets now;
+	// the users it changes are Lanvoy's doing, not outside changes.
+	caughtUp, catchErr := s.catchUp(ctx, m)
 	facts, readErr := s.readMachine(ctx, m)
 	if ctx.Err() != nil {
 		// Lanvoy is stopping: that is no missed read.
 		return nil
+	}
+	if catchErr != nil && readErr == nil && !errors.Is(catchErr, errUnreachable) {
+		readErr = catchErr
 	}
 	now := s.now()
 
@@ -97,15 +103,18 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 		var held Facts
 		if err := tx.QueryRow(ctx, `
 			SELECT reachable, missed_reads, host_name, distribution, version, kernel, started_at, time_zone, boot_id, products,
-			       EXISTS (SELECT FROM engine.locks WHERE target = $2)
+			       local_users, EXISTS (SELECT FROM engine.locks WHERE target = $2)
 			FROM live.machines WHERE id = $1 FOR UPDATE`, id, machineTarget(id)).Scan(
 			&reachable, &missed, &held.HostName, &held.Distribution, &held.Version, &held.Kernel,
-			&held.StartedAt, &held.TimeZone, &held.BootID, &held.Products, &changing); err != nil {
+			&held.StartedAt, &held.TimeZone, &held.BootID, &held.Products, &held.Users, &changing); err != nil {
 			return err
 		}
 
 		if readErr == nil {
 			// While a change holds the machine, what differs is its doing.
+			if caughtUp {
+				held.Users = nil
+			}
 			if !changing {
 				for _, d := range differences(held, facts) {
 					if _, err := tx.Exec(ctx, `
@@ -118,11 +127,11 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 			if _, err := tx.Exec(ctx, `
 				UPDATE live.machines
 				SET read_at = $2, host_name = $3, distribution = $4, version = $5, kernel = $6,
-				    started_at = $7, time_zone = $8, boot_id = $9, products = $10,
+				    started_at = $7, time_zone = $8, boot_id = $9, products = $10, local_users = $11,
 				    reachable = true, missed_reads = 0, read_error = ''
 				WHERE id = $1`,
 				id, now, facts.HostName, facts.Distribution, facts.Version, facts.Kernel,
-				facts.StartedAt, facts.TimeZone, facts.BootID, facts.Products); err != nil {
+				facts.StartedAt, facts.TimeZone, facts.BootID, facts.Products, facts.Users); err != nil {
 				return err
 			}
 			if !reachable {
@@ -191,6 +200,7 @@ func differences(held, read Facts) []difference {
 	compare("kernel", held.Kernel, read.Kernel)
 	compare("time zone", held.TimeZone, read.TimeZone)
 	compare("products", productsText(held.Products), productsText(read.Products))
+	found = append(found, userDifferences(held.Users, read.Users)...)
 	if held.BootID != "" && held.BootID != read.BootID {
 		found = append(found, difference{"restart",
 			"started " + held.StartedAt.UTC().Format(time.RFC3339), "started " + read.StartedAt.UTC().Format(time.RFC3339)})

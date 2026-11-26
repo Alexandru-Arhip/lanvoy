@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -27,6 +28,8 @@ type pretendUser struct {
 	password string
 	keys     []ssh.PublicKey
 	sudo     bool
+	comment  string
+	expired  bool
 }
 
 // pretendMachine is a Debian machine as far as the connector can tell: it
@@ -104,7 +107,7 @@ func (d *pretendDialer) Dial(_ context.Context, address, username string, auth s
 		return nil, sshconn.ErrHostKeyChanged
 	}
 	u, ok := p.users[username]
-	if !ok {
+	if !ok || u.expired {
 		return nil, sshconn.ErrAuthFailed
 	}
 	signedIn := auth.Password != "" && auth.Password == u.password
@@ -155,6 +158,21 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 		f := p.facts
 		out := fmt.Appendf(nil, "system_uuid=%s\nhost_name=%s\ndistribution=%s\nversion=%s\nkernel=%s\nstarted=%d\ntime_zone=%s\nboot_id=%s\n",
 			strings.ToUpper(f.SystemUUID), f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt.Unix(), f.TimeZone, f.BootID)
+		// As the read script prints them: each user, then that they were read.
+		names := slices.Sorted(maps.Keys(p.users))
+		for _, name := range names {
+			u := p.users[name]
+			expires := ""
+			if u.expired {
+				expires = "1"
+			}
+			var keys []string
+			for _, k := range u.keys {
+				keys = append(keys, ssh.FingerprintSHA256(k))
+			}
+			out = fmt.Appendf(out, "user=%s|%s|%s|%s\n", name, u.comment, expires, strings.Join(keys, ","))
+		}
+		out = append(out, "users_read=yes\n"...)
 		// As the read script prints them: every product, empty when absent.
 		for _, product := range products {
 			version := ""
@@ -215,6 +233,43 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 	case sudoCheck:
 		if !privileged {
 			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		return nil, nil
+	case asRoot(AccountName, accountScript):
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		lines := strings.Split(string(stdin), "\n")
+		for len(lines) < 3 {
+			lines = append(lines, "")
+		}
+		user, comment, state := lines[0], lines[1], lines[2]
+		u, exists := p.users[user]
+		if exists && !strings.HasSuffix(u.comment, LanvoyMark) {
+			return nil, fmt.Errorf("exit status 3: a user %s exists on this machine, and Lanvoy does not keep it", user)
+		}
+		if !exists {
+			if state != "active" {
+				return nil, nil
+			}
+			u = &pretendUser{}
+			p.users[user] = u
+		}
+		u.comment = comment
+		if state != "active" {
+			u.expired, u.sudo = true, false
+			return nil, nil
+		}
+		u.expired, u.sudo, u.keys = false, true, nil
+		for _, line := range lines[3:] {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+			if err != nil {
+				return nil, fmt.Errorf("exit status 1: no key: %w", err)
+			}
+			u.keys = append(u.keys, key)
 		}
 		return nil, nil
 	}

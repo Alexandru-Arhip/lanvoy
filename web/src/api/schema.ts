@@ -447,6 +447,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/people/{person}/keys/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview removing a key from a person's profile
+         * @description Only admins may, as when a laptop is lost. An access change, applied on every machine the person's scopes cover.
+         */
+        post: operations["previewRemovePersonKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profile/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The SSH keys in one's profile */
+        get: operations["listOwnKeys"];
+        put?: never;
+        /**
+         * Preview adding a key to one's profile
+         * @description Needs a fresh code from one's authenticator, so a stolen session alone
+         *     plants no key. The key goes on every machine one's scopes cover.
+         */
+        post: operations["previewAddOwnKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profile/keys/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview removing a key from one's profile
+         * @description Needs a fresh code from one's authenticator. The key leaves every machine one's scopes cover.
+         */
+        post: operations["previewRemoveOwnKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/people/{person}/disable": {
         parameters: {
             query?: never;
@@ -923,6 +987,8 @@ export interface components {
             products: components["schemas"]["Product"][];
             /** @description Every change reaching the machine needs approval, not only risky ones. */
             approvalForEveryChange: boolean;
+            /** @description Its local users, UID 1000 and up, once read. */
+            localUsers: components["schemas"]["LocalUser"][];
             reachable: boolean;
             missedReads: number;
             readError: string;
@@ -964,6 +1030,37 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             scopes: components["schemas"]["Scope"][];
+            keys: components["schemas"]["SSHKey"][];
+        };
+        SSHKey: {
+            fingerprint: string;
+            comment: string;
+            /** Format: date-time */
+            addedAt: string;
+        };
+        NewKey: {
+            /** @description The public key, as one line of authorized_keys. */
+            key: string;
+            /** @description A fresh code from one's authenticator. */
+            code: string;
+        };
+        KeyChoice: {
+            fingerprint: string;
+        };
+        KeyRemoval: {
+            fingerprint: string;
+            code: string;
+        };
+        /** @description A local user on a machine. */
+        LocalUser: {
+            name: string;
+            comment: string;
+            /** @description Lanvoy keeps it, for a person. */
+            lanvoy: boolean;
+            /** @description No one signs in with it. */
+            expired: boolean;
+            /** @description Its SSH keys' fingerprints. */
+            keys: string[];
         };
         /** @description A machine a person may change, at a level. */
         Scope: {
@@ -1725,6 +1822,87 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRemovePersonKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyChoice"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    listOwnKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The keys, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHKey"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    previewAddOwnKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKey"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRemoveOwnKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyRemoval"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["Unprocessable"];
         };
     };

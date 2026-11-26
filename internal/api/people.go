@@ -19,11 +19,15 @@ func (s *Server) ListPeople(ctx context.Context, _ ListPeopleRequestObject) (Lis
 	}
 	out := make(ListPeople200JSONResponse, len(people))
 	for i, p := range people {
+		keys, err := s.Access.Keys(ctx, p.ID)
+		if err != nil {
+			return nil, err
+		}
 		scopes := make([]Scope, len(p.Scopes))
 		for j, sc := range p.Scopes {
 			scopes[j] = Scope{Machine: sc.Machine, HostName: sc.HostName, Level: ScopeLevel(sc.Level)}
 		}
-		out[i] = Account{Person: p.ID, Name: p.Name, Username: p.Username, Role: AccountRole(p.Role), State: AccountState(p.State), CreatedAt: p.CreatedAt, Scopes: scopes}
+		out[i] = Account{Person: p.ID, Name: p.Name, Username: p.Username, Role: AccountRole(p.Role), State: AccountState(p.State), CreatedAt: p.CreatedAt, Scopes: scopes, Keys: sshKeys(keys)}
 	}
 	return out, nil
 }

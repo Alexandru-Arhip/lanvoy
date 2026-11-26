@@ -106,6 +106,32 @@ export function Machine() {
       </table>
       {mark.isError && <p role="alert">{message(mark.error)}</p>}
 
+      <h2>Local users</h2>
+      {m.localUsers.length === 0 ? (
+        <p>None read yet.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Kept by</th>
+              <th>State</th>
+              <th>SSH keys</th>
+            </tr>
+          </thead>
+          <tbody>
+            {m.localUsers.map((u) => (
+              <tr key={u.name} data-testid={`user-${u.name}`}>
+                <td>{u.name}</td>
+                <td>{u.lanvoy ? "Lanvoy, for a person" : "the machine"}</td>
+                <td>{u.expired ? "locked" : "signs in"}</td>
+                <td>{u.keys.length === 0 ? "none" : u.keys.join(", ")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
       {m.state === "observed" ? (
         <section>
           <h2>Adopt</h2>
