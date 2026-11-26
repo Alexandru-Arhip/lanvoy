@@ -8,9 +8,11 @@ import (
 	"archive/tar"
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -128,8 +130,8 @@ func TestLabImage(t *testing.T) {
 
 	// The first boot grew the root partition to fill the 8 GB disk.
 	d.Stop()
-	if size := rootSize(t, d); size < 7<<30 {
-		t.Errorf("the root partition holds %d bytes, want nearly all of the 8 GB disk", size)
+	if partition, fileSystem := rootSizes(t, d); partition < 7<<30 || fileSystem < 7<<30 {
+		t.Errorf("the root partition holds %d bytes and its file system %d, want both nearly all of the 8 GB disk", partition, fileSystem)
 	}
 
 	// A new machine, from the image and with a new TPM, restored from the
@@ -234,10 +236,13 @@ func checkBackup(t *testing.T, storage *labtest.Storage, b backup, recoveryKey s
 	}
 }
 
-// fileSystem is the image's root file system, copied out of bin/image to be
-// read without booting it.
+// fileSystem holds files of the image's root file system, read out of
+// bin/image without booting it.
 type fileSystem string
 
+// rootFileSystem copies the image's root partition out, checks that it is
+// Btrfs, and extracts the apt configuration and keyrings from it with
+// btrfs restore, in the tools' container.
 func rootFileSystem(t *testing.T) fileSystem {
 	t.Helper()
 	const image = "../bin/image/lanvoy.raw"
@@ -257,6 +262,9 @@ func rootFileSystem(t *testing.T) fileSystem {
 	if err := json.Unmarshal(out, &table); err != nil {
 		t.Fatalf("read the image's partitions: %v", err)
 	}
+	dir := t.TempDir()
+	partition := filepath.Join(dir, "root.img")
+	found := false
 	for _, p := range table.PartitionTable.Partitions {
 		if !strings.EqualFold(p.Type, rootPartition) {
 			continue
@@ -266,49 +274,59 @@ func rootFileSystem(t *testing.T) fileSystem {
 			t.Fatalf("open the image: %v", err)
 		}
 		defer func() { _ = src.Close() }()
-		path := filepath.Join(t.TempDir(), "root.img")
-		dst, err := os.Create(path)
+		dst, err := os.Create(partition)
 		if err != nil {
-			t.Fatalf("copy the root file system: %v", err)
+			t.Fatalf("copy the root partition: %v", err)
 		}
 		sector := table.PartitionTable.SectorSize
 		if _, err := io.Copy(dst, io.NewSectionReader(src, p.Start*sector, p.Size*sector)); err != nil {
-			t.Fatalf("copy the root file system: %v", err)
+			t.Fatalf("copy the root partition: %v", err)
 		}
 		_ = dst.Close()
-		return fileSystem(path)
+		found = true
 	}
-	t.Fatal("the image has no root partition")
-	return ""
-}
-
-func (fs fileSystem) debugfs(t *testing.T, request string) string {
-	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "debugfs", "-R", request, string(fs)).Output()
-	if err != nil {
-		t.Fatalf("debugfs %s: %v", request, err)
+	if !found {
+		t.Fatal("the image has no root partition")
 	}
-	return string(out)
+	if kind, err := exec.CommandContext(t.Context(), "blkid", "-p", "-o", "value", "-s", "TYPE", partition).Output(); err != nil ||
+		strings.TrimSpace(string(kind)) != "btrfs" {
+		t.Errorf("the root file system is %q, %v; want Btrfs", kind, err)
+	}
+	files := filepath.Join(dir, "files")
+	if err := os.Mkdir(files, 0o750); err != nil {
+		t.Fatalf("make a folder: %v", err)
+	}
+	user := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
+	if out, err := exec.CommandContext(t.Context(), "docker", "run", "--rm", "--user", user, "--volume", dir+":/work", "lanvoy-image-tools",
+		"btrfs", "restore", "-i", "--path-regex", "^/(|etc(|/apt(|/.*))|usr(|/share(|/keyrings(|/.*))))$",
+		"/work/root.img", "/work/files").CombinedOutput(); err != nil {
+		t.Fatalf("read the root file system: %v %s", err, out)
+	}
+	return fileSystem(files)
 }
 
 // list names what a folder of the image holds.
 func (fs fileSystem) list(t *testing.T, dir string) []string {
 	t.Helper()
-	var names []string
-	// ls -p prints /inode/mode/uid/gid/name/size/ for each entry.
-	for _, line := range strings.Split(fs.debugfs(t, "ls -p "+dir), "\n") {
-		if fields := strings.Split(line, "/"); len(fields) > 5 && fields[5] != "." && fields[5] != ".." {
-			names = append(names, fields[5])
-		}
+	entries, err := os.ReadDir(filepath.Join(string(fs), dir))
+	if err != nil {
+		t.Fatalf("list %s in the image: %v", dir, err)
 	}
-	slices.Sort(names)
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
 	return names
 }
 
 // read returns a file of the image.
 func (fs fileSystem) read(t *testing.T, path string) string {
 	t.Helper()
-	return fs.debugfs(t, "cat "+path)
+	data, err := os.ReadFile(filepath.Join(string(fs), path))
+	if err != nil {
+		t.Fatalf("read %s in the image: %v", path, err)
+	}
+	return string(data)
 }
 
 // loginServers are Debian's packages that let someone sign in over the
@@ -388,9 +406,9 @@ func openPorts(t *testing.T, host string) []int {
 	return open
 }
 
-// rootSize returns the size of the root partition on the machine's disk,
-// read from a copy of the disk.
-func rootSize(t *testing.T, d *labtest.Domain) int64 {
+// rootSizes returns the size of the root partition on the machine's disk,
+// and of the Btrfs file system in it, read from a copy of the disk.
+func rootSizes(t *testing.T, d *labtest.Domain) (int64, int64) {
 	t.Helper()
 	dir := t.TempDir()
 	disk, raw := filepath.Join(dir, "disk.qcow2"), filepath.Join(dir, "disk.raw")
@@ -407,8 +425,8 @@ func rootSize(t *testing.T, d *labtest.Domain) int64 {
 		PartitionTable struct {
 			SectorSize int64 `json:"sectorsize"`
 			Partitions []struct {
-				Type string
-				Size int64
+				Type        string
+				Start, Size int64
 			}
 		}
 	}
@@ -416,10 +434,26 @@ func rootSize(t *testing.T, d *labtest.Domain) int64 {
 		t.Fatalf("read the partition table: %v", err)
 	}
 	for _, p := range table.PartitionTable.Partitions {
-		if strings.EqualFold(p.Type, rootPartition) {
-			return p.Size * table.PartitionTable.SectorSize
+		if !strings.EqualFold(p.Type, rootPartition) {
+			continue
 		}
+		sector := table.PartitionTable.SectorSize
+		// Btrfs keeps its superblock 64 KiB into the partition: its magic at
+		// 0x40, the file system's size in bytes at 0x70.
+		f, err := os.Open(raw)
+		if err != nil {
+			t.Fatalf("open the disk: %v", err)
+		}
+		defer func() { _ = f.Close() }()
+		super := make([]byte, 4096)
+		if _, err := f.ReadAt(super, p.Start*sector+0x10000); err != nil {
+			t.Fatalf("read the superblock: %v", err)
+		}
+		if string(super[0x40:0x48]) != "_BHRfS_M" {
+			t.Fatal("the root partition holds no Btrfs file system")
+		}
+		return p.Size * sector, int64(binary.LittleEndian.Uint64(super[0x70:0x78])) //nolint:gosec // A file system's size fits.
 	}
 	t.Fatalf("the disk has no root partition: %s", out)
-	return 0
+	return 0, 0
 }
