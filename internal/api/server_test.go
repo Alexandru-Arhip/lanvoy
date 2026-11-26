@@ -110,6 +110,7 @@ func newFixture(t *testing.T) *fixture {
 	maps.Copy(kinds, certs.Kinds())
 	maps.Copy(kinds, backup.Kinds())
 	maps.Copy(kinds, upd.Kinds())
+	maps.Copy(kinds, acc.Kinds())
 	kinds[slowKind] = slowAction(release)
 	engine := changes.New(db.Core, acc, kinds)
 	upd.UseEngine(engine)
@@ -199,7 +200,7 @@ func TestSigningInAndOut(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &session); resp.StatusCode != http.StatusOK || err != nil {
 		t.Fatalf("the session: %d %s", resp.StatusCode, body)
 	}
-	if session.Name != "Grace Example" || session.Role != Admin {
+	if session.Name != "Grace Example" || session.Role != SessionRoleAdmin {
 		t.Errorf("the session is %+v, want Grace's, as an admin", session)
 	}
 

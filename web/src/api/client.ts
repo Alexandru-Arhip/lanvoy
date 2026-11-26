@@ -20,12 +20,16 @@ export const fetchClient = createFetchClient<paths>({
   fetch: (request) => globalThis.fetch(request),
 });
 
+/** The operations that need no session: their refusals are their own. */
+const publicPaths = ["/session", "/setup/start", "/setup/finish"];
+
 fetchClient.use({
   onResponse({ request, response }) {
-    const signingIn =
+    const path = new URL(request.url).pathname;
+    const isPublic =
       request.method === "POST" &&
-      new URL(request.url).pathname.endsWith("/session");
-    if (response.status === 401 && !signingIn) {
+      publicPaths.some((p) => path.endsWith(`/api/v1${p}`));
+    if (response.status === 401 && !isPublic) {
       onUnauthorized();
     }
     return response;

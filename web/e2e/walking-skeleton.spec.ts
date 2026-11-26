@@ -60,7 +60,15 @@ test.afterAll(() => {
   byHand("Etc/UTC");
 });
 
-test("the walking skeleton works from a browser", async ({ page }) => {
+/** Waits for the step after `after`, since each code works once. */
+async function stepAfter(after: number): Promise<number> {
+  while (step() <= after) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return step();
+}
+
+test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // Signing in.
   await page.goto("/");
   await expect(page).toHaveURL(/\/sign-in$/);
@@ -159,6 +167,64 @@ test("the walking skeleton works from a browser", async ({ page }) => {
   await expect(page.getByTestId("window")).toHaveText(
     "Fixes install themselves Monday, from 22:00 to 00:00 UTC.",
   );
+
+  // People: Grace creates Ada, who sets her account up from a setup link in
+  // a browser of her own and signs in; once disabled, she is signed out.
+  await page.getByRole("link", { name: "People" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Ada Example");
+  await page.getByLabel(/User name/).fill("ada");
+  await page.getByRole("button", { name: "Preview the change" }).click();
+  await expect(
+    page.getByText(/Create the account ada for Ada Example/),
+  ).toBeVisible();
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "People" }).click();
+  await page
+    .getByTestId("person-ada")
+    .getByRole("button", { name: "Make a setup code" })
+    .click();
+  const link =
+    (await page.getByTestId("setup-code").locator("code").textContent()) ?? "";
+  const ada = await (
+    await browser.newContext({ ignoreHTTPSErrors: true })
+  ).newPage();
+  await ada.goto(link);
+  await ada
+    .getByLabel("Password", { exact: true })
+    .fill("ada's own long password");
+  await ada.getByLabel("The password again").fill("ada's own long password");
+  await ada.getByRole("button", { name: "Continue" }).click();
+  const adaSecret = (
+    (await ada.getByTestId("authenticator-secret").textContent()) ?? ""
+  ).replaceAll(" ", "");
+  let adaStep = step();
+  await ada.getByLabel("Code from the app").fill(code(adaSecret, adaStep));
+  await ada.getByRole("button", { name: "Finish" }).click();
+  await expect(
+    ada.getByRole("heading", { name: "Your account is set up" }),
+  ).toBeVisible();
+  adaStep = await stepAfter(adaStep);
+  await ada.getByRole("link", { name: "Sign in" }).click();
+  await ada.getByLabel("User name").fill("ada");
+  await ada.getByLabel("Password").fill("ada's own long password");
+  await ada
+    .getByLabel("Code from the authenticator app")
+    .fill(code(adaSecret, adaStep));
+  await ada.getByRole("button", { name: "Sign in" }).click();
+  await expect(ada.getByRole("link", { name: "People" })).toBeVisible();
+
+  await page
+    .getByTestId("person-ada")
+    .getByRole("button", { name: "Disable" })
+    .click();
+  await expect(
+    page.getByText(/Disable the account ada of Ada Example/),
+  ).toBeVisible();
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await ada.reload();
+  await expect(ada.getByLabel("User name")).toBeVisible();
 
   // The history, filtered by person: Grace's changes, approvals and runs.
   await page.getByRole("link", { name: "History" }).click();

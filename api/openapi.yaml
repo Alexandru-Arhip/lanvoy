@@ -382,6 +382,188 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /people:
+    get:
+      operationId: listPeople
+      summary: Everyone with an account
+      responses:
+        "200":
+          description: Everyone with an account, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Account"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: previewCreateAccount
+      summary: Preview creating an account
+      description: |
+        Only admins may. An access change. The account signs in once its
+        person sets it up from a setup code.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewAccount"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /people/{person}/role:
+    parameters:
+      - $ref: "#/components/parameters/PersonID"
+    post:
+      operationId: previewSetRole
+      summary: Preview changing a person's role
+      description: Only admins may. An access change; the last admin stays an admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoleChoice"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /people/{person}/disable:
+    parameters:
+      - $ref: "#/components/parameters/PersonID"
+    post:
+      operationId: previewDisableAccount
+      summary: Preview disabling a person
+      description: Only admins may. An access change that ends the person's sessions; the last admin stays.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /people/{person}/enable:
+    parameters:
+      - $ref: "#/components/parameters/PersonID"
+    post:
+      operationId: previewEnableAccount
+      summary: Preview enabling a disabled person again
+      description: Only admins may. An access change.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /people/{person}/setup-code:
+    parameters:
+      - $ref: "#/components/parameters/PersonID"
+    post:
+      operationId: issueSetupCode
+      summary: Make a setup code for an account not yet set up
+      description: |
+        Only admins may. The code is shown once and never kept: only its hash,
+        and the history records who issued it. A new code replaces the one
+        before.
+      responses:
+        "201":
+          description: The code, and when it expires.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupCode"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /setup/start:
+    post:
+      operationId: startSetup
+      summary: Choose a password from a setup code
+      description: |
+        Needs no session. Checks the setup code and the password, and chooses
+        the authenticator secret to add; nothing is saved until the setup is
+        finished.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupStart"
+      responses:
+        "200":
+          description: The authenticator to add.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupAuthenticator"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /setup/finish:
+    post:
+      operationId: finishSetup
+      summary: Confirm the authenticator and finish the setup
+      description: Needs no session. Saves the password and the authenticator, and spends the setup code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupFinish"
+      responses:
+        "204":
+          description: The account is set up; its person signs in.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
   /emergency-keys:
     get:
       operationId: listEmergencyKeys
@@ -574,6 +756,13 @@ components:
   parameters:
     MachineID:
       name: machine
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    PersonID:
+      name: person
       in: path
       required: true
       schema:
@@ -1045,6 +1234,85 @@ components:
           type: integer
           format: int64
           description: The change this one undoes, or 0.
+    Account:
+      description: A person with an account.
+      type: object
+      required: [person, name, username, role, state, createdAt]
+      properties:
+        person:
+          type: integer
+          format: int64
+        name:
+          type: string
+        username:
+          type: string
+        role:
+          type: string
+          enum: [engineer, admin]
+        state:
+          description: Pending until its person sets it up from a setup code.
+          type: string
+          enum: [pending, active, disabled]
+        createdAt:
+          type: string
+          format: date-time
+    NewAccount:
+      type: object
+      required: [name, username, role]
+      properties:
+        name:
+          type: string
+        username:
+          description: Follows Linux's rules for account names, since it becomes the person's account on machines.
+          type: string
+        role:
+          type: string
+          enum: [engineer, admin]
+    RoleChoice:
+      type: object
+      required: [role]
+      properties:
+        role:
+          type: string
+          enum: [engineer, admin]
+    SetupCode:
+      type: object
+      required: [code, expiresAt]
+      properties:
+        code:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+    SetupStart:
+      type: object
+      required: [code, password]
+      properties:
+        code:
+          type: string
+        password:
+          type: string
+    SetupAuthenticator:
+      type: object
+      required: [username, uri, text]
+      properties:
+        username:
+          type: string
+        uri:
+          description: The otpauth link that adds the authenticator to an app.
+          type: string
+        text:
+          description: The secret, to type into an app.
+          type: string
+    SetupFinish:
+      type: object
+      required: [code, totp]
+      properties:
+        code:
+          type: string
+        totp:
+          description: A code from the authenticator app.
+          type: string
     Person:
       type: object
       required: [id, name]
@@ -1139,7 +1407,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery, backup, update]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery, backup, update, setup code, account set up]
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.

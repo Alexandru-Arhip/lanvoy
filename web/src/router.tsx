@@ -15,6 +15,8 @@ import { History } from "./views/History";
 import { Layout } from "./views/Layout";
 import { Machine } from "./views/Machine";
 import { Machines } from "./views/Machines";
+import { People } from "./views/People";
+import { Setup } from "./views/Setup";
 import { SignIn } from "./views/SignIn";
 import { Updates } from "./views/Updates";
 
@@ -29,6 +31,12 @@ const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sign-in",
   component: SignIn,
+});
+
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/setup",
+  component: Setup,
 });
 
 /** Every view that needs a session shares the layout and live state. */
@@ -78,6 +86,12 @@ const updatesRoute = createRoute({
   component: Updates,
 });
 
+const peopleRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/people",
+  component: People,
+});
+
 const certificateRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/certificate",
@@ -125,6 +139,7 @@ export const historyRoute = createRoute({
 
 export const routeTree = rootRoute.addChildren([
   signInRoute,
+  setupRoute,
   appRoute.addChildren([
     machinesRoute,
     machineRoute,
@@ -133,6 +148,7 @@ export const routeTree = rootRoute.addChildren([
     certificateRoute,
     backupsRoute,
     updatesRoute,
+    peopleRoute,
     changeRoute,
     historyRoute,
   ]),

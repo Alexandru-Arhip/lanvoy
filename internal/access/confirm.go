@@ -50,13 +50,13 @@ func (s *Service) ConfirmSecondFactor(ctx context.Context, personID int64, code 
 	return refusal
 }
 
-// IsActiveAdmin reports whether a person has an admin account that is not
-// disabled.
+// IsActiveAdmin reports whether a person has an admin account that is set up
+// and not disabled.
 func (s *Service) IsActiveAdmin(ctx context.Context, personID int64) (bool, error) {
 	var admin bool
 	err := s.db.QueryRow(ctx, `
 		SELECT EXISTS (
 		    SELECT FROM accounts.accounts
-		    WHERE person_id = $1 AND role = $2 AND disabled_at IS NULL)`, personID, Admin).Scan(&admin)
+		    WHERE person_id = $1 AND role = $2 AND disabled_at IS NULL AND password_hash IS NOT NULL)`, personID, Admin).Scan(&admin)
 	return admin, err
 }
