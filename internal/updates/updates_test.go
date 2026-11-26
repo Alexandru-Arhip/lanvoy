@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -119,9 +120,17 @@ func (h *helper) asked() []Request {
 	return append([]Request(nil), h.updates...)
 }
 
-type backerUpper struct{ err error }
+// backerUpper stands in for backups: it fails as told, and, when wait is
+// set, holds each backup until wait closes.
+type backerUpper struct {
+	err  error
+	wait chan struct{}
+}
 
 func (b *backerUpper) BackUp(context.Context, int64) (backups.Entry, error) {
+	if b.wait != nil {
+		<-b.wait
+	}
 	return backups.Entry{}, b.err
 }
 
@@ -371,5 +380,87 @@ func TestAnUnreachableRepositoryOnlyNeedsAttention(t *testing.T) {
 	}
 	if got := f.flag(t); got != "" {
 		t.Errorf("the flag once the repository is reached is %q, want none", got)
+	}
+}
+
+func TestAnAdminAppliesAFeatureUpdateAtOnce(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.at(t, false) // Outside the window.
+	var notices atomic.Int32
+	f.s.OnChange(func() { notices.Add(1) })
+	f.helper.check = Reply{Installed: "0.1.1", Candidate: "0.2.0"}
+	f.backup.wait = make(chan struct{})
+
+	if err := f.s.Apply(t.Context(), t.Context(), 5, "0.2.0"); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	// While Lanvoy backs up, the update runs: a second one is refused.
+	for deadline := time.Now().Add(5 * time.Second); !f.s.State().Updating; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the state does not say an update runs")
+		}
+	}
+	var refusal Refusal
+	if err := f.s.Apply(t.Context(), t.Context(), 5, "0.2.0"); !errors.As(err, &refusal) || !strings.Contains(err.Error(), "runs already") {
+		t.Errorf("a second apply: %v, want a refusal", err)
+	}
+	close(f.backup.wait)
+	if req := f.waitForUpdate(t); req.To != "0.2.0" || req.Kind != Feature || req.StartedBy != 5 {
+		t.Errorf("the helper was asked %+v, want a feature update to 0.2.0 started by person 5", req)
+	}
+	if notices.Load() == 0 {
+		t.Error("no change was told for live state")
+	}
+}
+
+func TestAnUpdateIsAppliedOnlyWhenItCanBe(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.at(t, true)
+	apply := func(version string) string {
+		t.Helper()
+		err := f.s.Apply(t.Context(), t.Context(), 5, version)
+		var refusal Refusal
+		if !errors.As(err, &refusal) {
+			t.Fatalf("apply %s: %v, want a refusal", version, err)
+		}
+		return err.Error()
+	}
+
+	f.helper.check = Reply{Installed: "0.2.0", Candidate: "0.2.0"}
+	if got := apply("0.2.0"); !strings.Contains(got, "nothing to apply") {
+		t.Errorf("up to date: %q", got)
+	}
+	f.helper.check = Reply{Installed: "0.2.0", Candidate: "0.2.2"}
+	if got := apply("0.2.1"); !strings.Contains(got, "the newest version is now 0.2.2, not 0.2.1") {
+		t.Errorf("another version: %q", got)
+	}
+	f.helper.check = Reply{Installed: "0.2.0", Refused: "Missing key"}
+	if got := apply("0.2.2"); !strings.Contains(got, "was refused") {
+		t.Errorf("a refused repository: %q", got)
+	}
+	f.helper.check = Reply{Installed: "0.2.0", Candidate: "0.2.2"}
+	if err := f.s.record(t.Context(), Outcome{From: "0.2.0", To: "0.2.2", Kind: Fix, Reason: "lanvoy migrate failed"}, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	if got := apply("0.2.2"); !strings.Contains(got, "failed and was undone") {
+		t.Errorf("a version undone: %q", got)
+	}
+	f.helper.check = Reply{Installed: "0.2.0", Candidate: "0.3.0"}
+	if _, err := f.db.Superuser.Exec(t.Context(), `
+		INSERT INTO accounts.people (id, name) OVERRIDING SYSTEM VALUE VALUES (1, 'Grace Example');
+		INSERT INTO history.changes (id, requested_by, action, parameters, targets, access) OVERRIDING SYSTEM VALUE
+			VALUES (1, 1, 'fake', '{}', '{lab-1}', false);
+		INSERT INTO history.change_runs (change_id, attempt, started_by) VALUES (1, 1, 1);
+		INSERT INTO engine.locks (target, change_id, attempt) VALUES ('lab-1', 1, 1)`); err != nil {
+		t.Fatalf("hold a lock: %v", err)
+	}
+	if got := apply("0.3.0"); !strings.Contains(got, "a change or an update runs") {
+		t.Errorf("while a change runs: %q", got)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if asked := f.helper.asked(); len(asked) != 0 {
+		t.Errorf("the helper was asked %+v", asked)
 	}
 }

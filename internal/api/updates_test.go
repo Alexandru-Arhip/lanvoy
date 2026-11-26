@@ -43,6 +43,12 @@ func TestAnAdminSetsTheUpdateWindow(t *testing.T) {
 	if resp, body := f.do(t, http.MethodPost, "/updates/check", ""); resp.StatusCode != http.StatusConflict || !strings.Contains(body, "update helper") {
 		t.Errorf("checking without the helper: %d %s, want 409 naming it", resp.StatusCode, body)
 	}
+	if resp, body := f.do(t, http.MethodPost, "/updates/apply", `{"version": ""}`); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("applying no version: %d %s, want 400", resp.StatusCode, body)
+	}
+	if resp, body := f.do(t, http.MethodPost, "/updates/apply", `{"version": "0.2.0"}`); resp.StatusCode != http.StatusConflict || !strings.Contains(body, "update helper") {
+		t.Errorf("applying without the helper: %d %s, want 409 naming it", resp.StatusCode, body)
+	}
 }
 
 func TestOnlyAnAdminSetsTheWindowOrChecks(t *testing.T) {
@@ -55,5 +61,8 @@ func TestOnlyAnAdminSetsTheWindowOrChecks(t *testing.T) {
 	}
 	if _, err := f.server.CheckUpdates(ctx, CheckUpdatesRequestObject{}); err == nil || !strings.Contains(err.Error(), "only admins") {
 		t.Errorf("an engineer's check: %v, want a refusal", err)
+	}
+	if _, err := f.server.ApplyUpdate(ctx, ApplyUpdateRequestObject{Body: &ApplyUpdate{Version: "0.2.0"}}); err == nil || !strings.Contains(err.Error(), "only admins") {
+		t.Errorf("an engineer's apply: %v, want a refusal", err)
 	}
 }

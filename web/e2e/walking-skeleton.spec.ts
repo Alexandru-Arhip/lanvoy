@@ -134,6 +134,32 @@ test("the walking skeleton works from a browser", async ({ page }) => {
   await expect(outside).toContainText("outside Lanvoy");
   await expect(outside).toContainText("time zone: Etc/UTC → America/New_York");
 
+  // The update window, set from the Updates page as a plain change.
+  await page.getByRole("link", { name: "Updates" }).click();
+  await expect(page.getByTestId("window")).toHaveText(
+    "Fixes install themselves every day, from 03:00 to 05:00 UTC.",
+  );
+  for (const day of [
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+  ]) {
+    await page.getByRole("checkbox", { name: day }).uncheck();
+  }
+  await page.getByLabel(/From, in UTC/).selectOption("22");
+  await page.getByRole("button", { name: "Preview the change" }).click();
+  await expect(
+    page.getByText(/Install fixes Monday, from 22:00 to 00:00 UTC/),
+  ).toBeVisible();
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "Updates" }).click();
+  await expect(page.getByTestId("window")).toHaveText(
+    "Fixes install themselves Monday, from 22:00 to 00:00 UTC.",
+  );
+
   // The history, filtered by person: Grace's changes, approvals and runs.
   await page.getByRole("link", { name: "History" }).click();
   await page.getByLabel("Person").fill("1");

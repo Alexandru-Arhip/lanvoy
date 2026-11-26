@@ -159,7 +159,7 @@ type updatesState struct {
 	Refused   string
 	Updating  bool
 	Updates   []struct {
-		From, To, Kind, Outcome, Reason string
+		StartedBy, From, To, Kind, Outcome, Reason string
 	}
 }
 
@@ -199,8 +199,8 @@ func waitForUpdates(t *testing.T, a *labtest.Admin, limit time.Duration, want fu
 }
 
 // testUpdates installs a fix within the window, refuses a repository signed
-// with another key, and undoes a fix whose Lanvoy fails, by booting the
-// snapshot taken before it.
+// with another key, undoes a fix whose Lanvoy fails, by booting the snapshot
+// taken before it, and has an admin apply a feature update.
 func testUpdates(t *testing.T, repo *repository, grace *labtest.Admin, console *labtest.Console) {
 	t.Helper()
 	window, _ := json.Marshal(map[string]any{
@@ -252,6 +252,34 @@ func testUpdates(t *testing.T, repo *repository, grace *labtest.Admin, console *
 		t.Error("no flag tells of the update undone")
 	}
 	grace.SignIn(t)
+
+	// A feature update waits for an admin, who applies it at once.
+	repo.publish("0.2.0", false, "")
+	if st := checkUpdates(t, grace); st.Kind != "feature" || st.Newest != "0.2.0" {
+		t.Fatalf("the check found %+v, want a feature update to 0.2.0", st)
+	}
+	if !hasFlag(t, grace, "A feature update to 0.2.0 waits for an admin") {
+		t.Error("no flag tells of the feature update waiting")
+	}
+	apply, _ := json.Marshal(map[string]string{"version": "0.2.0"})
+	if status, body := grace.Do(t, http.MethodPost, "/updates/apply", apply); status != http.StatusAccepted {
+		t.Fatalf("apply 0.2.0: %d %s", status, body)
+	}
+	st = waitForUpdates(t, grace, 5*time.Minute, func(st updatesState) bool {
+		return st.Installed == "0.2.0" && len(st.Updates) > 0 && st.Updates[0].To == "0.2.0"
+	})
+	if u := st.Updates[0]; u.Kind != "feature" || u.Outcome != "succeeded" || u.StartedBy != "Grace Example" {
+		t.Errorf("the history's latest update is %+v, want the feature update Grace applied, succeeded", u)
+	}
+	console.WaitForWithin("Open Lanvoy in a browser at:", 2*time.Minute)
+	labtest.WaitForHTTPS(t, address)
+	grace.SignIn(t)
+	for deadline := time.Now().Add(time.Minute); hasFlag(t, grace, "waits for an admin"); time.Sleep(3 * time.Second) {
+		if time.Now().After(deadline) {
+			t.Error("the flag still says a feature update waits")
+			break
+		}
+	}
 
 	// What follows runs on the version the image was built with.
 	repo.serveInitial()

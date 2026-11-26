@@ -148,10 +148,11 @@ func TestLabImage(t *testing.T) {
 	if found.partition < 7<<30 || found.fileSystem < 7<<30 {
 		t.Errorf("the root partition holds %d bytes and its file system %d, want both nearly all of the 8 GB disk", found.partition, found.fileSystem)
 	}
-	// The fix kept what it wrote to the EFI system partition, as a kernel
-	// would; undoing the broken one removed what it wrote.
-	if !slices.Contains(found.bootFiles, "lanvoy-update-0.1.1") || slices.Contains(found.bootFiles, "lanvoy-update-0.1.2") {
-		t.Errorf("the EFI system partition holds %v, want the fix's file and not the broken one's", found.bootFiles)
+	// The updates that succeeded kept what they wrote to the EFI system
+	// partition, as a kernel would; undoing the broken one removed it.
+	if !slices.Contains(found.bootFiles, "lanvoy-update-0.1.1") || !slices.Contains(found.bootFiles, "lanvoy-update-0.2.0") ||
+		slices.Contains(found.bootFiles, "lanvoy-update-0.1.2") {
+		t.Errorf("the EFI system partition holds %v, want the files of 0.1.1 and 0.2.0, and not that of 0.1.2", found.bootFiles)
 	}
 
 	// A new machine, from the image and with a new TPM, restored from the
