@@ -25,6 +25,12 @@ Lanvoy does not edit arbitrary files, templates or scripts. Engineers who need t
 
 - **Name:** renaming keeps the new name resolving on the machine, and the name lasts across restarts: cloud-init leaves a name it did not set as it is. Proxmox VE and Proxmox Backup Server hosts are not renamed: their guests' configuration, certificates and cluster rely on the name.
 - **Time servers:** the servers Lanvoy sets replace the distribution's, so the machine uses those alone, whether chrony or systemd-timesyncd keeps its time. Setting none gives the distribution's back. Time servers are set on the machines the engineer chooses.
+- **Packages:** the official repositories are Debian's, Ubuntu's and Proxmox's own: a package counts as official when it comes from a source only the distribution's archive key can sign. Proxmox's enterprise and no-subscription repositories both count; Lanvoy uses whichever the machine has configured, and never adds, removes or switches them, since a subscription is the company's choice. The machine's page shows which one a Proxmox machine uses.
+  - Lanvoy reads the packages installed by choice, and where each came from. A package installed or removed by hand is an outside change; versions change with updates.
+  - Each preview fetches the package lists first and shows apt's own simulation: every package installed, upgraded or removed, and the services that stop or restart. A change that stops or restarts a service, or removes packages beyond the ones named, needs approval.
+  - While any configured source fails, Lanvoy changes no packages on the machine, and a flag names the source and the fix; a Proxmox enterprise repository that refuses the machine needs a subscription key, or the no-subscription repository instead.
+  - Removing keeps configuration files. Lanvoy removes only packages that came from an official repository, and never one whose removal would take away the SSH server or sudo, through which it reaches the machine.
+  - Undoing an installation removes what it added and installs again what it replaced; undoing a removal installs the removed packages again, perhaps in a newer version.
 - **Console:** sending the console to serial starts a login prompt there at once; kernel messages follow from the next restart, which the preview says. Lanvoy turns it on through GRUB on the machines the engineer chooses, and turning it off removes only what Lanvoy added: a console the machine's own settings send to serial stays.
 
 ## Users and SSH keys

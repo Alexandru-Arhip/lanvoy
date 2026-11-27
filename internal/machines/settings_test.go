@@ -28,6 +28,11 @@ func (f *fixture) undo(t *testing.T, change int64) changes.Report {
 	if err != nil {
 		t.Fatalf("preview the undo: %v", err)
 	}
+	if len(p.ApprovalReasons) > 0 {
+		if err := f.engine.Approve(t.Context(), p.ChangeID, f.grace, "123456", "the undo"); err != nil {
+			t.Fatalf("approve the undo: %v", err)
+		}
+	}
 	report, err := f.engine.Start(t.Context(), p.ChangeID, f.grace)
 	if err != nil || report.State != changes.Succeeded {
 		t.Fatalf("undo: %s, %v %+v", report.State, err, report.Steps)

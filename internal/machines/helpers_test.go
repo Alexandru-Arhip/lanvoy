@@ -46,7 +46,11 @@ type pretendMachine struct {
 	refuseSignIn bool
 	settings     Settings
 	imageConsole bool // The machine's own settings send the console to serial.
-	slow         bool // Reads wait until the reader gives up.
+	archive      map[string]pretendPackage
+	installed    map[string]bool // By choice or not.
+	running      map[string]bool // Services.
+	sourcesFail  string          // apt cannot fetch a source, as apt says.
+	slow         bool            // Reads wait until the reader gives up.
 	reads        int
 }
 
@@ -75,7 +79,145 @@ func newPretendMachine(t *testing.T, address, hostName string, givenKey ssh.Publ
 			Console: Console{Boot: "grub", Next: true, Now: true, Getty: true},
 		},
 		imageConsole: true,
+		archive: map[string]pretendPackage{
+			"nginx":             {official: true, deps: []string{"nginx-common"}, services: []string{"nginx.service"}},
+			"nginx-common":      {official: true},
+			"chrony":            {official: true, services: []string{"chrony.service"}, replaces: []string{"systemd-timesyncd"}},
+			"systemd-timesyncd": {official: true, services: []string{"systemd-timesyncd.service"}},
+			"htop":              {official: true},
+			"openssh-server":    {official: true, services: []string{"ssh.service"}},
+			"sudo":              {official: true},
+			"docker-ce":         {official: false, services: []string{"docker.service"}},
+		},
+		installed: map[string]bool{"openssh-server": true, "sudo": true, "systemd-timesyncd": true},
+		running:   map[string]bool{"ssh.service": true, "systemd-timesyncd.service": true},
 	}
+}
+
+// pretendPackage is a package in a pretend machine's repositories.
+type pretendPackage struct {
+	official bool
+	deps     []string
+	services []string
+	replaces []string
+}
+
+// packagesRun answers packagesScript: it plans, applies or checks the plan
+// its arguments name, as apt would on a small archive.
+func (p *pretendMachine) packagesRun(args []string) ([]byte, error) {
+	mode := args[0]
+	var install, auto, remove []string
+	for _, t := range args[1:] {
+		switch t[0] {
+		case '+':
+			install = append(install, t[1:])
+		case '~':
+			auto = append(auto, t[1:])
+		case '-':
+			remove = append(remove, t[1:])
+		}
+	}
+	// What apt would install and remove.
+	var added, removed []string
+	var unknown string
+	for _, n := range slices.Concat(install, auto) {
+		pkg, ok := p.archive[n]
+		if !ok {
+			unknown = n
+			continue
+		}
+		for _, d := range append([]string{n}, pkg.deps...) {
+			if _, here := p.installed[d]; !here && !slices.Contains(added, d) {
+				added = append(added, d)
+			}
+		}
+		for _, r := range pkg.replaces {
+			if _, here := p.installed[r]; here {
+				removed = append(removed, r)
+			}
+		}
+	}
+	for _, n := range remove {
+		if _, here := p.installed[n]; !here {
+			continue
+		}
+		removed = append(removed, n)
+		// The dependencies it brought go with it, as --auto-remove does.
+		for _, d := range p.archive[n].deps {
+			if manual, here := p.installed[d]; here && !manual {
+				removed = append(removed, d)
+			}
+		}
+	}
+	var out []string
+	switch mode {
+	case "plan":
+		if p.sourcesFail != "" {
+			return []byte("update_error=" + p.sourcesFail + "\n"), nil
+		}
+		if unknown != "" {
+			return []byte("sim=E: Unable to locate package " + unknown + "\n"), nil
+		}
+		for _, n := range removed {
+			out = append(out, "sim=Remv "+n+" [1.0]")
+		}
+		for _, n := range added {
+			out = append(out, "sim=Inst "+n+" (1.0 Debian:13/stable [amd64])")
+		}
+		origin := func(n string) string {
+			if p.archive[n].official {
+				return "official"
+			}
+			return "other"
+		}
+		for _, n := range slices.Concat(added, remove) {
+			out = append(out, "origin="+n+"|"+origin(n))
+		}
+		for _, n := range removed {
+			for _, unit := range p.archive[n].services {
+				if p.running[unit] {
+					out = append(out, "service=stops|"+unit)
+				}
+			}
+			if p.installed[n] {
+				out = append(out, "manual="+n)
+			}
+		}
+		for _, n := range slices.Concat(install, auto) {
+			if _, here := p.installed[n]; here {
+				out = append(out, "installed="+n)
+			}
+		}
+	case "apply":
+		for _, n := range removed {
+			delete(p.installed, n)
+			for _, unit := range p.archive[n].services {
+				delete(p.running, unit)
+			}
+		}
+		for _, n := range added {
+			p.installed[n] = false
+			for _, unit := range p.archive[n].services {
+				p.running[unit] = true
+			}
+		}
+		for _, n := range install {
+			p.installed[n] = true
+		}
+		for _, n := range auto {
+			p.installed[n] = false
+		}
+	case "state":
+		for _, n := range slices.Concat(install, auto, remove) {
+			if manual, here := p.installed[n]; here {
+				out = append(out, "installed="+n)
+				if manual {
+					out = append(out, "manual="+n)
+				}
+			}
+		}
+	}
+	return []byte(strings.Join(out, "\n") + "\n"), nil
 }
 
 func (p *pretendMachine) user(name string) (pretendUser, bool) {
@@ -159,6 +301,12 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 	defer p.mu.Unlock()
 	u := p.users[s.username]
 	privileged := s.username == "root" || u.sudo
+	if rest, ok := strings.CutPrefix(script, "sudo -n sh -s -- "); ok && string(stdin) == packagesScript {
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		return p.packagesRun(strings.Fields(rest))
+	}
 	switch script {
 	case readScript:
 		if !privileged {
@@ -196,6 +344,17 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 		out = fmt.Appendf(out, "time_daemon=%s\ntime_servers=%s\ntime_lanvoy=%s\nconsole=%s %s %s %s %s\nsettings_read=yes\n",
 			st.TimeDaemon, strings.Join(st.TimeServers, " "), strings.Join(st.LanvoyTimeServers, " "),
 			st.Console.Boot, yes(st.Console.Next), yes(st.Console.Now), getty, yes(st.Console.Lanvoy))
+		for _, name := range slices.Sorted(maps.Keys(p.installed)) {
+			if !p.installed[name] {
+				continue
+			}
+			origin := "other"
+			if p.archive[name].official {
+				origin = "official"
+			}
+			out = fmt.Appendf(out, "origin=%s|%s\n", name, origin)
+		}
+		out = append(out, "proxmox_repositories=\npackages_read=yes\n"...)
 		// As the read script prints them: every product, empty when absent.
 		for _, product := range products {
 			version := ""

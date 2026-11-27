@@ -656,6 +656,13 @@ describe("scopes", () => {
             consoleByLanvoy: true,
             consoleBoot: "grub",
           },
+          packages: {
+            chosen: [
+              { name: "docker-ce", origin: "other" },
+              { name: "htop", origin: "official" },
+            ],
+            proxmox: ["pve-no-subscription"],
+          },
         },
       },
       {
@@ -683,6 +690,12 @@ describe("scopes", () => {
     );
     expect(screen.getByTestId("console").textContent).toBe(
       "on from the next restart, by Lanvoy",
+    );
+    expect(screen.getByTestId("packages").textContent).toBe(
+      "docker-ce, from another repositoryhtop",
+    );
+    expect(screen.getByTestId("proxmox-repositories").textContent).toContain(
+      "pve-no-subscription",
     );
     fireEvent.click(
       screen.getByRole("button", { name: "Make every change need approval" }),
@@ -975,6 +988,41 @@ describe("time servers and console", () => {
         on: true,
         machines: [4],
       });
+    });
+  });
+});
+
+describe("packages", () => {
+  test("packages are installed on the machines chosen", async () => {
+    const requests = renderApp("/packages", [
+      session,
+      {
+        method: "GET",
+        path: "/machines",
+        status: 200,
+        body: [
+          { id: 3, hostName: "lab-1", state: "adopted" },
+          { id: 9, hostName: "lab-9", state: "observed" },
+        ],
+      },
+      {
+        method: "POST",
+        path: "/packages/install",
+        status: 201,
+        body: { ...report, change: 20 },
+      },
+      { method: "GET", path: "/changes/20", status: 200, body: report },
+    ]);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "lab-1" }));
+    expect(screen.queryByRole("checkbox", { name: "lab-9" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: /Package names/ }), {
+      target: { value: " htop  tree " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview installing" }));
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/packages/install")?.body,
+      ).toEqual({ packages: ["htop", "tree"], machines: [3] });
     });
   });
 });

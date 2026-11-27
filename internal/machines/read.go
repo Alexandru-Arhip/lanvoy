@@ -30,6 +30,8 @@ type Facts struct {
 	Users []LocalUser
 	// Settings are the time servers and the console; nil until read.
 	Settings *Settings
+	// Packages are those installed by choice; nil until read.
+	Packages *Packages
 
 	// BootID changes at every start, so a new one means a restart.
 	BootID string
@@ -211,7 +213,7 @@ lanvoy=no
 [ -f /etc/default/grub.d/90-lanvoy-console.cfg ] && lanvoy=yes
 printf 'console=%s %s %s %s %s\n' "$boot" "$(has_serial "$next")" "$(has_serial "$(cat /proc/cmdline)")" "$(systemctl is-active serial-getty@ttyS0 2>/dev/null)" "$lanvoy"
 printf 'settings_read=yes\n'
-`
+` + readPackagesShell
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -223,6 +225,7 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 	}
 	values := map[string]string{}
 	var users []LocalUser
+	var chosen []Package
 	lines := bufio.NewScanner(bytes.NewReader(out))
 	for lines.Scan() {
 		key, value, ok := strings.Cut(lines.Text(), "=")
@@ -231,6 +234,11 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 		}
 		if key == "user" {
 			users = append(users, parseUser(value, time.Now()))
+			continue
+		}
+		if key == "origin" {
+			name, origin, _ := strings.Cut(value, "|")
+			chosen = append(chosen, Package{Name: name, Origin: origin})
 			continue
 		}
 		values[key] = strings.TrimSpace(value)
@@ -251,6 +259,10 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 	}
 	if values["settings_read"] == "yes" {
 		f.Settings = parseSettings(values)
+	}
+	if values["packages_read"] == "yes" {
+		slices.SortFunc(chosen, func(a, b Package) int { return strings.Compare(a.Name, b.Name) })
+		f.Packages = &Packages{Chosen: append([]Package{}, chosen...), Proxmox: append([]string{}, strings.Fields(values["proxmox_repositories"])...)}
 	}
 	for _, p := range products {
 		if v := values[p.key]; v != "" {
@@ -274,6 +286,35 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 		}
 	}
 	return f, nil
+}
+
+// packageDifferences lists the packages installed or removed by choice since
+// the record last held them. Their versions change with updates, which are
+// no package's own change.
+func packageDifferences(held, read *Packages) []difference {
+	if held == nil || read == nil {
+		return nil
+	}
+	names := func(p *Packages) map[string]bool {
+		m := map[string]bool{}
+		for _, c := range p.Chosen {
+			m[c.Name] = true
+		}
+		return m
+	}
+	before, after := names(held), names(read)
+	var found []difference
+	for _, c := range read.Chosen {
+		if !before[c.Name] {
+			found = append(found, difference{"package " + c.Name, "none", "installed"})
+		}
+	}
+	for _, c := range held.Chosen {
+		if !after[c.Name] {
+			found = append(found, difference{"package " + c.Name, "installed", "none"})
+		}
+	}
+	return found
 }
 
 // parseSettings reads the settings lines of the read script.

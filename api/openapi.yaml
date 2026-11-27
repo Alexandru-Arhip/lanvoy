@@ -473,6 +473,53 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /packages/install:
+    post:
+      operationId: previewInstallPackages
+      summary: Preview installing packages on machines
+      description: |
+        From the distribution's official repositories alone: Debian's,
+        Ubuntu's or Proxmox's. Each machine fetches its package lists first,
+        and a failing source refuses the change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PackagesRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /packages/remove:
+    post:
+      operationId: previewRemovePackages
+      summary: Preview removing packages from machines
+      description: Configuration files stay. Packages from other repositories are left as they are.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PackagesRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /flags:
     get:
       operationId: listFlags
@@ -1487,6 +1534,45 @@ components:
         credentials:
           type: string
           description: The handle of credentials kept for this.
+    PackagesRequest:
+      type: object
+      additionalProperties: false
+      required: [packages, machines]
+      properties:
+        packages:
+          description: Package names.
+          type: array
+          items:
+            type: string
+        machines:
+          type: array
+          items:
+            type: integer
+            format: int64
+    Packages:
+      description: The packages installed by choice, once read.
+      type: object
+      required: [chosen, proxmox]
+      properties:
+        chosen:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChosenPackage"
+        proxmox:
+          description: The Proxmox repositories in use, such as pve-no-subscription.
+          type: array
+          items:
+            type: string
+    ChosenPackage:
+      type: object
+      required: [name, origin]
+      properties:
+        name:
+          type: string
+        origin:
+          description: Where it came from; unknown while the machine has no package lists.
+          type: string
+          enum: [official, other, unknown]
     RenameRequest:
       type: object
       additionalProperties: false
@@ -1631,6 +1717,8 @@ components:
             $ref: "#/components/schemas/LocalUser"
         settings:
           $ref: "#/components/schemas/Settings"
+        packages:
+          $ref: "#/components/schemas/Packages"
         reachable:
           type: boolean
         missedReads:
