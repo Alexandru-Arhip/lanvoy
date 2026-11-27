@@ -805,6 +805,78 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /plan/subnets/{subnet}/scanning:
+    parameters:
+      - name: subnet
+        in: path
+        required: true
+        description: The subnet's id in the plan.
+        schema:
+          type: integer
+          format: int64
+    put:
+      operationId: setScanning
+      summary: Switch scanning of a subnet on or off
+      description: Only admins may; it is consent to probing every address of the subnet, which some networks forbid.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Scanning"
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /plan/subnets/{subnet}/scan:
+    parameters:
+      - name: subnet
+        in: path
+        required: true
+        description: The subnet's id in the plan.
+        schema:
+          type: integer
+          format: int64
+    post:
+      operationId: previewScan
+      summary: Preview scanning a subnet whose scanning is on
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /plan/suggestions/dismiss:
+    post:
+      operationId: dismissSuggestion
+      summary: Dismiss a suggested range as no part of the plan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Dismissal"
+      responses:
+        "204":
+          description: Dismissed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /flags:
     get:
       operationId: listFlags
@@ -1828,8 +1900,13 @@ components:
           format: int64
     AddressPlan:
       type: object
-      required: [vlans, subnets]
+      required: [vlans, subnets, suggestions]
       properties:
+        suggestions:
+          description: Ranges on managed machines' interfaces that the plan does not cover.
+          type: array
+          items:
+            $ref: "#/components/schemas/RangeSuggestion"
         vlans:
           type: array
           items:
@@ -1867,7 +1944,7 @@ components:
           type: string
     PlanSubnet:
       type: object
-      required: [id, network, gateway, dnsServers, purpose, reserved, assignments, nextFree]
+      required: [id, network, gateway, dnsServers, purpose, reserved, assignments, nextFree, scanning, unknown]
       properties:
         id:
           type: integer
@@ -1896,6 +1973,59 @@ components:
             $ref: "#/components/schemas/Assignment"
         nextFree:
           description: The next address Lanvoy would hand out; empty when the subnet is full.
+          type: string
+        scanning:
+          description: An admin switched scanning on.
+          type: boolean
+        unknown:
+          description: Addresses seen in use in it that the plan does not account for.
+          type: array
+          items:
+            $ref: "#/components/schemas/UnknownAddress"
+    UnknownAddress:
+      type: object
+      required: [address, mac, seenBy, lastSeen, conflict]
+      properties:
+        address:
+          type: string
+        mac:
+          description: The MAC that answered; empty when it answered a probe from afar.
+          type: string
+        seenBy:
+          type: string
+        lastSeen:
+          type: string
+          format: date-time
+        conflict:
+          description: The assignment it contradicts, when the plan gives the address to a machine's interface with another MAC.
+          type: string
+    RangeSuggestion:
+      type: object
+      required: [network, on, gateway]
+      properties:
+        network:
+          type: string
+        "on":
+          description: Each machine and interface it is on.
+          type: array
+          items:
+            type: string
+        gateway:
+          description: A gateway guessed from a default route; empty when none.
+          type: string
+    Scanning:
+      type: object
+      additionalProperties: false
+      required: ["on"]
+      properties:
+        "on":
+          type: boolean
+    Dismissal:
+      type: object
+      additionalProperties: false
+      required: [network]
+      properties:
+        network:
           type: string
     SubnetFields:
       type: object

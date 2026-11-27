@@ -21,14 +21,15 @@ The address plan is intent, entered by engineers; the addresses in use are obser
 
 - When Lanvoy needs an address, it offers the next free one in the chosen subnet: neither its network, broadcast nor gateway address, outside its reserved ranges and assigned to nothing. An engineer's assignment follows the same rules, each address once.
 - Subnets never overlap, and a subnet's range stays as entered. A reserved range never covers an assignment.
-- When Lanvoy sees a subnet in use on the machines it manages, it suggests adding it to the plan; an engineer accepts each suggestion.
+- When Lanvoy sees a subnet in use on the machines it manages, it suggests adding it to the plan; an engineer accepts each suggestion, filled in with the machines it is on and a gateway from a default route, or dismisses it, which Lanvoy remembers. A range that only overlaps a plan subnet is not suggested.
 
 ## Unknown addresses
 
 - Lanvoy always listens: it reads the neighbor tables of the machines it manages, which hold the addresses they have recently talked to.
-- An admin can switch on scanning for a subnet, which probes every address in it from the Lanvoy machine. It is off by default, since some networks forbid it.
-- Before handing out an address, Lanvoy probes that one address. If something answers, the address is flagged and not used.
-- An address in use outside the plan is flagged as a disagreement. An engineer resolves it by adding it to the plan, reserving it or tracking down the device.
+- An admin can switch on scanning for a subnet, which probes every address in it. It is off by default, since some networks forbid it. While it is on, Lanvoy scans the subnet once a day, and any engineer can scan it at once; subnets of /20 or smaller are scanned.
+- Before handing out an address no one is known to use, Lanvoy probes that one address. If something answers, the address is flagged and not used. An address seen in use is assigned to what uses it without a probe.
+- A probe goes through a managed machine in the subnet, which pings the address and finds in its neighbor table whether something answered, even a device that ignores ping. Without such a machine, it goes from the Lanvoy machine, by ICMP and by TCP on a few common ports.
+- An address seen in a plan subnet that is neither assigned, reserved nor the gateway is in use outside the plan, as is an assigned address answering with another MAC than its machine's interface. Each subnet raises one flag for them, as a disagreement. An engineer resolves it by adding the address to the plan, reserving it or tracking down the device; an address unseen for seven days drops out.
 
 ## Machine networks
 

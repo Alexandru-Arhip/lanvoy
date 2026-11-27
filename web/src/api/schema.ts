@@ -671,6 +671,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/plan/subnets/{subnet}/scanning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subnet's id in the plan. */
+                subnet: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switch scanning of a subnet on or off
+         * @description Only admins may; it is consent to probing every address of the subnet, which some networks forbid.
+         */
+        put: operations["setScanning"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plan/subnets/{subnet}/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subnet's id in the plan. */
+                subnet: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview scanning a subnet whose scanning is on */
+        post: operations["previewScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plan/suggestions/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss a suggested range as no part of the plan */
+        post: operations["dismissSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flags": {
         parameters: {
             query?: never;
@@ -1412,6 +1472,8 @@ export interface components {
             id: number;
         };
         AddressPlan: {
+            /** @description Ranges on managed machines' interfaces that the plan does not cover. */
+            suggestions: components["schemas"]["RangeSuggestion"][];
             vlans: components["schemas"]["Vlan"][];
             subnets: components["schemas"]["PlanSubnet"][];
         };
@@ -1442,6 +1504,33 @@ export interface components {
             assignments: components["schemas"]["Assignment"][];
             /** @description The next address Lanvoy would hand out; empty when the subnet is full. */
             nextFree: string;
+            /** @description An admin switched scanning on. */
+            scanning: boolean;
+            /** @description Addresses seen in use in it that the plan does not account for. */
+            unknown: components["schemas"]["UnknownAddress"][];
+        };
+        UnknownAddress: {
+            address: string;
+            /** @description The MAC that answered; empty when it answered a probe from afar. */
+            mac: string;
+            seenBy: string;
+            /** Format: date-time */
+            lastSeen: string;
+            /** @description The assignment it contradicts, when the plan gives the address to a machine's interface with another MAC. */
+            conflict: string;
+        };
+        RangeSuggestion: {
+            network: string;
+            /** @description Each machine and interface it is on. */
+            on: string[];
+            /** @description A gateway guessed from a default route; empty when none. */
+            gateway: string;
+        };
+        Scanning: {
+            on: boolean;
+        };
+        Dismissal: {
+            network: string;
         };
         SubnetFields: {
             /** @description The range, such as 10.20.0.0/24; ignored when editing, since a subnet's range stays. */
@@ -2850,6 +2939,79 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    setScanning: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subnet's id in the plan. */
+                subnet: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Scanning"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subnet's id in the plan. */
+                subnet: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    dismissSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Dismissal"];
+            };
+        };
+        responses: {
+            /** @description Dismissed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     listFlags: {

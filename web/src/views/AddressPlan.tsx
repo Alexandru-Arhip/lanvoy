@@ -1,10 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 
 import { $api, message } from "../api/client";
 import type { components } from "../api/schema";
 
 type PlanSubnet = components["schemas"]["PlanSubnet"];
+type RangeSuggestion = components["schemas"]["RangeSuggestion"];
 type Vlan = components["schemas"]["Vlan"];
 
 /** Fetches the plan again after an edit, so the page shows it at once. */
@@ -30,6 +32,9 @@ function list(text: string): string[] {
  */
 export function AddressPlan() {
   const plan = $api.useQuery("get", "/plan");
+  const session = $api.useQuery("get", "/session");
+  const [prefill, setPrefill] = useState<RangeSuggestion | null>(null);
+  const admin = session.data?.role === "admin";
 
   return (
     <>
@@ -42,13 +47,26 @@ export function AddressPlan() {
       {plan.isError && <p role="alert">{message(plan.error)}</p>}
       {plan.data && (
         <>
+          <Suggestions
+            suggestions={plan.data.suggestions}
+            onAccept={setPrefill}
+          />
           <Vlans vlans={plan.data.vlans} />
           <h2>Subnets</h2>
           {plan.data.subnets.length === 0 && <p>The plan has no subnet yet.</p>}
           {plan.data.subnets.map((s) => (
-            <Subnet key={s.id} subnet={s} vlans={plan.data.vlans} />
+            <Subnet
+              key={s.id}
+              subnet={s}
+              vlans={plan.data.vlans}
+              admin={admin}
+            />
           ))}
-          <AddSubnet vlans={plan.data.vlans} />
+          <AddSubnet
+            key={prefill?.network ?? ""}
+            vlans={plan.data.vlans}
+            prefill={prefill}
+          />
         </>
       )}
     </>
@@ -187,12 +205,69 @@ function SubnetFields({
   );
 }
 
-function AddSubnet({ vlans }: { vlans: Vlan[] }) {
+function Suggestions({
+  suggestions,
+  onAccept,
+}: {
+  suggestions: RangeSuggestion[];
+  onAccept: (s: RangeSuggestion) => void;
+}) {
+  const refresh = useRefresh();
+  const dismiss = $api.useMutation(
+    "post",
+    "/plan/suggestions/dismiss",
+    refresh,
+  );
+  if (suggestions.length === 0) {
+    return null;
+  }
+  return (
+    <section>
+      <h2>Suggested subnets</h2>
+      <p>
+        Ranges on the machines Lanvoy manages that the plan does not cover yet.
+      </p>
+      <ul>
+        {suggestions.map((s) => (
+          <li key={s.network} data-testid={`suggestion-${s.network}`}>
+            {s.network}, on {s.on.join(", ")}
+            {s.gateway && `, gateway ${s.gateway}`}{" "}
+            <button
+              type="button"
+              onClick={() => {
+                onAccept(s);
+              }}
+            >
+              Add {s.network} to the plan
+            </button>{" "}
+            <button
+              type="button"
+              onClick={() => {
+                dismiss.mutate({ body: { network: s.network } });
+              }}
+            >
+              Dismiss {s.network}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {dismiss.isError && <p role="alert">{message(dismiss.error)}</p>}
+    </section>
+  );
+}
+
+function AddSubnet({
+  vlans,
+  prefill,
+}: {
+  vlans: Vlan[];
+  prefill: RangeSuggestion | null;
+}) {
   const refresh = useRefresh();
   const add = $api.useMutation("post", "/plan/subnets", refresh);
-  const [network, setNetwork] = useState("");
+  const [network, setNetwork] = useState(prefill?.network ?? "");
   const [vlan, setVlan] = useState(0);
-  const [gateway, setGateway] = useState("");
+  const [gateway, setGateway] = useState(prefill?.gateway ?? "");
   const [dns, setDns] = useState("");
   const [purpose, setPurpose] = useState("");
   const submit = (event: SubmitEvent) => {
@@ -230,8 +305,26 @@ function AddSubnet({ vlans }: { vlans: Vlan[] }) {
   );
 }
 
-function Subnet({ subnet, vlans }: { subnet: PlanSubnet; vlans: Vlan[] }) {
+function Subnet({
+  subnet,
+  vlans,
+  admin,
+}: {
+  subnet: PlanSubnet;
+  vlans: Vlan[];
+  admin: boolean;
+}) {
   const refresh = useRefresh();
+  const navigate = useNavigate();
+  const scanning = $api.useMutation(
+    "put",
+    "/plan/subnets/{subnet}/scanning",
+    refresh,
+  );
+  const scan = $api.useMutation("post", "/plan/subnets/{subnet}/scan", {
+    onSuccess: (p: { change: number }) =>
+      navigate({ to: "/changes/$change", params: { change: p.change } }),
+  });
   const machines = $api.useQuery("get", "/machines");
   const path = { params: { path: { subnet: subnet.id } } };
   const edit = $api.useMutation("patch", "/plan/subnets/{subnet}", refresh);
@@ -264,7 +357,16 @@ function Subnet({ subnet, vlans }: { subnet: PlanSubnet; vlans: Vlan[] }) {
   const [iface, setIface] = useState("");
   const [device, setDevice] = useState("");
   const [note, setNote] = useState("");
-  const errors = [edit, remove, reserve, unreserve, assign, unassign];
+  const errors = [
+    edit,
+    remove,
+    reserve,
+    unreserve,
+    assign,
+    unassign,
+    scanning,
+    scan,
+  ];
 
   return (
     <section data-testid={`subnet-${subnet.network}`}>
@@ -286,6 +388,72 @@ function Subnet({ subnet, vlans }: { subnet: PlanSubnet; vlans: Vlan[] }) {
           ? `Next free address: ${subnet.nextFree}`
           : "No address is free."}
       </p>
+      <p data-testid="scanning">
+        Scanning is {subnet.scanning ? "on" : "off"}.{" "}
+        {admin && (
+          <button
+            type="button"
+            onClick={() => {
+              scanning.mutate({ ...path, body: { on: !subnet.scanning } });
+            }}
+          >
+            {subnet.scanning ? "Switch scanning off" : "Switch scanning on"}
+          </button>
+        )}{" "}
+        {subnet.scanning && (
+          <button
+            type="button"
+            disabled={scan.isPending}
+            onClick={() => {
+              scan.mutate(path);
+            }}
+          >
+            Preview scanning {subnet.network}
+          </button>
+        )}
+      </p>
+      {subnet.unknown.length > 0 && (
+        <>
+          <h4>Addresses in use outside the plan</h4>
+          <ul data-testid="unknown">
+            {subnet.unknown.map((u) => (
+              <li key={`${u.address}-${u.mac}`}>
+                {u.address}
+                {u.mac && ` from ${u.mac}`}, seen by {u.seenBy}
+                {u.conflict && `; the plan gives it to ${u.conflict}`}{" "}
+                {!u.conflict && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddress(u.address);
+                        setMachine(0);
+                      }}
+                    >
+                      Assign {u.address}
+                    </button>{" "}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        reserve.mutate({
+                          ...path,
+                          body: {
+                            first: u.address,
+                            last: u.address,
+                            purpose: "",
+                          },
+                        });
+                      }}
+                    >
+                      Reserve {u.address}
+                    </button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <h4>Reserved ranges</h4>
       <ul>
         {subnet.reserved.map((r) => (

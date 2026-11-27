@@ -26,6 +26,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
+	"github.com/Alexandru-Arhip/lanvoy/internal/probe"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 	terminals "github.com/Alexandru-Arhip/lanvoy/internal/terminal"
@@ -91,6 +92,9 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	acc.OnAccessLost(term.CloseFor)
 	addresses := plan.New(pool)
 	addresses.OnChange(func() { broker.Publish(events.Event{Kind: events.Plan}) })
+	addresses.UseProber(probe.New(mach))
+	addresses.UseFlags(fl)
+	mach.OnRound(addresses.Round)
 	fl.OnChange(func() { broker.Publish(events.Event{Kind: events.Flag}) })
 	backup := backups.New(pool, box, fl, backups.Options{Dump: pgDump(url), Settings: settingsFile, Version: version})
 	backup.OnChange(func() { broker.Publish(events.Event{Kind: events.Backup}) })
@@ -102,6 +106,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	maps.Copy(kinds, upd.Kinds())
 	maps.Copy(kinds, acc.Kinds())
 	maps.Copy(kinds, term.Kinds())
+	maps.Copy(kinds, addresses.Kinds())
 	engine := changes.New(pool, acc, kinds)
 	upd.UseEngine(engine)
 	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })
@@ -140,6 +145,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	wg.Go(func() { sweep(background, mach, certs) })
 	wg.Go(func() { backup.Run(background) })
 	wg.Go(func() { upd.Run(background) })
+	wg.Go(func() { addresses.RunScans(background) })
 
 	served := make(chan error, 1)
 	go func() { served <- server.ServeTLS(listener, "", "") }()
