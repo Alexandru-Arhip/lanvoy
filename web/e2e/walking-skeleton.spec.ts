@@ -238,6 +238,22 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     "set by Lanvoy",
   );
 
+  // A package on lab-1, installed from Debian's repositories, then removed.
+  const packages = page.getByRole("link", { name: "Packages", exact: true });
+  await packages.click();
+  await page.getByRole("checkbox", { name: "lab-1" }).check();
+  await page.getByLabel(/Package names/).fill("htop");
+  await page.getByRole("button", { name: "Preview installing" }).click();
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(page.getByTestId("packages")).toContainText("htop");
+  await packages.click();
+  await page.getByRole("checkbox", { name: "lab-1" }).check();
+  await page.getByLabel(/Package names/).fill("htop");
+  await page.getByRole("button", { name: "Preview removing" }).click();
+  await startAndSucceed(page);
+
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.
   await page.getByRole("link", { name: "People" }).click();

@@ -114,10 +114,22 @@ up() {
 	while read -r name mac address; do
 		wait_ready "$name" "$address"
 	done < <(machines)
+	without_subscription
 
 	say "ready; sign in with:"
 	while read -r name mac address; do
 		say "  ssh -i $KEY -o UserKnownHostsFile=$KNOWN_HOSTS debian@$address   # $name"
+	done < <(machines)
+}
+
+# without_subscription disables lab-pve's enterprise repositories, as an
+# administrator without a subscription would: they refuse it, and Lanvoy
+# changes no packages while a source fails.
+without_subscription() {
+	local name mac address
+	while read -r name mac address; do
+		[[ $name == "$PVE_MACHINE" ]] || continue
+		lab_ssh "$address" "sudo sh -c 'for f in /etc/apt/sources.list.d/*enterprise*.sources; do [ -f \"\$f\" ] || continue; grep -q \"^Enabled:\" \"\$f\" || printf \"Enabled: no\\n\" >>\"\$f\"; done'"
 	done < <(machines)
 }
 

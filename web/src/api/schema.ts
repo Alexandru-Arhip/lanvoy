@@ -410,6 +410,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview installing packages on machines
+         * @description From the distribution's official repositories alone: Debian's,
+         *     Ubuntu's or Proxmox's. Each machine fetches its package lists first,
+         *     and a failing source refuses the change.
+         */
+        post: operations["previewInstallPackages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview removing packages from machines
+         * @description Configuration files stay. Packages from other repositories are left as they are.
+         */
+        post: operations["previewRemovePackages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flags": {
         parameters: {
             query?: never;
@@ -1146,6 +1188,25 @@ export interface components {
             /** @description The handle of credentials kept for this. */
             credentials: string;
         };
+        PackagesRequest: {
+            /** @description Package names. */
+            packages: string[];
+            machines: number[];
+        };
+        /** @description The packages installed by choice, once read. */
+        Packages: {
+            chosen: components["schemas"]["ChosenPackage"][];
+            /** @description The Proxmox repositories in use, such as pve-no-subscription. */
+            proxmox: string[];
+        };
+        ChosenPackage: {
+            name: string;
+            /**
+             * @description Where it came from; unknown while the machine has no package lists.
+             * @enum {string}
+             */
+            origin: "official" | "other" | "unknown";
+        };
         RenameRequest: {
             /**
              * @description One DNS label, without a domain.
@@ -1225,6 +1286,7 @@ export interface components {
             /** @description Its local users, UID 1000 and up, once read. */
             localUsers: components["schemas"]["LocalUser"][];
             settings?: components["schemas"]["Settings"];
+            packages?: components["schemas"]["Packages"];
             reachable: boolean;
             missedReads: number;
             readError: string;
@@ -2034,6 +2096,46 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ConsoleRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewInstallPackages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackagesRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRemovePackages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackagesRequest"];
             };
         };
         responses: {

@@ -165,6 +165,34 @@ export function Machine() {
         </table>
       )}
 
+      <h2>Packages installed by choice</h2>
+      {m.packages ? (
+        <>
+          {m.packages.proxmox.length > 0 && (
+            <p data-testid="proxmox-repositories">
+              Proxmox repositories in use: {m.packages.proxmox.join(", ")}
+            </p>
+          )}
+          <ul data-testid="packages">
+            {m.packages.chosen.map((p) => (
+              <li key={p.name}>
+                {p.name}
+                {p.origin === "other" && ", from another repository"}
+                {p.origin === "unknown" &&
+                  ", whose origin shows once the machine fetches its package lists"}
+              </li>
+            ))}
+          </ul>
+          {m.state !== "observed" && (
+            <p>
+              <Link to="/packages">Install or remove packages</Link>
+            </p>
+          )}
+        </>
+      ) : (
+        <p>Not read yet.</p>
+      )}
+
       {m.state !== "observed" && (
         <p>
           <Link to="/machines/$machine/terminal" params={{ machine: id }}>

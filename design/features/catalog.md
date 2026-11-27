@@ -26,7 +26,7 @@ The catalog follows a rule, not a list of version numbers. A version is offered 
 
 - Images come only from their publishers' own servers, through the company's proxy if there is one. Lanvoy's own stick and wipe images ship in its signed packages.
 - Each image is checked against its publisher's signature before use. The publishers' keys ship with Lanvoy and are updated through its signed packages.
-- Lanvoy keeps downloaded images on the Lanvoy machine, since it serves them for installs over Redfish and on USB sticks. Machines still take their packages from the official repositories.
+- Lanvoy keeps downloaded images on the Lanvoy machine, since it serves them for installs over Redfish and on USB sticks. Machines still take their packages from the official repositories, as the [operating systems feature](operating-systems.md) defines them: Proxmox's enterprise and no-subscription repositories both count, whichever the machine has configured.
 
 ## Actions
 

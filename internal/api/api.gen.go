@@ -55,6 +55,27 @@ func (e AccountState) Valid() bool {
 	}
 }
 
+// Defines values for ChosenPackageOrigin.
+const (
+	Official ChosenPackageOrigin = "official"
+	Other    ChosenPackageOrigin = "other"
+	Unknown  ChosenPackageOrigin = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ChosenPackageOrigin enum.
+func (e ChosenPackageOrigin) Valid() bool {
+	switch e {
+	case Official:
+		return true
+	case Other:
+		return true
+	case Unknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EntryKind.
 const (
 	EntryKindAccessChange    EntryKind = "access change"
@@ -577,6 +598,17 @@ type ChangeRun struct {
 	StartedBy Person    `json:"startedBy"`
 }
 
+// ChosenPackage defines model for ChosenPackage.
+type ChosenPackage struct {
+	Name string `json:"name"`
+
+	// Origin Where it came from; unknown while the machine has no package lists.
+	Origin ChosenPackageOrigin `json:"origin"`
+}
+
+// ChosenPackageOrigin Where it came from; unknown while the machine has no package lists.
+type ChosenPackageOrigin string
+
 // ConnectRequest defines model for ConnectRequest.
 type ConnectRequest struct {
 	Address string `json:"address"`
@@ -746,6 +778,9 @@ type Machine struct {
 	LocalUsers  []LocalUser `json:"localUsers"`
 	MissedReads int         `json:"missedReads"`
 
+	// Packages The packages installed by choice, once read.
+	Packages *Packages `json:"packages,omitempty"`
+
 	// Products What the machine runs beyond its distribution, such as Proxmox VE.
 	Products  []Product `json:"products"`
 	Reachable bool      `json:"reachable"`
@@ -845,6 +880,22 @@ type Notice struct {
 
 // NoticeKind defines model for Notice.Kind.
 type NoticeKind string
+
+// Packages The packages installed by choice, once read.
+type Packages struct {
+	Chosen []ChosenPackage `json:"chosen"`
+
+	// Proxmox The Proxmox repositories in use, such as pve-no-subscription.
+	Proxmox []string `json:"proxmox"`
+}
+
+// PackagesRequest defines model for PackagesRequest.
+type PackagesRequest struct {
+	Machines []int64 `json:"machines"`
+
+	// Packages Package names.
+	Packages []string `json:"packages"`
+}
 
 // Person defines model for Person.
 type Person struct {
@@ -1188,6 +1239,12 @@ type PreviewRenameJSONRequestBody = RenameRequest
 // PreviewTimeZoneJSONRequestBody defines body for PreviewTimeZone for application/json ContentType.
 type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
 
+// PreviewInstallPackagesJSONRequestBody defines body for PreviewInstallPackages for application/json ContentType.
+type PreviewInstallPackagesJSONRequestBody = PackagesRequest
+
+// PreviewRemovePackagesJSONRequestBody defines body for PreviewRemovePackages for application/json ContentType.
+type PreviewRemovePackagesJSONRequestBody = PackagesRequest
+
 // PreviewCreateAccountJSONRequestBody defines body for PreviewCreateAccount for application/json ContentType.
 type PreviewCreateAccountJSONRequestBody = NewAccount
 
@@ -1313,6 +1370,12 @@ type ServerInterface interface {
 	// PreviewTimeZone Preview changing a machine's time zone
 	// (POST /machines/{machine}/time-zone)
 	PreviewTimeZone(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewInstallPackages Preview installing packages on machines
+	// (POST /packages/install)
+	PreviewInstallPackages(w http.ResponseWriter, r *http.Request)
+	// PreviewRemovePackages Preview removing packages from machines
+	// (POST /packages/remove)
+	PreviewRemovePackages(w http.ResponseWriter, r *http.Request)
 	// ListPeople Everyone with an account
 	// (GET /people)
 	ListPeople(w http.ResponseWriter, r *http.Request)
@@ -2051,6 +2114,34 @@ func (siw *ServerInterfaceWrapper) PreviewTimeZone(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewInstallPackages operation middleware
+func (siw *ServerInterfaceWrapper) PreviewInstallPackages(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewInstallPackages(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRemovePackages operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRemovePackages(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRemovePackages(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListPeople operation middleware
 func (siw *ServerInterfaceWrapper) ListPeople(w http.ResponseWriter, r *http.Request) {
 
@@ -2620,6 +2711,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/name", wrapper.PreviewRename)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/time-servers", wrapper.PreviewTimeServers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/console", wrapper.PreviewConsole)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/packages/install", wrapper.PreviewInstallPackages)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/packages/remove", wrapper.PreviewRemovePackages)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
@@ -4363,6 +4456,162 @@ func (response PreviewTimeZone422JSONResponse) VisitPreviewTimeZoneResponse(w ht
 	return err
 }
 
+type PreviewInstallPackagesRequestObject struct {
+	Body *PreviewInstallPackagesJSONRequestBody
+}
+
+type PreviewInstallPackagesResponseObject interface {
+	VisitPreviewInstallPackagesResponse(w http.ResponseWriter) error
+}
+
+type PreviewInstallPackages201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewInstallPackages201JSONResponse) VisitPreviewInstallPackagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInstallPackages400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewInstallPackages400JSONResponse) VisitPreviewInstallPackagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInstallPackages401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewInstallPackages401JSONResponse) VisitPreviewInstallPackagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInstallPackages404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewInstallPackages404JSONResponse) VisitPreviewInstallPackagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInstallPackages422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewInstallPackages422JSONResponse) VisitPreviewInstallPackagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemovePackagesRequestObject struct {
+	Body *PreviewRemovePackagesJSONRequestBody
+}
+
+type PreviewRemovePackagesResponseObject interface {
+	VisitPreviewRemovePackagesResponse(w http.ResponseWriter) error
+}
+
+type PreviewRemovePackages201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRemovePackages201JSONResponse) VisitPreviewRemovePackagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemovePackages400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewRemovePackages400JSONResponse) VisitPreviewRemovePackagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemovePackages401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRemovePackages401JSONResponse) VisitPreviewRemovePackagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemovePackages404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRemovePackages404JSONResponse) VisitPreviewRemovePackagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemovePackages422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRemovePackages422JSONResponse) VisitPreviewRemovePackagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPeopleRequestObject struct {
 }
 
@@ -6017,6 +6266,12 @@ type StrictServerInterface interface {
 	// PreviewTimeZone Preview changing a machine's time zone
 	// (POST /machines/{machine}/time-zone)
 	PreviewTimeZone(ctx context.Context, request PreviewTimeZoneRequestObject) (PreviewTimeZoneResponseObject, error)
+	// PreviewInstallPackages Preview installing packages on machines
+	// (POST /packages/install)
+	PreviewInstallPackages(ctx context.Context, request PreviewInstallPackagesRequestObject) (PreviewInstallPackagesResponseObject, error)
+	// PreviewRemovePackages Preview removing packages from machines
+	// (POST /packages/remove)
+	PreviewRemovePackages(ctx context.Context, request PreviewRemovePackagesRequestObject) (PreviewRemovePackagesResponseObject, error)
 	// ListPeople Everyone with an account
 	// (GET /people)
 	ListPeople(ctx context.Context, request ListPeopleRequestObject) (ListPeopleResponseObject, error)
@@ -6940,6 +7195,68 @@ func (sh *strictHandler) PreviewTimeZone(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewTimeZoneResponseObject); ok {
 		if err := validResponse.VisitPreviewTimeZoneResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewInstallPackages operation middleware
+func (sh *strictHandler) PreviewInstallPackages(w http.ResponseWriter, r *http.Request) {
+	var request PreviewInstallPackagesRequestObject
+
+	var body PreviewInstallPackagesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewInstallPackages(ctx, request.(PreviewInstallPackagesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewInstallPackages")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewInstallPackagesResponseObject); ok {
+		if err := validResponse.VisitPreviewInstallPackagesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRemovePackages operation middleware
+func (sh *strictHandler) PreviewRemovePackages(w http.ResponseWriter, r *http.Request) {
+	var request PreviewRemovePackagesRequestObject
+
+	var body PreviewRemovePackagesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRemovePackages(ctx, request.(PreviewRemovePackagesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRemovePackages")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRemovePackagesResponseObject); ok {
+		if err := validResponse.VisitPreviewRemovePackagesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

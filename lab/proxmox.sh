@@ -15,7 +15,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 # Proxmox's key for Debian 13, checked against the checksum its guide
 # publishes. The no-subscription repositories are the ones open without a
-# subscription; which ones Lanvoy accepts is open in issue 88.
+# subscription; Lanvoy accepts them as it does the enterprise ones.
 KEY_URL=https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg
 KEY_SHA256=136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45
 KEYRING=/usr/share/keyrings/proxmox-archive-keyring.gpg
