@@ -169,6 +169,71 @@ export function Machine() {
         </table>
       )}
 
+      <h2>Network</h2>
+      {m.network ? (
+        <section data-testid="network">
+          <p>
+            Set up with{" "}
+            {m.network.tool === "none"
+              ? "a tool Lanvoy does not know"
+              : m.network.tool}
+            .
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Interface</th>
+                <th>Kind</th>
+                <th>State</th>
+                <th>Addresses</th>
+                <th>Switch port</th>
+              </tr>
+            </thead>
+            <tbody>
+              {m.network.interfaces.map((i) => (
+                <tr key={i.name} data-testid={`interface-${i.name}`}>
+                  <td>{i.name}</td>
+                  <td>
+                    {i.kind}
+                    {i.kind === "vlan" && ` ${String(i.vlanId)} on ${i.parent}`}
+                    {i.master && `, in ${i.master}`}
+                  </td>
+                  <td>{i.up ? (i.carrier ? "up" : "up, no link") : "down"}</td>
+                  <td>{i.addresses.join(", ")}</td>
+                  <td>{i.switch || "not reported"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p data-testid="routes">
+            Routes:{" "}
+            {m.network.routes.length === 0
+              ? "none"
+              : m.network.routes
+                  .map(
+                    (r) =>
+                      `${r.destination}${r.gateway ? ` via ${r.gateway}` : ""} on ${r.interface}`,
+                  )
+                  .join("; ")}
+          </p>
+          <details>
+            <summary>
+              Neighbors: {m.network.neighbors.length} addresses talked to
+              recently
+            </summary>
+            <ul>
+              {m.network.neighbors.map((n) => (
+                <li key={`${n.interface}-${n.address}`}>
+                  {n.address} on {n.interface}, {n.mac}
+                </li>
+              ))}
+            </ul>
+          </details>
+        </section>
+      ) : (
+        <p>Not read yet.</p>
+      )}
+
       <h2>Addresses in the plan</h2>
       {(() => {
         const mine = (plan.data?.subnets ?? []).flatMap((s) =>

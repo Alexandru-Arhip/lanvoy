@@ -271,12 +271,12 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 	var local []string
 	err := s.db.QueryRow(ctx, `
 		SELECT id, system_uuid::text, address, state, connected_at, read_at,
-		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, updates,
+		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, updates, network,
 		       reachable, missed_reads, read_error, approval_for_every_change,
 		       ARRAY(SELECT username FROM live.local_users u WHERE u.machine_id = live.machines.id)
 		FROM live.machines WHERE `+where, arg).Scan(
 		&m.ID, &m.SystemUUID, &m.Address, &m.State, &m.ConnectedAt, &m.ReadAt,
-		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone, &m.BootID, &m.Products, &m.Users, &m.Settings, &m.Packages, &m.Updates,
+		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone, &m.BootID, &m.Products, &m.Users, &m.Settings, &m.Packages, &m.Updates, &m.Network,
 		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange, &local)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Machine{}, ErrNoMachine

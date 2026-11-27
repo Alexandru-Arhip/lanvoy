@@ -2006,6 +2006,82 @@ components:
           items:
             type: integer
             format: int64
+    MachineNetwork:
+      description: The machine's network, once read; IPv4 only, without loopback and the interfaces guests and containers bring.
+      type: object
+      required: [tool, interfaces, routes, neighbors]
+      properties:
+        tool:
+          description: "What sets the network up: netplan, ifupdown, ifupdown2, NetworkManager, or none Lanvoy knows."
+          type: string
+        interfaces:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkInterface"
+        routes:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkRoute"
+        neighbors:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkNeighbor"
+    NetworkInterface:
+      type: object
+      required: [name, kind, mac, up, carrier, master, parent, vlanId, addresses, switch]
+      properties:
+        name:
+          type: string
+        kind:
+          description: "ethernet, bridge, bond, vlan or other."
+          type: string
+        mac:
+          type: string
+        up:
+          description: Turned up, as a person or a tool set it.
+          type: boolean
+        carrier:
+          description: A link answers on it.
+          type: boolean
+        master:
+          description: The bridge or bond it belongs to.
+          type: string
+        parent:
+          description: A VLAN interface's.
+          type: string
+        vlanId:
+          type: integer
+        addresses:
+          type: array
+          items:
+            type: string
+        switch:
+          description: The switch and port it is plugged into, where the machine reports it.
+          type: string
+    NetworkRoute:
+      type: object
+      required: [destination, gateway, interface, protocol]
+      properties:
+        destination:
+          type: string
+        gateway:
+          type: string
+        interface:
+          type: string
+        protocol:
+          type: string
+    NetworkNeighbor:
+      type: object
+      required: [address, mac, interface, state]
+      properties:
+        address:
+          type: string
+        mac:
+          type: string
+        interface:
+          type: string
+        state:
+          type: string
     MachineUpdates:
       description: The machine's updates, once read.
       type: object
@@ -2237,6 +2313,8 @@ components:
           $ref: "#/components/schemas/Packages"
         updates:
           $ref: "#/components/schemas/MachineUpdates"
+        network:
+          $ref: "#/components/schemas/MachineNetwork"
         reachable:
           type: boolean
         missedReads:

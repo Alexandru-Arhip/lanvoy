@@ -26,6 +26,9 @@ KNOWN_HOSTS=$STATE/lab_known_hosts
 POOL=lanvoy-lab
 POOL_DIR=/var/lib/libvirt/images/lanvoy-lab
 NETWORK=lanvoy-lab
+# DATA_NETWORK is isolated; DATA_MACHINES each have two cards on it.
+DATA_NETWORK=lanvoy-lab-data
+DATA_MACHINES="lab-1 lab-3 lab-pve"
 DISK_SIZE=20G
 IMAGE_MACHINE=lab-image
 IMAGE_DISK_SIZE=8G # Larger than the image, so its first boot grows into it.
@@ -170,12 +173,17 @@ fetch() {
 }
 
 ensure_network() {
-	if ! exists net-info "$NETWORK"; then
-		virsh -q net-define "$LAB/network.xml" >/dev/null
-	fi
-	if [[ $(virsh net-info "$NETWORK" | awk '/^Active:/ {print $2}') != yes ]]; then
-		virsh -q net-start "$NETWORK" >/dev/null
-	fi
+	local network file
+	for network in "$NETWORK:network.xml" "$DATA_NETWORK:network-data.xml"; do
+		file=${network#*:}
+		network=${network%%:*}
+		if ! exists net-info "$network"; then
+			virsh -q net-define "$LAB/$file" >/dev/null
+		fi
+		if [[ $(virsh net-info "$network" | awk '/^Active:/ {print $2}') != yes ]]; then
+			virsh -q net-start "$network" >/dev/null
+		fi
+	done
 }
 
 # create makes a machine's disk over the volume it starts from, its
@@ -197,6 +205,15 @@ create() {
 
 	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" -e "s|{{memory}}|$memory|g" "$LAB/machine.xml" >"$work/machine.xml"
 	virsh -q define "$work/machine.xml" >/dev/null
+	# The data cards take their addresses from the machine's own: the last
+	# byte, after 52:54:00:4c:42 and 52:54:00:4c:43.
+	if [[ $domain == "lanvoy-$name" && " $DATA_MACHINES " == *" $name "* ]]; then
+		local card
+		for card in 42 43; do
+			virsh -q attach-interface --domain "$domain" --type network --source "$DATA_NETWORK" \
+				--model virtio --mac "52:54:00:4c:$card:${mac##*:}" --config >/dev/null
+		done
+	fi
 	virsh -q start "$domain" >/dev/null
 	say "started $domain"
 }
@@ -332,13 +349,16 @@ down() {
 		destroy "lanvoy-$name"
 	done < <(hosts)
 
-	if exists net-info "$NETWORK"; then
-		if [[ $(virsh net-info "$NETWORK" | awk '/^Active:/ {print $2}') == yes ]]; then
-			virsh -q net-destroy "$NETWORK" >/dev/null
+	local network
+	for network in "$NETWORK" "$DATA_NETWORK"; do
+		if exists net-info "$network"; then
+			if [[ $(virsh net-info "$network" | awk '/^Active:/ {print $2}') == yes ]]; then
+				virsh -q net-destroy "$network" >/dev/null
+			fi
+			virsh -q net-undefine "$network" >/dev/null
+			say "removed the network $network"
 		fi
-		virsh -q net-undefine "$NETWORK" >/dev/null
-		say "removed the network $NETWORK"
-	fi
+	done
 	rm -f "$KNOWN_HOSTS"
 }
 

@@ -139,7 +139,7 @@ func machine(m machines.Machine) Machine {
 		ConnectedAt: m.ConnectedAt, ReadAt: m.ReadAt,
 		HostName: m.HostName, Distribution: m.Distribution, Version: m.Version, Kernel: m.Kernel,
 		StartedAt: m.StartedAt, TimeZone: m.TimeZone, Products: products(m.Products), ApprovalForEveryChange: m.ApprovalForEveryChange,
-		LocalUsers: localUsers(m.Users), Settings: settings(m.Settings), Packages: packages(m.Packages), Updates: machineUpdates(m.Updates),
+		LocalUsers: localUsers(m.Users), Settings: settings(m.Settings), Packages: packages(m.Packages), Updates: machineUpdates(m.Updates), Network: network(m.Network),
 		Reachable: m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
 	}
 }
@@ -187,4 +187,34 @@ func nonNil(list []string) []string {
 		return []string{}
 	}
 	return list
+}
+
+// network shows what Lanvoy read of a machine's network.
+func network(n *machines.Network) *MachineNetwork {
+	if n == nil {
+		return nil
+	}
+	out := &MachineNetwork{
+		Tool:       n.Tool,
+		Interfaces: make([]NetworkInterface, len(n.Interfaces)),
+		Routes:     make([]NetworkRoute, len(n.Routes)),
+		Neighbors:  make([]NetworkNeighbor, len(n.Neighbors)),
+	}
+	for i, x := range n.Interfaces {
+		addresses := x.Addresses
+		if addresses == nil {
+			addresses = []string{}
+		}
+		out.Interfaces[i] = NetworkInterface{
+			Name: x.Name, Kind: x.Kind, Mac: x.MAC, Up: x.Up, Carrier: x.Carrier,
+			Master: x.Master, Parent: x.Parent, VlanId: x.VLANID, Addresses: addresses, Switch: x.Switch,
+		}
+	}
+	for i, r := range n.Routes {
+		out.Routes[i] = NetworkRoute{Destination: r.Destination, Gateway: r.Gateway, Interface: r.Interface, Protocol: r.Protocol}
+	}
+	for i, nb := range n.Neighbors {
+		out.Neighbors[i] = NetworkNeighbor{Address: nb.Address, Mac: nb.MAC, Interface: nb.Interface, State: nb.State}
+	}
+	return out
 }

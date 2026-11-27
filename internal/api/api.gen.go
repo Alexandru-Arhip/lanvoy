@@ -817,6 +817,9 @@ type Machine struct {
 	LocalUsers  []LocalUser `json:"localUsers"`
 	MissedReads int         `json:"missedReads"`
 
+	// Network The machine's network, once read; IPv4 only, without loopback and the interfaces guests and containers bring.
+	Network *MachineNetwork `json:"network,omitempty"`
+
 	// Packages The packages installed by choice, once read.
 	Packages *Packages `json:"packages,omitempty"`
 
@@ -843,6 +846,16 @@ type Machine struct {
 // MachineState defines model for Machine.State.
 type MachineState string
 
+// MachineNetwork The machine's network, once read; IPv4 only, without loopback and the interfaces guests and containers bring.
+type MachineNetwork struct {
+	Interfaces []NetworkInterface `json:"interfaces"`
+	Neighbors  []NetworkNeighbor  `json:"neighbors"`
+	Routes     []NetworkRoute     `json:"routes"`
+
+	// Tool What sets the network up: netplan, ifupdown, ifupdown2, NetworkManager, or none Lanvoy knows.
+	Tool string `json:"tool"`
+}
+
 // MachineUpdates The machine's updates, once read.
 type MachineUpdates struct {
 	// Error Why the updates could not be worked out, if they could not.
@@ -863,6 +876,48 @@ type MachineUpdates struct {
 	// WorkedOut Whether the updates waiting have been worked out yet.
 	WorkedOut   bool       `json:"workedOut"`
 	WorkedOutAt *time.Time `json:"workedOutAt,omitempty"`
+}
+
+// NetworkInterface defines model for NetworkInterface.
+type NetworkInterface struct {
+	Addresses []string `json:"addresses"`
+
+	// Carrier A link answers on it.
+	Carrier bool `json:"carrier"`
+
+	// Kind ethernet, bridge, bond, vlan or other.
+	Kind string `json:"kind"`
+	Mac  string `json:"mac"`
+
+	// Master The bridge or bond it belongs to.
+	Master string `json:"master"`
+	Name   string `json:"name"`
+
+	// Parent A VLAN interface's.
+	Parent string `json:"parent"`
+
+	// Switch The switch and port it is plugged into, where the machine reports it.
+	Switch string `json:"switch"`
+
+	// Up Turned up, as a person or a tool set it.
+	Up     bool `json:"up"`
+	VlanId int  `json:"vlanId"`
+}
+
+// NetworkNeighbor defines model for NetworkNeighbor.
+type NetworkNeighbor struct {
+	Address   string `json:"address"`
+	Interface string `json:"interface"`
+	Mac       string `json:"mac"`
+	State     string `json:"state"`
+}
+
+// NetworkRoute defines model for NetworkRoute.
+type NetworkRoute struct {
+	Destination string `json:"destination"`
+	Gateway     string `json:"gateway"`
+	Interface   string `json:"interface"`
+	Protocol    string `json:"protocol"`
 }
 
 // NewAccount defines model for NewAccount.
