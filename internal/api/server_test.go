@@ -24,6 +24,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
@@ -126,7 +127,7 @@ func newFixture(t *testing.T) *fixture {
 
 	f := &fixture{clock: c, release: release, stop: stop, db: db, secret: secret}
 	f.server = New(Options{
-		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term,
+		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term, Plan: plan.New(db.Core),
 		Engine: engine, Events: broker, Background: background,
 	})
 	f.https = httptest.NewTLSServer(f.server.Handler())

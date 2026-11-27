@@ -31,6 +31,7 @@ const (
 	AccountSetUp    = "account set up"
 	AccountCaughtUp = "account caught up"
 	TerminalSession = "terminal session"
+	PlanEdit        = "plan edit"
 )
 
 // Entry is one event in the history.

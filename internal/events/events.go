@@ -12,6 +12,7 @@ const (
 	Backup  = "backup" // A backup ended; its ID is zero.
 	Update  = "update" // What Lanvoy knows of updates changed; its ID is zero.
 	Flag    = "flag"   // A flag was raised, changed or cleared; its ID is zero.
+	Plan    = "plan"   // The address plan was edited; its ID is zero.
 )
 
 // Event names something that changed; subscribers fetch it again.

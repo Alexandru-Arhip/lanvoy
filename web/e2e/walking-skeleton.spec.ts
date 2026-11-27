@@ -268,6 +268,41 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     timeout: 300_000,
   });
 
+  // The address plan: the lab's subnet, its DHCP pool reserved, lab-1's
+  // address assigned; the next free address skips them, and the subnet stays
+  // while it holds the assignment.
+  await page.getByRole("link", { name: "Address plan" }).click();
+  await page.getByLabel("Range").fill("192.168.150.0/24");
+  await page.getByLabel("Gateway").fill("192.168.150.1");
+  await page.getByLabel(/DNS servers/).fill("192.168.150.1");
+  await page.getByLabel("Purpose").fill("The lab");
+  await page.getByRole("button", { name: "Add the subnet" }).click();
+  const labSubnet = page.getByTestId("subnet-192.168.150.0/24");
+  await labSubnet.getByLabel("First address").fill("192.168.150.100");
+  await labSubnet.getByLabel("Last address").fill("192.168.150.199");
+  await labSubnet.getByLabel("What the range is for").fill("DHCP");
+  await labSubnet.getByRole("button", { name: "Reserve the range" }).click();
+  await expect(labSubnet).toContainText(
+    "192.168.150.100 to 192.168.150.199, DHCP",
+  );
+  await labSubnet.getByLabel("Address", { exact: true }).fill("192.168.150.11");
+  await labSubnet.getByLabel("Machine").selectOption({ label: "lab-1" });
+  await labSubnet.getByLabel("Interface").fill("eth0");
+  await labSubnet.getByRole("button", { name: "Assign the address" }).click();
+  await expect(labSubnet).toContainText("192.168.150.11: lab-1 eth0");
+  await expect(labSubnet.getByTestId("next-free")).toHaveText(
+    "Next free address: 192.168.150.2",
+  );
+  await labSubnet.getByText("Edit or remove the subnet").click();
+  await labSubnet
+    .getByRole("button", { name: "Remove 192.168.150.0/24" })
+    .click();
+  await expect(labSubnet.getByRole("alert")).toContainText("move them first");
+  await page.getByRole("link", { name: "History" }).click();
+  await expect(
+    page.getByText("address 192.168.150.11: none → lab-1 eth0"),
+  ).toBeVisible();
+
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.
   await page.getByRole("link", { name: "People" }).click();
