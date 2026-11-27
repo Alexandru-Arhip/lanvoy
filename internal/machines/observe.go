@@ -97,23 +97,27 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 	now := s.now()
 
 	defer s.notify(id)
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	// Whether the pending updates need working out again, which takes a
+	// while, so it waits until the read is recorded.
+	stale := false
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var reachable, changing bool
 		var missed int
 		var held Facts
+		var heldUpdates *Updates
 		// The terminal session open on the machine, or closed since the
 		// last read, that an outside change was made during.
 		var during *int64
 		if err := tx.QueryRow(ctx, `
 			SELECT reachable, missed_reads, host_name, distribution, version, kernel, started_at, time_zone, boot_id, products,
-			       local_users, settings, packages, EXISTS (SELECT FROM engine.locks WHERE target = $2),
+			       local_users, settings, packages, updates, EXISTS (SELECT FROM engine.locks WHERE target = $2),
 			       (SELECT s.id FROM history.terminal_sessions s
 			        LEFT JOIN history.terminal_session_ends e ON e.session_id = s.id
 			        WHERE s.machine_id = $1 AND (e.session_id IS NULL OR e.recorded_at >= m.read_at)
 			        ORDER BY s.id DESC LIMIT 1)
 			FROM live.machines m WHERE id = $1 FOR UPDATE`, id, machineTarget(id)).Scan(
 			&reachable, &missed, &held.HostName, &held.Distribution, &held.Version, &held.Kernel,
-			&held.StartedAt, &held.TimeZone, &held.BootID, &held.Products, &held.Users, &held.Settings, &held.Packages, &changing, &during); err != nil {
+			&held.StartedAt, &held.TimeZone, &held.BootID, &held.Products, &held.Users, &held.Settings, &held.Packages, &heldUpdates, &changing, &during); err != nil {
 			return err
 		}
 
@@ -121,6 +125,27 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 			// While a change holds the machine, what differs is its doing.
 			if caughtUp {
 				held.Users = nil
+			}
+			// The machine's own updates since the last read are one outside
+			// change; what a change of Lanvoy's installs is its own.
+			updates := heldUpdates
+			if facts.updates != nil {
+				u := Updates{}
+				if heldUpdates != nil {
+					u = *heldUpdates
+				}
+				var self *difference
+				self, u.DpkgSeen = selfUpdates(u.DpkgSeen, facts.updates.Upgrades)
+				u.RestartNeeded, u.UpdatesItself = facts.updates.RestartNeeded, facts.updates.UpdatesItself
+				if self != nil && heldUpdates != nil && !changing {
+					if _, err := tx.Exec(ctx, `
+						INSERT INTO history.outside_changes (machine_id, fact, before, after, during_session)
+						VALUES ($1, $2, $3, $4, $5)`, id, self.fact, self.before, self.after, during); err != nil {
+						return err
+					}
+				}
+				updates = &u
+				stale = !changing && s.pendingStale(heldUpdates, facts.updates)
 			}
 			if !changing {
 				for _, d := range differences(held, facts) {
@@ -134,11 +159,11 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 			if _, err := tx.Exec(ctx, `
 				UPDATE live.machines
 				SET read_at = $2, host_name = $3, distribution = $4, version = $5, kernel = $6,
-				    started_at = $7, time_zone = $8, boot_id = $9, products = $10, local_users = $11, settings = $12, packages = $13,
+				    started_at = $7, time_zone = $8, boot_id = $9, products = $10, local_users = $11, settings = $12, packages = $13, updates = $14,
 				    reachable = true, missed_reads = 0, read_error = ''
 				WHERE id = $1`,
 				id, now, facts.HostName, facts.Distribution, facts.Version, facts.Kernel,
-				facts.StartedAt, facts.TimeZone, facts.BootID, facts.Products, facts.Users, facts.Settings, facts.Packages); err != nil {
+				facts.StartedAt, facts.TimeZone, facts.BootID, facts.Products, facts.Users, facts.Settings, facts.Packages, updates); err != nil {
 				return err
 			}
 			if !reachable {
@@ -159,6 +184,11 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 		}
 		return nil
 	})
+	if err == nil && stale {
+		// A failure is recorded with the updates, and tried again later.
+		_ = s.recordPending(ctx, m, false)
+	}
+	return err
 }
 
 // readMachine reads a machine with Lanvoy's own account, within the read

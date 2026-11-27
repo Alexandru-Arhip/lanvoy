@@ -55,6 +55,10 @@ type Service struct {
 	// How often and how long Observe reads; tests shorten them.
 	readInterval time.Duration
 	readTimeout  time.Duration
+	// How long a restart may take, and how often Lanvoy looks whether it
+	// answers; tests shorten them.
+	restartTimeout time.Duration
+	restartPoll    time.Duration
 
 	notified func(machineID int64)
 	// flags raises what a machine owes; nil leaves it unflagged.
@@ -88,6 +92,7 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 	return &Service{
 		db: db, box: box, dialer: dialer, now: time.Now,
 		readInterval: ReadInterval, readTimeout: ReadTimeout,
+		restartTimeout: restartTimeout, restartPoll: 5 * time.Second,
 	}
 }
 
@@ -107,6 +112,8 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		TimeServersKind: s.timeServersAction,
 		ConsoleKind:     s.consoleAction,
 		PackagesKind:    s.packagesAction,
+		UpdatesKind:     s.updatesAction,
+		RestartKind:     s.restartAction,
 	}
 }
 
@@ -218,6 +225,9 @@ type Machine struct {
 	// ApprovalForEveryChange: every change reaching the machine needs
 	// approval, not only risky ones.
 	ApprovalForEveryChange bool
+
+	// Updates are what the record holds of its updates; nil until read.
+	Updates *Updates
 }
 
 // Machines returns every connected machine.
@@ -261,12 +271,12 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 	var local []string
 	err := s.db.QueryRow(ctx, `
 		SELECT id, system_uuid::text, address, state, connected_at, read_at,
-		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages,
+		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, updates,
 		       reachable, missed_reads, read_error, approval_for_every_change,
 		       ARRAY(SELECT username FROM live.local_users u WHERE u.machine_id = live.machines.id)
 		FROM live.machines WHERE `+where, arg).Scan(
 		&m.ID, &m.SystemUUID, &m.Address, &m.State, &m.ConnectedAt, &m.ReadAt,
-		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone, &m.BootID, &m.Products, &m.Users, &m.Settings, &m.Packages,
+		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone, &m.BootID, &m.Products, &m.Users, &m.Settings, &m.Packages, &m.Updates,
 		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange, &local)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Machine{}, ErrNoMachine

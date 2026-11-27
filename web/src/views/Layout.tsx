@@ -29,6 +29,7 @@ export function Layout() {
           <Link to="/certificate">Certificate</Link>
           <Link to="/backups">Backups</Link>
           <Link to="/updates">Updates</Link>
+          <Link to="/machine-updates">Machine updates</Link>
           <Link to="/packages">Packages</Link>
           <Link to="/settings">Time servers and console</Link>
           <Link to="/local-users">Local users</Link>

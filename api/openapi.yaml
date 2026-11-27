@@ -520,6 +520,53 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /machine-updates:
+    post:
+      operationId: previewApplyUpdates
+      summary: Preview applying updates on machines
+      description: |
+        Each machine fetches its package lists, then gets exactly the
+        versions the preview shows, from official repositories alone: the
+        security updates or all of them. Updates cannot be undone, so the
+        change needs approval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplyUpdatesRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /restart:
+    post:
+      operationId: previewRestart
+      summary: Preview restarting machines, one at a time
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestartRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /flags:
     get:
       operationId: listFlags
@@ -1534,6 +1581,75 @@ components:
         credentials:
           type: string
           description: The handle of credentials kept for this.
+    ApplyUpdatesRequest:
+      type: object
+      additionalProperties: false
+      required: [machines, securityOnly, restart]
+      properties:
+        machines:
+          type: array
+          items:
+            type: integer
+            format: int64
+        securityOnly:
+          type: boolean
+        restart:
+          description: Restart each machine after its updates, before the next.
+          type: boolean
+    RestartRequest:
+      type: object
+      additionalProperties: false
+      required: [machines]
+      properties:
+        machines:
+          type: array
+          items:
+            type: integer
+            format: int64
+    MachineUpdates:
+      description: The machine's updates, once read.
+      type: object
+      required: [pending, securityCount, restartNeeded, updatesItself, workedOut, error]
+      properties:
+        pending:
+          description: The updates waiting, as last worked out; none until then.
+          type: array
+          items:
+            $ref: "#/components/schemas/PendingUpdate"
+        securityCount:
+          description: How many official security updates are waiting.
+          type: integer
+        restartNeeded:
+          description: The machine needs a restart to finish updates it installed.
+          type: boolean
+        updatesItself:
+          description: The machine installs updates on its own, through unattended-upgrades.
+          type: boolean
+        workedOut:
+          description: Whether the updates waiting have been worked out yet.
+          type: boolean
+        workedOutAt:
+          type: string
+          format: date-time
+        error:
+          description: Why the updates could not be worked out, if they could not.
+          type: string
+    PendingUpdate:
+      type: object
+      required: [name, from, to, security, official]
+      properties:
+        name:
+          type: string
+        from:
+          description: The version installed; empty for a package new to the machine.
+          type: string
+        to:
+          type: string
+        security:
+          type: boolean
+        official:
+          description: It comes from an official repository, the only ones Lanvoy installs from.
+          type: boolean
     PackagesRequest:
       type: object
       additionalProperties: false
@@ -1719,6 +1835,8 @@ components:
           $ref: "#/components/schemas/Settings"
         packages:
           $ref: "#/components/schemas/Packages"
+        updates:
+          $ref: "#/components/schemas/MachineUpdates"
         reachable:
           type: boolean
         missedReads:

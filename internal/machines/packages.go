@@ -179,6 +179,10 @@ fi
 //	plan   fetches the package lists, then prints what apt would do and
 //	       where each package would come from
 //	apply  does it, keeping configuration files a person changed
+//
+// apt waits up to ten minutes for the package lock, which the machine's own
+// automatic updates may hold.
+//
 //	state  prints which of the plan's packages are installed, and by choice
 const packagesScript = `set -u
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C
@@ -198,7 +202,7 @@ more=""
 [ -z "$remove" ] || more="--auto-remove"
 case "$mode" in
 plan)
-  if ! out=$(apt-get -q update --error-on=any 2>&1); then
+  if ! out=$(apt-get -q -o DPkg::Lock::Timeout=600 update --error-on=any 2>&1); then
     printf "%s\n" "$out" | grep "^E: " | sed "s/^E: /update_error=/"
     exit 0
   fi
@@ -231,7 +235,7 @@ $p $(dpkg-query -W -f '${Version}' "$p" 2>/dev/null)"
   done
   ;;
 apply)
-  if ! out=$(apt-get -q -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold $more install $args 2>&1); then
+  if ! out=$(apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold $more install $args 2>&1); then
     printf "%s\n" "$out" | tail -n 8 >&2
     exit 1
   fi

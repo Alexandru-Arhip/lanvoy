@@ -53,11 +53,12 @@ The terminal signs in as the engineer's own account on the machine, so the machi
 
 ## Updates
 
-- Lanvoy reads pending updates on every machine and marks the security ones. A machine with security updates waiting is flagged.
-- Applying updates is a change on the machines the engineer chooses: security updates only, or all of them.
-- When an update needs a restart, the preview says so. Restarting is a separate step the engineer includes or leaves for later.
+- Lanvoy reads pending updates on every machine and marks the security ones: those from the distribution's security suite. Proxmox publishes no separate one, so its own updates are not marked. A machine with security updates waiting is flagged.
+- Lanvoy works the pending updates out again whenever the machine's package lists or packages change, from the lists the machine fetches itself; it fetches them only when they are a day old. A machine needs a restart when it runs an older kernel than the newest installed, or when its system says so.
+- Applying updates is a change on the machines the engineer chooses: security updates only, or all of them, from the official repositories alone. The change installs exactly the versions its preview showed, and keeps dependencies marked as such. Updates cannot be undone, so applying them needs approval.
+- When an update needs a restart, the preview says so. Restarting is a separate step the engineer includes or leaves for later; with several machines, each restarts only once the one before answers again, and one that does not answer within ten minutes stops the change. Restarting is also an action of its own.
 - Updating the members of a cluster one at a time is an action of the virtual machines feature.
-- Lanvoy never updates a machine on its own. A machine that updates itself is recorded as an outside change.
+- Lanvoy never updates a machine on its own, and leaves a machine's own automatic updates as they are. What a machine installs on its own is recorded as one outside change per read, and the machine's page says it updates itself. Lanvoy's own package changes wait for the package lock such updates hold.
 
 ## Actions
 

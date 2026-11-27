@@ -50,7 +50,7 @@ async function approveOwn(page: Page) {
 
 /** Starts the change on screen and waits for it to succeed. */
 async function startAndSucceed(page: Page) {
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByTestId("state")).toHaveText("succeeded", {
     timeout: 60_000,
   });
@@ -143,7 +143,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(outside).toContainText("time zone: Etc/UTC → America/New_York");
 
   // The update window, set from the Updates page as a plain change.
-  await page.getByRole("link", { name: "Updates" }).click();
+  await page.getByRole("link", { name: "Updates", exact: true }).click();
   await expect(page.getByTestId("window")).toHaveText(
     "Fixes install themselves every day, from 03:00 to 05:00 UTC.",
   );
@@ -163,7 +163,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     page.getByText(/Install fixes Monday, from 22:00 to 00:00 UTC/),
   ).toBeVisible();
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Updates" }).click();
+  await page.getByRole("link", { name: "Updates", exact: true }).click();
   await expect(page.getByTestId("window")).toHaveText(
     "Fixes install themselves Monday, from 22:00 to 00:00 UTC.",
   );
@@ -253,6 +253,20 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await page.getByLabel(/Package names/).fill("htop");
   await page.getByRole("button", { name: "Preview removing" }).click();
   await startAndSucceed(page);
+
+  // lab-1's updates show on its page; restarting it needs approval, and the
+  // step waits until it answers again.
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(page.getByTestId("updates")).toContainText(/waiting|No update/, {
+    timeout: 60_000,
+  });
+  await page.getByRole("button", { name: "Preview restarting" }).click();
+  await approveOwn(page);
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByTestId("state")).toHaveText("succeeded", {
+    timeout: 300_000,
+  });
 
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.

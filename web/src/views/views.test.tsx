@@ -663,6 +663,29 @@ describe("scopes", () => {
             ],
             proxmox: ["pve-no-subscription"],
           },
+          updates: {
+            pending: [
+              {
+                name: "libssl3t64",
+                from: "3.5.1-1",
+                to: "3.5.1-1+deb13u1",
+                security: true,
+                official: true,
+              },
+              {
+                name: "linux-image-6.12.120",
+                from: "",
+                to: "6.12.120-1",
+                security: true,
+                official: true,
+              },
+            ],
+            securityCount: 2,
+            restartNeeded: true,
+            updatesItself: true,
+            workedOut: true,
+            error: "",
+          },
         },
       },
       {
@@ -697,6 +720,12 @@ describe("scopes", () => {
     expect(screen.getByTestId("proxmox-repositories").textContent).toContain(
       "pve-no-subscription",
     );
+    const updates = screen.getByTestId("updates").textContent;
+    expect(updates).toContain("2 waiting, 2 of them security updates.");
+    expect(updates).toContain("libssl3t64 3.5.1-1 → 3.5.1-1+deb13u1, security");
+    expect(updates).toContain("linux-image-6.12.120 new, 6.12.120-1");
+    expect(updates).toContain("A restart is needed");
+    expect(updates).toContain("unattended-upgrades");
     fireEvent.click(
       screen.getByRole("button", { name: "Make every change need approval" }),
     );
@@ -1023,6 +1052,56 @@ describe("packages", () => {
       expect(
         requests.find((r) => r.path === "/api/v1/packages/install")?.body,
       ).toEqual({ packages: ["htop", "tree"], machines: [3] });
+    });
+  });
+});
+
+describe("machine updates", () => {
+  test("security updates are applied, with a restart, on the machines chosen", async () => {
+    const requests = renderApp("/machine-updates", [
+      session,
+      {
+        method: "GET",
+        path: "/machines",
+        status: 200,
+        body: [
+          {
+            id: 3,
+            hostName: "lab-1",
+            state: "adopted",
+            updates: {
+              pending: [],
+              securityCount: 0,
+              restartNeeded: false,
+              updatesItself: true,
+              workedOut: false,
+              error: "lab-1 cannot fetch its package lists",
+            },
+          },
+        ],
+      },
+      {
+        method: "POST",
+        path: "/machine-updates",
+        status: 201,
+        body: { ...report, change: 21 },
+      },
+      { method: "GET", path: "/changes/21", status: 200, body: report },
+    ]);
+    expect((await screen.findByTestId("updates-lab-1")).textContent).toContain(
+      "cannot fetch its package lists",
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "lab-1" }));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Restart each machine/ }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview the updates" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/machine-updates")?.body,
+      ).toEqual({ machines: [3], securityOnly: true, restart: true });
     });
   });
 });

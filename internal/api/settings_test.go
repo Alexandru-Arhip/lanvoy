@@ -21,6 +21,8 @@ func TestSettingsChangesRefuseWhatTheyCannotTake(t *testing.T) {
 		{"a package name with a space", "/packages/install", fmt.Sprintf(`{"packages": ["a b"], "machines": [%d]}`, lab1), "not a package name"},
 		{"no package", "/packages/remove", fmt.Sprintf(`{"packages": [], "machines": [%d]}`, lab1), "name at least one package"},
 		{"packages on no machine", "/packages/install", `{"packages": ["htop"], "machines": []}`, "at least one machine"},
+		{"updates on no machine", "/machine-updates", `{"machines": [], "securityOnly": true, "restart": false}`, "at least one machine"},
+		{"a restart of no machine", "/restart", `{"machines": []}`, "at least one machine"},
 	} {
 		resp, body := f.do(t, http.MethodPost, c.path, c.body)
 		if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, c.want) {
