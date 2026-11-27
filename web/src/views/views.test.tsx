@@ -686,6 +686,51 @@ describe("scopes", () => {
             workedOut: true,
             error: "",
           },
+          network: {
+            tool: "netplan",
+            interfaces: [
+              {
+                name: "enp1s0",
+                kind: "ethernet",
+                mac: "52:54:00:4c:41:01",
+                up: true,
+                carrier: true,
+                master: "",
+                parent: "",
+                vlanId: 0,
+                addresses: ["192.168.150.11/24"],
+                switch: "",
+              },
+              {
+                name: "enp6s0.42",
+                kind: "vlan",
+                mac: "52:54:00:4c:42:01",
+                up: true,
+                carrier: false,
+                master: "",
+                parent: "enp6s0",
+                vlanId: 42,
+                addresses: [],
+                switch: "sw-1 Gi1/0/12",
+              },
+            ],
+            routes: [
+              {
+                destination: "default",
+                gateway: "192.168.150.1",
+                interface: "enp1s0",
+                protocol: "dhcp",
+              },
+            ],
+            neighbors: [
+              {
+                address: "192.168.150.1",
+                mac: "52:54:00:78:3d:6e",
+                interface: "enp1s0",
+                state: "reachable",
+              },
+            ],
+          },
         },
       },
       {
@@ -719,6 +764,18 @@ describe("scopes", () => {
     );
     expect(screen.getByTestId("proxmox-repositories").textContent).toContain(
       "pve-no-subscription",
+    );
+    expect(screen.getByTestId("network").textContent).toContain(
+      "Set up with netplan.",
+    );
+    expect(screen.getByTestId("interface-enp1s0").textContent).toBe(
+      "enp1s0ethernetup192.168.150.11/24not reported",
+    );
+    expect(screen.getByTestId("interface-enp6s0.42").textContent).toBe(
+      "enp6s0.42vlan 42 on enp6s0up, no linksw-1 Gi1/0/12",
+    );
+    expect(screen.getByTestId("routes").textContent).toBe(
+      "Routes: default via 192.168.150.1 on enp1s0",
     );
     const updates = screen.getByTestId("updates").textContent;
     expect(updates).toContain("2 waiting, 2 of them security updates.");

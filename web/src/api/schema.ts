@@ -1503,6 +1503,44 @@ export interface components {
         RestartRequest: {
             machines: number[];
         };
+        /** @description The machine's network, once read; IPv4 only, without loopback and the interfaces guests and containers bring. */
+        MachineNetwork: {
+            /** @description What sets the network up: netplan, ifupdown, ifupdown2, NetworkManager, or none Lanvoy knows. */
+            tool: string;
+            interfaces: components["schemas"]["NetworkInterface"][];
+            routes: components["schemas"]["NetworkRoute"][];
+            neighbors: components["schemas"]["NetworkNeighbor"][];
+        };
+        NetworkInterface: {
+            name: string;
+            /** @description ethernet, bridge, bond, vlan or other. */
+            kind: string;
+            mac: string;
+            /** @description Turned up, as a person or a tool set it. */
+            up: boolean;
+            /** @description A link answers on it. */
+            carrier: boolean;
+            /** @description The bridge or bond it belongs to. */
+            master: string;
+            /** @description A VLAN interface's. */
+            parent: string;
+            vlanId: number;
+            addresses: string[];
+            /** @description The switch and port it is plugged into, where the machine reports it. */
+            switch: string;
+        };
+        NetworkRoute: {
+            destination: string;
+            gateway: string;
+            interface: string;
+            protocol: string;
+        };
+        NetworkNeighbor: {
+            address: string;
+            mac: string;
+            interface: string;
+            state: string;
+        };
         /** @description The machine's updates, once read. */
         MachineUpdates: {
             /** @description The updates waiting, as last worked out; none until then. */
@@ -1629,6 +1667,7 @@ export interface components {
             settings?: components["schemas"]["Settings"];
             packages?: components["schemas"]["Packages"];
             updates?: components["schemas"]["MachineUpdates"];
+            network?: components["schemas"]["MachineNetwork"];
             reachable: boolean;
             missedReads: number;
             readError: string;

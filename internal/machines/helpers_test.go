@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -57,6 +58,7 @@ type pretendMachine struct {
 	restartLater bool // A kernel was installed and awaits a restart.
 	silentAfter  bool // The machine does not answer after a restart.
 	pendingRuns  int
+	network      pretendNetwork
 	slow         bool // Reads wait until the reader gives up.
 	reads        int
 }
@@ -86,6 +88,7 @@ func newPretendMachine(t *testing.T, address, hostName string, givenKey ssh.Publ
 			Console: Console{Boot: "grub", Next: true, Now: true, Getty: true},
 		},
 		imageConsole: true,
+		network:      defaultNetwork(),
 		archive: map[string]pretendPackage{
 			"nginx":             {official: true, deps: []string{"nginx-common"}, services: []string{"nginx.service"}},
 			"nginx-common":      {official: true},
@@ -99,6 +102,48 @@ func newPretendMachine(t *testing.T, address, hostName string, givenKey ssh.Publ
 		installed: map[string]bool{"openssh-server": true, "sudo": true, "systemd-timesyncd": true},
 		versions:  map[string]string{},
 		running:   map[string]bool{"ssh.service": true, "systemd-timesyncd.service": true},
+	}
+}
+
+// pretendNetwork is a pretend machine's network, as ip and lldpcli
+// report it.
+type pretendNetwork struct {
+	links     []map[string]any
+	addrs     []map[string]any
+	routes    []map[string]any
+	neighbors []map[string]any
+	lldp      string
+}
+
+// link returns an ip -j -d link entry.
+func link(name, kind string, up bool, extra map[string]any) map[string]any {
+	l := map[string]any{"ifname": name, "link_type": "ether", "address": "52:54:00:00:00:01", "flags": []string{"BROADCAST", "MULTICAST"}}
+	if up {
+		l["flags"] = []string{"BROADCAST", "MULTICAST", "UP", "LOWER_UP"}
+	}
+	if kind != "" {
+		l["linkinfo"] = map[string]any{"info_kind": kind}
+	}
+	for k, v := range extra {
+		l[k] = v
+	}
+	return l
+}
+
+func defaultNetwork() pretendNetwork {
+	return pretendNetwork{
+		links: []map[string]any{
+			link("lo", "", true, map[string]any{"flags": []string{"LOOPBACK", "UP", "LOWER_UP"}, "link_type": "loopback"}),
+			link("eth0", "", true, nil),
+		},
+		addrs: []map[string]any{
+			{"ifname": "eth0", "addr_info": []map[string]any{{"family": "inet", "local": "192.168.150.11", "prefixlen": 24}}},
+		},
+		routes: []map[string]any{
+			{"dst": "default", "gateway": "192.168.150.1", "dev": "eth0", "protocol": "dhcp"},
+			{"dst": "192.168.150.0/24", "dev": "eth0", "protocol": "kernel"},
+		},
+		neighbors: []map[string]any{{"dst": "192.168.150.1", "dev": "eth0", "lladdr": "52:54:00:78:3d:6e", "state": []string{"REACHABLE"}}},
 	}
 }
 
@@ -448,6 +493,15 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			out = fmt.Appendf(out, "dpkg_upgrade=%s\n", line)
 		}
 		out = append(out, "updates_read=yes\n"...)
+		for key, v := range map[string]any{"ip_link": p.network.links, "ip_addr": p.network.addrs, "ip_route": p.network.routes, "ip_neigh": p.network.neighbors} {
+			j, _ := json.Marshal(v)
+			out = fmt.Appendf(out, "%s=%s\n", key, j)
+		}
+		out = append(out, "network_tool=netplan\n"...)
+		if p.network.lldp != "" {
+			out = fmt.Appendf(out, "lldp=%s\n", p.network.lldp)
+		}
+		out = append(out, "network_read=yes\n"...)
 		// As the read script prints them: every product, empty when absent.
 		for _, product := range products {
 			version := ""

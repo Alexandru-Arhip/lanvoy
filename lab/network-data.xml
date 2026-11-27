@@ -1,0 +1,10 @@
+<!--
+  The lab's data network: isolated, without DHCP, NAT or an address of the
+  host's. lab-1, lab-3 and lab-pve each have two cards on it, unconfigured
+  until a change sets them up, for bonds, bridges and VLAN interfaces. A
+  Linux bridge passes tagged frames, so VLANs reach across it.
+-->
+<network>
+  <name>lanvoy-lab-data</name>
+  <bridge name='virbr-lanvoy-d' stp='off' delay='0'/>
+</network>

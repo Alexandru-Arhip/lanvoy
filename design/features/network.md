@@ -64,6 +64,12 @@ Engineers and admins alike edit the address plan directly, as entered facts, and
 - The switch port each machine is plugged into, where the machine reports it. Machines Lanvoy builds do.
 - DNS lookups for the names of assigned addresses.
 
+Lanvoy reads a machine's network at each read, through `ip`, IPv4 only, with the tool that sets it up: netplan, ifupdown, ifupdown2 or NetworkManager. The switch port comes from lldpd, where it runs; Lanvoy does not install it on machines it adopts. Loopback and the interfaces guests and containers bring and take away with themselves, such as Proxmox's taps and Docker's bridges, are left out.
+
+- What a person sets up is an outside change when it changes by hand: an interface appearing or going, its kind, members or VLAN, its addresses, a new one from DHCP included, its state turned up or down, and the routes, without those the kernel adds for an address.
+- The neighbor table and a cable's carrier change on their own; they are shown, and are no outside changes.
+- An assignment to an interface its machine does not have is flagged as a disagreement until the plan or the machine is fixed.
+
 ## What it needs
 
 - Lanvoy's own account on each machine.

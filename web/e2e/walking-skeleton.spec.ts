@@ -303,6 +303,18 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     page.getByText("address 192.168.150.11: none → lab-1 eth0"),
   ).toBeVisible();
 
+  // lab-1's page shows its network as read, its card named enp1s0; the plan's
+  // eth0 is a disagreement until the plan is fixed.
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(page.getByTestId("interface-enp1s0")).toContainText(
+    "192.168.150.11/24",
+    { timeout: 60_000 },
+  );
+  await expect(page.getByTestId("routes")).toContainText(
+    "default via 192.168.150.1 on enp1s0",
+  );
+
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.
   await page.getByRole("link", { name: "People" }).click();
