@@ -28,6 +28,9 @@ export function Machine() {
   const rename = $api.useMutation("post", "/machines/{machine}/name", {
     onSuccess: toChange,
   });
+  const restart = $api.useMutation("post", "/restart", {
+    onSuccess: toChange,
+  });
   const [zone, setZone] = useState("");
   const [name, setName] = useState("");
 
@@ -165,6 +168,51 @@ export function Machine() {
         </table>
       )}
 
+      <h2>Updates</h2>
+      {m.updates ? (
+        <section data-testid="updates">
+          {m.updates.error && <p role="status">{m.updates.error}</p>}
+          {m.updates.workedOut && (
+            <p>
+              {m.updates.pending.length === 0
+                ? "No update is waiting."
+                : `${String(m.updates.pending.length)} waiting, ${String(m.updates.securityCount)} of them security updates.`}
+            </p>
+          )}
+          {m.updates.restartNeeded && (
+            <p>A restart is needed to finish updates it installed.</p>
+          )}
+          {m.updates.updatesItself && (
+            <p>
+              It installs updates on its own, through unattended-upgrades; the
+              history records what it installs.
+            </p>
+          )}
+          {m.updates.pending.length > 0 && (
+            <details>
+              <summary>The updates waiting</summary>
+              <ul>
+                {m.updates.pending.map((u) => (
+                  <li key={u.name}>
+                    {u.name} {u.from ? `${u.from} → ` : "new, "}
+                    {u.to}
+                    {u.security && ", security"}
+                    {!u.official && ", from another repository"}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      ) : (
+        <p>Not read yet.</p>
+      )}
+      {m.state !== "observed" && (
+        <p>
+          <Link to="/machine-updates">Apply updates</Link>
+        </p>
+      )}
+
       <h2>Packages installed by choice</h2>
       {m.packages ? (
         <>
@@ -266,6 +314,21 @@ export function Machine() {
             </form>
           )}
           {rename.isError && <p role="alert">{message(rename.error)}</p>}
+          <h2>Restart</h2>
+          <p>
+            Restarting stops everything on the machine briefly; Lanvoy waits
+            until it answers again.
+          </p>
+          <button
+            type="button"
+            disabled={restart.isPending}
+            onClick={() => {
+              restart.mutate({ body: { machines: [id] } });
+            }}
+          >
+            Preview restarting
+          </button>
+          {restart.isError && <p role="alert">{message(restart.error)}</p>}
           <p>
             <Link to="/settings">
               Change the time servers or the console of machines

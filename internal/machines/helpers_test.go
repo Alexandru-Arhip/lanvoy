@@ -50,7 +50,14 @@ type pretendMachine struct {
 	installed    map[string]bool // By choice or not.
 	running      map[string]bool // Services.
 	sourcesFail  string          // apt cannot fetch a source, as apt says.
-	slow         bool            // Reads wait until the reader gives up.
+	pending      []pretendUpdate
+	versions     map[string]string // Installed versions of the packages pending.
+	dpkgLog      []string          // Upgrades, as the read script prints them.
+	dpkgAt       int64
+	restartLater bool // A kernel was installed and awaits a restart.
+	silentAfter  bool // The machine does not answer after a restart.
+	pendingRuns  int
+	slow         bool // Reads wait until the reader gives up.
 	reads        int
 }
 
@@ -90,8 +97,15 @@ func newPretendMachine(t *testing.T, address, hostName string, givenKey ssh.Publ
 			"docker-ce":         {official: false, services: []string{"docker.service"}},
 		},
 		installed: map[string]bool{"openssh-server": true, "sudo": true, "systemd-timesyncd": true},
+		versions:  map[string]string{},
 		running:   map[string]bool{"ssh.service": true, "systemd-timesyncd.service": true},
 	}
+}
+
+// pretendUpdate is an update pending on a pretend machine.
+type pretendUpdate struct {
+	name, to string
+	security bool
 }
 
 // pretendPackage is a package in a pretend machine's repositories.
@@ -100,6 +114,70 @@ type pretendPackage struct {
 	deps     []string
 	services []string
 	replaces []string
+}
+
+// updatesRun answers updatesScript: it works out, plans, applies or checks
+// the pretend machine's updates, and restarts it.
+func (p *pretendMachine) updatesRun(args []string) ([]byte, error) {
+	inst := func(u pretendUpdate) string {
+		suite := "Debian:13.8/stable"
+		if u.security {
+			suite = "Debian-Security:13/stable-security"
+		}
+		if from := p.versions[u.name]; from != "" {
+			return fmt.Sprintf("sim=Inst %s [%s] (%s %s [amd64])", u.name, from, u.to, suite)
+		}
+		return fmt.Sprintf("sim=Inst %s (%s %s [amd64])", u.name, u.to, suite)
+	}
+	var out []string
+	switch args[0] {
+	case "pending":
+		p.pendingRuns++
+		if p.sourcesFail != "" {
+			return []byte("update_error=" + p.sourcesFail + "\n"), nil
+		}
+		for _, u := range p.pending {
+			out = append(out, inst(u), "origin="+u.name+"|official")
+		}
+		out = append(out, "apt_lists_at=1000", fmt.Sprintf("dpkg_at=%d", p.dpkgAt))
+	case "plan":
+		for _, arg := range args[1:] {
+			name, version, _ := strings.Cut(arg, "=")
+			for _, u := range p.pending {
+				if u.name == name && u.to == version {
+					out = append(out, inst(u), "origin="+u.name+"|official")
+					for _, unit := range p.archive[u.name].services {
+						if p.running[unit] && p.versions[u.name] != "" {
+							out = append(out, "service="+unit)
+						}
+					}
+				}
+			}
+		}
+	case "apply":
+		for _, arg := range args[1:] {
+			name, version, _ := strings.Cut(arg, "=")
+			p.dpkgLog = append(p.dpkgLog, fmt.Sprintf("2026-11-27 10:%02d:00|%s:amd64|%s|%s", len(p.dpkgLog), name, p.versions[name], version))
+			p.versions[name] = version
+			p.restartLater = p.restartLater || isKernel(name)
+			p.pending = slices.DeleteFunc(p.pending, func(u pretendUpdate) bool { return u.name == name })
+		}
+		p.dpkgAt++
+	case "state":
+		for _, arg := range args[1:] {
+			if name, version, ok := strings.Cut(arg, "="); ok && p.versions[name] == version {
+				out = append(out, "current="+name)
+			}
+		}
+	case "restart":
+		p.facts.BootID = newHandle()
+		p.facts.StartedAt = p.facts.StartedAt.Add(time.Hour)
+		p.restartLater = false
+		if p.silentAfter {
+			p.answers = false
+		}
+	}
+	return []byte(strings.Join(out, "\n") + "\n"), nil
 }
 
 // packagesRun answers packagesScript: it plans, applies or checks the plan
@@ -301,6 +379,12 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 	defer p.mu.Unlock()
 	u := p.users[s.username]
 	privileged := s.username == "root" || u.sudo
+	if rest, ok := strings.CutPrefix(script, "sudo -n sh -s -- "); ok && string(stdin) == updatesScript {
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		return p.updatesRun(strings.Fields(rest))
+	}
 	if rest, ok := strings.CutPrefix(script, "sudo -n sh -s -- "); ok && string(stdin) == packagesScript {
 		if !privileged {
 			return nil, errors.New("exit status 1: sudo: a password is required")
@@ -355,6 +439,15 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			out = fmt.Appendf(out, "origin=%s|%s\n", name, origin)
 		}
 		out = append(out, "proxmox_repositories=\npackages_read=yes\n"...)
+		restart := "no"
+		if p.restartLater {
+			restart = "yes"
+		}
+		out = fmt.Appendf(out, "apt_lists_at=1000\ndpkg_at=%d\nrestart_needed=%s\nupdates_itself=yes\n", p.dpkgAt, restart)
+		for _, line := range p.dpkgLog {
+			out = fmt.Appendf(out, "dpkg_upgrade=%s\n", line)
+		}
+		out = append(out, "updates_read=yes\n"...)
 		// As the read script prints them: every product, empty when absent.
 		for _, product := range products {
 			version := ""

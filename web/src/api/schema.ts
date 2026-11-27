@@ -452,6 +452,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machine-updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview applying updates on machines
+         * @description Each machine fetches its package lists, then gets exactly the
+         *     versions the preview shows, from official repositories alone: the
+         *     security updates or all of them. Updates cannot be undone, so the
+         *     change needs approval.
+         */
+        post: operations["previewApplyUpdates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview restarting machines, one at a time */
+        post: operations["previewRestart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flags": {
         parameters: {
             query?: never;
@@ -1188,6 +1228,41 @@ export interface components {
             /** @description The handle of credentials kept for this. */
             credentials: string;
         };
+        ApplyUpdatesRequest: {
+            machines: number[];
+            securityOnly: boolean;
+            /** @description Restart each machine after its updates, before the next. */
+            restart: boolean;
+        };
+        RestartRequest: {
+            machines: number[];
+        };
+        /** @description The machine's updates, once read. */
+        MachineUpdates: {
+            /** @description The updates waiting, as last worked out; none until then. */
+            pending: components["schemas"]["PendingUpdate"][];
+            /** @description How many official security updates are waiting. */
+            securityCount: number;
+            /** @description The machine needs a restart to finish updates it installed. */
+            restartNeeded: boolean;
+            /** @description The machine installs updates on its own, through unattended-upgrades. */
+            updatesItself: boolean;
+            /** @description Whether the updates waiting have been worked out yet. */
+            workedOut: boolean;
+            /** Format: date-time */
+            workedOutAt?: string;
+            /** @description Why the updates could not be worked out, if they could not. */
+            error: string;
+        };
+        PendingUpdate: {
+            name: string;
+            /** @description The version installed; empty for a package new to the machine. */
+            from: string;
+            to: string;
+            security: boolean;
+            /** @description It comes from an official repository, the only ones Lanvoy installs from. */
+            official: boolean;
+        };
         PackagesRequest: {
             /** @description Package names. */
             packages: string[];
@@ -1287,6 +1362,7 @@ export interface components {
             localUsers: components["schemas"]["LocalUser"][];
             settings?: components["schemas"]["Settings"];
             packages?: components["schemas"]["Packages"];
+            updates?: components["schemas"]["MachineUpdates"];
             reachable: boolean;
             missedReads: number;
             readError: string;
@@ -2136,6 +2212,46 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PackagesRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewApplyUpdates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyUpdatesRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRestart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestartRequest"];
             };
         };
         responses: {

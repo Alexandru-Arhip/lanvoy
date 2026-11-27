@@ -534,6 +534,15 @@ type ApplyUpdate struct {
 	Version string `json:"version"`
 }
 
+// ApplyUpdatesRequest defines model for ApplyUpdatesRequest.
+type ApplyUpdatesRequest struct {
+	Machines []int64 `json:"machines"`
+
+	// Restart Restart each machine after its updates, before the next.
+	Restart      bool `json:"restart"`
+	SecurityOnly bool `json:"securityOnly"`
+}
+
 // Approval defines model for Approval.
 type Approval struct {
 	ApprovedAt   time.Time `json:"approvedAt"`
@@ -795,11 +804,36 @@ type Machine struct {
 	State      MachineState `json:"state"`
 	SystemUuid string       `json:"systemUuid"`
 	TimeZone   string       `json:"timeZone"`
-	Version    string       `json:"version"`
+
+	// Updates The machine's updates, once read.
+	Updates *MachineUpdates `json:"updates,omitempty"`
+	Version string          `json:"version"`
 }
 
 // MachineState defines model for Machine.State.
 type MachineState string
+
+// MachineUpdates The machine's updates, once read.
+type MachineUpdates struct {
+	// Error Why the updates could not be worked out, if they could not.
+	Error string `json:"error"`
+
+	// Pending The updates waiting, as last worked out; none until then.
+	Pending []PendingUpdate `json:"pending"`
+
+	// RestartNeeded The machine needs a restart to finish updates it installed.
+	RestartNeeded bool `json:"restartNeeded"`
+
+	// SecurityCount How many official security updates are waiting.
+	SecurityCount int `json:"securityCount"`
+
+	// UpdatesItself The machine installs updates on its own, through unattended-upgrades.
+	UpdatesItself bool `json:"updatesItself"`
+
+	// WorkedOut Whether the updates waiting have been worked out yet.
+	WorkedOut   bool       `json:"workedOut"`
+	WorkedOutAt *time.Time `json:"workedOutAt,omitempty"`
+}
 
 // NewAccount defines model for NewAccount.
 type NewAccount struct {
@@ -897,6 +931,18 @@ type PackagesRequest struct {
 	Packages []string `json:"packages"`
 }
 
+// PendingUpdate defines model for PendingUpdate.
+type PendingUpdate struct {
+	// From The version installed; empty for a package new to the machine.
+	From string `json:"from"`
+	Name string `json:"name"`
+
+	// Official It comes from an official repository, the only ones Lanvoy installs from.
+	Official bool   `json:"official"`
+	Security bool   `json:"security"`
+	To       string `json:"to"`
+}
+
 // Person defines model for Person.
 type Person struct {
 	Id   int64  `json:"id"`
@@ -954,6 +1000,11 @@ type Report struct {
 
 // ReportState defines model for Report.State.
 type ReportState string
+
+// RestartRequest defines model for RestartRequest.
+type RestartRequest struct {
+	Machines []int64 `json:"machines"`
+}
 
 // RoleChoice defines model for RoleChoice.
 type RoleChoice struct {
@@ -1227,6 +1278,9 @@ type PreviewLocalUserKeysJSONRequestBody = LocalUserKeys
 // PreviewRemoveLocalUserJSONRequestBody defines body for PreviewRemoveLocalUser for application/json ContentType.
 type PreviewRemoveLocalUserJSONRequestBody = LocalUserMachines
 
+// PreviewApplyUpdatesJSONRequestBody defines body for PreviewApplyUpdates for application/json ContentType.
+type PreviewApplyUpdatesJSONRequestBody = ApplyUpdatesRequest
+
 // PreviewConnectJSONRequestBody defines body for PreviewConnect for application/json ContentType.
 type PreviewConnectJSONRequestBody = ConnectRequest
 
@@ -1262,6 +1316,9 @@ type PreviewAddOwnKeyJSONRequestBody = NewKey
 
 // PreviewRemoveOwnKeyJSONRequestBody defines body for PreviewRemoveOwnKey for application/json ContentType.
 type PreviewRemoveOwnKeyJSONRequestBody = KeyRemoval
+
+// PreviewRestartJSONRequestBody defines body for PreviewRestart for application/json ContentType.
+type PreviewRestartJSONRequestBody = RestartRequest
 
 // SignInJSONRequestBody defines body for SignIn for application/json ContentType.
 type SignInJSONRequestBody = SignIn
@@ -1343,6 +1400,9 @@ type ServerInterface interface {
 	// PreviewRemoveLocalUser Preview removing a local user and its files from machines
 	// (POST /local-users/{username}/remove)
 	PreviewRemoveLocalUser(w http.ResponseWriter, r *http.Request, username LocalUsername)
+	// PreviewApplyUpdates Preview applying updates on machines
+	// (POST /machine-updates)
+	PreviewApplyUpdates(w http.ResponseWriter, r *http.Request)
 	// ListMachines The machines
 	// (GET /machines)
 	ListMachines(w http.ResponseWriter, r *http.Request)
@@ -1412,6 +1472,9 @@ type ServerInterface interface {
 	// PreviewRemoveOwnKey Preview removing a key from one's profile
 	// (POST /profile/keys/remove)
 	PreviewRemoveOwnKey(w http.ResponseWriter, r *http.Request)
+	// PreviewRestart Preview restarting machines, one at a time
+	// (POST /restart)
+	PreviewRestart(w http.ResponseWriter, r *http.Request)
 	// SignOut Sign out
 	// (DELETE /session)
 	SignOut(w http.ResponseWriter, r *http.Request)
@@ -1895,6 +1958,20 @@ func (siw *ServerInterfaceWrapper) PreviewRemoveLocalUser(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewRemoveLocalUser(w, r, username)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewApplyUpdates operation middleware
+func (siw *ServerInterfaceWrapper) PreviewApplyUpdates(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewApplyUpdates(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2403,6 +2480,20 @@ func (siw *ServerInterfaceWrapper) PreviewRemoveOwnKey(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewRestart operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRestart(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRestart(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SignOut operation middleware
 func (siw *ServerInterfaceWrapper) SignOut(w http.ResponseWriter, r *http.Request) {
 
@@ -2713,6 +2804,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/console", wrapper.PreviewConsole)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/packages/install", wrapper.PreviewInstallPackages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/packages/remove", wrapper.PreviewRemovePackages)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machine-updates", wrapper.PreviewApplyUpdates)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/restart", wrapper.PreviewRestart)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
@@ -3909,6 +4002,84 @@ func (response PreviewRemoveLocalUser401JSONResponse) VisitPreviewRemoveLocalUse
 type PreviewRemoveLocalUser422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewRemoveLocalUser422JSONResponse) VisitPreviewRemoveLocalUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewApplyUpdatesRequestObject struct {
+	Body *PreviewApplyUpdatesJSONRequestBody
+}
+
+type PreviewApplyUpdatesResponseObject interface {
+	VisitPreviewApplyUpdatesResponse(w http.ResponseWriter) error
+}
+
+type PreviewApplyUpdates201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewApplyUpdates201JSONResponse) VisitPreviewApplyUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewApplyUpdates400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewApplyUpdates400JSONResponse) VisitPreviewApplyUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewApplyUpdates401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewApplyUpdates401JSONResponse) VisitPreviewApplyUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewApplyUpdates404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewApplyUpdates404JSONResponse) VisitPreviewApplyUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewApplyUpdates422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewApplyUpdates422JSONResponse) VisitPreviewApplyUpdatesResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -5494,6 +5665,84 @@ func (response PreviewRemoveOwnKey422JSONResponse) VisitPreviewRemoveOwnKeyRespo
 	return err
 }
 
+type PreviewRestartRequestObject struct {
+	Body *PreviewRestartJSONRequestBody
+}
+
+type PreviewRestartResponseObject interface {
+	VisitPreviewRestartResponse(w http.ResponseWriter) error
+}
+
+type PreviewRestart201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRestart201JSONResponse) VisitPreviewRestartResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestart400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewRestart400JSONResponse) VisitPreviewRestartResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestart401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRestart401JSONResponse) VisitPreviewRestartResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestart404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRestart404JSONResponse) VisitPreviewRestartResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestart422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRestart422JSONResponse) VisitPreviewRestartResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SignOutRequestObject struct {
 }
 
@@ -6239,6 +6488,9 @@ type StrictServerInterface interface {
 	// PreviewRemoveLocalUser Preview removing a local user and its files from machines
 	// (POST /local-users/{username}/remove)
 	PreviewRemoveLocalUser(ctx context.Context, request PreviewRemoveLocalUserRequestObject) (PreviewRemoveLocalUserResponseObject, error)
+	// PreviewApplyUpdates Preview applying updates on machines
+	// (POST /machine-updates)
+	PreviewApplyUpdates(ctx context.Context, request PreviewApplyUpdatesRequestObject) (PreviewApplyUpdatesResponseObject, error)
 	// ListMachines The machines
 	// (GET /machines)
 	ListMachines(ctx context.Context, request ListMachinesRequestObject) (ListMachinesResponseObject, error)
@@ -6308,6 +6560,9 @@ type StrictServerInterface interface {
 	// PreviewRemoveOwnKey Preview removing a key from one's profile
 	// (POST /profile/keys/remove)
 	PreviewRemoveOwnKey(ctx context.Context, request PreviewRemoveOwnKeyRequestObject) (PreviewRemoveOwnKeyResponseObject, error)
+	// PreviewRestart Preview restarting machines, one at a time
+	// (POST /restart)
+	PreviewRestart(ctx context.Context, request PreviewRestartRequestObject) (PreviewRestartResponseObject, error)
 	// SignOut Sign out
 	// (DELETE /session)
 	SignOut(ctx context.Context, request SignOutRequestObject) (SignOutResponseObject, error)
@@ -6937,6 +7192,37 @@ func (sh *strictHandler) PreviewRemoveLocalUser(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewRemoveLocalUserResponseObject); ok {
 		if err := validResponse.VisitPreviewRemoveLocalUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewApplyUpdates operation middleware
+func (sh *strictHandler) PreviewApplyUpdates(w http.ResponseWriter, r *http.Request) {
+	var request PreviewApplyUpdatesRequestObject
+
+	var body PreviewApplyUpdatesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewApplyUpdates(ctx, request.(PreviewApplyUpdatesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewApplyUpdates")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewApplyUpdatesResponseObject); ok {
+		if err := validResponse.VisitPreviewApplyUpdatesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -7602,6 +7888,37 @@ func (sh *strictHandler) PreviewRemoveOwnKey(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewRemoveOwnKeyResponseObject); ok {
 		if err := validResponse.VisitPreviewRemoveOwnKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRestart operation middleware
+func (sh *strictHandler) PreviewRestart(w http.ResponseWriter, r *http.Request) {
+	var request PreviewRestartRequestObject
+
+	var body PreviewRestartJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRestart(ctx, request.(PreviewRestartRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRestart")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRestartResponseObject); ok {
+		if err := validResponse.VisitPreviewRestartResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
