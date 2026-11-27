@@ -88,6 +88,7 @@ const (
 	EntryKindMachineLost     EntryKind = "machine lost"
 	EntryKindMachineRegained EntryKind = "machine regained"
 	EntryKindOutsideChange   EntryKind = "outside change"
+	EntryKindPlanEdit        EntryKind = "plan edit"
 	EntryKindRecovery        EntryKind = "recovery"
 	EntryKindRun             EntryKind = "run"
 	EntryKindSelfApproval    EntryKind = "self-approval"
@@ -120,6 +121,8 @@ func (e EntryKind) Valid() bool {
 		return true
 	case EntryKindOutsideChange:
 		return true
+	case EntryKindPlanEdit:
+		return true
 	case EntryKindRecovery:
 		return true
 	case EntryKindRun:
@@ -145,6 +148,7 @@ const (
 	EventKindChange  EventKind = "change"
 	EventKindFlag    EventKind = "flag"
 	EventKindMachine EventKind = "machine"
+	EventKindPlan    EventKind = "plan"
 	EventKindUpdate  EventKind = "update"
 )
 
@@ -158,6 +162,8 @@ func (e EventKind) Valid() bool {
 	case EventKindFlag:
 		return true
 	case EventKindMachine:
+		return true
+	case EventKindPlan:
 		return true
 	case EventKindUpdate:
 		return true
@@ -528,6 +534,12 @@ type AccountRole string
 // AccountState Pending until its person sets it up from a setup code.
 type AccountState string
 
+// AddressPlan defines model for AddressPlan.
+type AddressPlan struct {
+	Subnets []PlanSubnet `json:"subnets"`
+	Vlans   []Vlan       `json:"vlans"`
+}
+
 // ApplyUpdate defines model for ApplyUpdate.
 type ApplyUpdate struct {
 	// Version The version to apply, as the state of updates showed it.
@@ -563,6 +575,19 @@ type ApprovalRequest struct {
 
 	// Reason Needed when the change is the approver's own.
 	Reason *string `json:"reason,omitempty"`
+}
+
+// Assignment defines model for Assignment.
+type Assignment struct {
+	Address   string `json:"address"`
+	Device    string `json:"device"`
+	HostName  string `json:"hostName"`
+	Id        int64  `json:"id"`
+	Interface string `json:"interface"`
+
+	// Machine The machine's id; zero for a device.
+	Machine int64  `json:"machine"`
+	Note    string `json:"note"`
 }
 
 // Backup defines model for Backup.
@@ -679,6 +704,11 @@ type Destination struct {
 // EmergencyKeys defines model for EmergencyKeys.
 type EmergencyKeys struct {
 	Keys []string `json:"keys"`
+}
+
+// Entered defines model for Entered.
+type Entered struct {
+	Id int64 `json:"id"`
 }
 
 // Entry defines model for Entry.
@@ -847,6 +877,19 @@ type NewAccount struct {
 // NewAccountRole defines model for NewAccount.Role.
 type NewAccountRole string
 
+// NewAssignment defines model for NewAssignment.
+type NewAssignment struct {
+	Address string `json:"address"`
+
+	// Device The device's name, for an address of something Lanvoy does not manage.
+	Device    string `json:"device"`
+	Interface string `json:"interface"`
+
+	// Machine The machine's id, with its interface; zero for a device.
+	Machine int64  `json:"machine"`
+	Note    string `json:"note"`
+}
+
 // NewCertificate defines model for NewCertificate.
 type NewCertificate struct {
 	// Certificate The certificate, then its intermediates, in PEM.
@@ -894,6 +937,13 @@ type NewLocalUser struct {
 	Name     string   `json:"name"`
 }
 
+// NewReservedRange defines model for NewReservedRange.
+type NewReservedRange struct {
+	First   string `json:"first"`
+	Last    string `json:"last"`
+	Purpose string `json:"purpose"`
+}
+
 // NewScope defines model for NewScope.
 type NewScope struct {
 	Level   NewScopeLevel `json:"level"`
@@ -902,6 +952,12 @@ type NewScope struct {
 
 // NewScopeLevel defines model for NewScope.Level.
 type NewScopeLevel string
+
+// NewVlan defines model for NewVlan.
+type NewVlan struct {
+	Name   string `json:"name"`
+	VlanId int    `json:"vlanId"`
+}
 
 // Notice A recovery at the Lanvoy machine's console, with the recovery key:
 // an admin's access restored, or a new admin created.
@@ -947,6 +1003,25 @@ type PendingUpdate struct {
 type Person struct {
 	Id   int64  `json:"id"`
 	Name string `json:"name"`
+}
+
+// PlanSubnet defines model for PlanSubnet.
+type PlanSubnet struct {
+	Assignments []Assignment `json:"assignments"`
+	DnsServers  []string     `json:"dnsServers"`
+
+	// Gateway Empty when it has none.
+	Gateway string `json:"gateway"`
+	Id      int64  `json:"id"`
+
+	// Network Example: 10.20.0.0/24
+	Network string `json:"network"`
+
+	// NextFree The next address Lanvoy would hand out; empty when the subnet is full.
+	NextFree string          `json:"nextFree"`
+	Purpose  string          `json:"purpose"`
+	Reserved []ReservedRange `json:"reserved"`
+	Vlan     *Vlan           `json:"vlan,omitempty"`
 }
 
 // PlannedStep defines model for PlannedStep.
@@ -1000,6 +1075,14 @@ type Report struct {
 
 // ReportState defines model for Report.State.
 type ReportState string
+
+// ReservedRange defines model for ReservedRange.
+type ReservedRange struct {
+	First   string `json:"first"`
+	Id      int64  `json:"id"`
+	Last    string `json:"last"`
+	Purpose string `json:"purpose"`
+}
 
 // RestartRequest defines model for RestartRequest.
 type RestartRequest struct {
@@ -1124,6 +1207,21 @@ type StepReport struct {
 // StepReportResult defines model for StepReport.Result.
 type StepReportResult string
 
+// SubnetFields defines model for SubnetFields.
+type SubnetFields struct {
+	DnsServers []string `json:"dnsServers"`
+
+	// Gateway Empty for none.
+	Gateway string `json:"gateway"`
+
+	// Network The range, such as 10.20.0.0/24; ignored when editing, since a subnet's range stays.
+	Network string `json:"network"`
+	Purpose string `json:"purpose"`
+
+	// Vlan The plan's VLAN, by its id; zero for none.
+	Vlan int64 `json:"vlan"`
+}
+
 // TerminalCheck defines model for TerminalCheck.
 type TerminalCheck struct {
 	Reason string             `json:"reason"`
@@ -1200,6 +1298,18 @@ type Updates struct {
 
 // UpdatesKind What the newest version is, when it is newer than the one installed.
 type UpdatesKind string
+
+// Vlan defines model for Vlan.
+type Vlan struct {
+	Id     int64  `json:"id"`
+	Name   string `json:"name"`
+	VlanId int    `json:"vlanId"`
+}
+
+// VlanName defines model for VlanName.
+type VlanName struct {
+	Name string `json:"name"`
+}
 
 // ChangeID defines model for ChangeID.
 type ChangeID = int64
@@ -1310,6 +1420,24 @@ type PreviewSetRoleJSONRequestBody = RoleChoice
 
 // PreviewGiveScopeJSONRequestBody defines body for PreviewGiveScope for application/json ContentType.
 type PreviewGiveScopeJSONRequestBody = NewScope
+
+// AssignAddressJSONRequestBody defines body for AssignAddress for application/json ContentType.
+type AssignAddressJSONRequestBody = NewAssignment
+
+// AddSubnetJSONRequestBody defines body for AddSubnet for application/json ContentType.
+type AddSubnetJSONRequestBody = SubnetFields
+
+// EditSubnetJSONRequestBody defines body for EditSubnet for application/json ContentType.
+type EditSubnetJSONRequestBody = SubnetFields
+
+// ReserveRangeJSONRequestBody defines body for ReserveRange for application/json ContentType.
+type ReserveRangeJSONRequestBody = NewReservedRange
+
+// AddVlanJSONRequestBody defines body for AddVlan for application/json ContentType.
+type AddVlanJSONRequestBody = NewVlan
+
+// RenameVlanJSONRequestBody defines body for RenameVlan for application/json ContentType.
+type RenameVlanJSONRequestBody = VlanName
 
 // PreviewAddOwnKeyJSONRequestBody defines body for PreviewAddOwnKey for application/json ContentType.
 type PreviewAddOwnKeyJSONRequestBody = NewKey
@@ -1463,6 +1591,39 @@ type ServerInterface interface {
 	// IssueSetupCode Make a setup code for an account not yet set up
 	// (POST /people/{person}/setup-code)
 	IssueSetupCode(w http.ResponseWriter, r *http.Request, person PersonID)
+	// GetPlan The address plan
+	// (GET /plan)
+	GetPlan(w http.ResponseWriter, r *http.Request)
+	// AssignAddress Assign an address to a machine's interface, or to a device
+	// (POST /plan/assignments)
+	AssignAddress(w http.ResponseWriter, r *http.Request)
+	// UnassignAddress Remove an assignment
+	// (DELETE /plan/assignments/{assignment})
+	UnassignAddress(w http.ResponseWriter, r *http.Request, assignment int64)
+	// RemoveReservedRange Remove a reserved range
+	// (DELETE /plan/reserved/{range})
+	RemoveReservedRange(w http.ResponseWriter, r *http.Request, pRange int64)
+	// AddSubnet Add a subnet to the plan
+	// (POST /plan/subnets)
+	AddSubnet(w http.ResponseWriter, r *http.Request)
+	// RemoveSubnet Remove a subnet that holds no assignments, with its reserved ranges
+	// (DELETE /plan/subnets/{subnet})
+	RemoveSubnet(w http.ResponseWriter, r *http.Request, subnet int64)
+	// EditSubnet Edit a subnet's VLAN, gateway, DNS servers and purpose
+	// (PATCH /plan/subnets/{subnet})
+	EditSubnet(w http.ResponseWriter, r *http.Request, subnet int64)
+	// ReserveRange Reserve a range of a subnet, which Lanvoy never hands out
+	// (POST /plan/subnets/{subnet}/reserved)
+	ReserveRange(w http.ResponseWriter, r *http.Request, subnet int64)
+	// AddVlan Add a VLAN to the plan
+	// (POST /plan/vlans)
+	AddVlan(w http.ResponseWriter, r *http.Request)
+	// RemoveVlan Remove a VLAN no subnet is on
+	// (DELETE /plan/vlans/{vlan})
+	RemoveVlan(w http.ResponseWriter, r *http.Request, vlan int64)
+	// RenameVlan Rename a VLAN
+	// (PATCH /plan/vlans/{vlan})
+	RenameVlan(w http.ResponseWriter, r *http.Request, vlan int64)
 	// ListOwnKeys The SSH keys in one's profile
 	// (GET /profile/keys)
 	ListOwnKeys(w http.ResponseWriter, r *http.Request)
@@ -2438,6 +2599,244 @@ func (siw *ServerInterfaceWrapper) IssueSetupCode(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// GetPlan operation middleware
+func (siw *ServerInterfaceWrapper) GetPlan(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPlan(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AssignAddress operation middleware
+func (siw *ServerInterfaceWrapper) AssignAddress(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AssignAddress(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnassignAddress operation middleware
+func (siw *ServerInterfaceWrapper) UnassignAddress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "assignment" -------------
+	var assignment int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "assignment", r.PathValue("assignment"), &assignment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "assignment", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnassignAddress(w, r, assignment)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveReservedRange operation middleware
+func (siw *ServerInterfaceWrapper) RemoveReservedRange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "range" -------------
+	var pRange int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "range", r.PathValue("range"), &pRange, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "range", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveReservedRange(w, r, pRange)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddSubnet operation middleware
+func (siw *ServerInterfaceWrapper) AddSubnet(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddSubnet(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveSubnet operation middleware
+func (siw *ServerInterfaceWrapper) RemoveSubnet(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "subnet" -------------
+	var subnet int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subnet", r.PathValue("subnet"), &subnet, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subnet", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveSubnet(w, r, subnet)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EditSubnet operation middleware
+func (siw *ServerInterfaceWrapper) EditSubnet(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "subnet" -------------
+	var subnet int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subnet", r.PathValue("subnet"), &subnet, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subnet", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EditSubnet(w, r, subnet)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReserveRange operation middleware
+func (siw *ServerInterfaceWrapper) ReserveRange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "subnet" -------------
+	var subnet int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subnet", r.PathValue("subnet"), &subnet, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subnet", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReserveRange(w, r, subnet)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddVlan operation middleware
+func (siw *ServerInterfaceWrapper) AddVlan(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddVlan(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveVlan operation middleware
+func (siw *ServerInterfaceWrapper) RemoveVlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "vlan" -------------
+	var vlan int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "vlan", r.PathValue("vlan"), &vlan, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vlan", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveVlan(w, r, vlan)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenameVlan operation middleware
+func (siw *ServerInterfaceWrapper) RenameVlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "vlan" -------------
+	var vlan int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "vlan", r.PathValue("vlan"), &vlan, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vlan", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenameVlan(w, r, vlan)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListOwnKeys operation middleware
 func (siw *ServerInterfaceWrapper) ListOwnKeys(w http.ResponseWriter, r *http.Request) {
 
@@ -2806,6 +3205,17 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/packages/remove", wrapper.PreviewRemovePackages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machine-updates", wrapper.PreviewApplyUpdates)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/restart", wrapper.PreviewRestart)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/plan", wrapper.GetPlan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/plan/vlans", wrapper.AddVlan)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/plan/vlans/{vlan}", wrapper.RemoveVlan)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/plan/vlans/{vlan}", wrapper.RenameVlan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/plan/subnets", wrapper.AddSubnet)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/plan/subnets/{subnet}", wrapper.RemoveSubnet)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/plan/subnets/{subnet}", wrapper.EditSubnet)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/plan/subnets/{subnet}/reserved", wrapper.ReserveRange)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/plan/reserved/{range}", wrapper.RemoveReservedRange)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/plan/assignments", wrapper.AssignAddress)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/plan/assignments/{assignment}", wrapper.UnassignAddress)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
@@ -5502,6 +5912,662 @@ func (response IssueSetupCode409JSONResponse) VisitIssueSetupCodeResponse(w http
 	return err
 }
 
+type GetPlanRequestObject struct {
+}
+
+type GetPlanResponseObject interface {
+	VisitGetPlanResponse(w http.ResponseWriter) error
+}
+
+type GetPlan200JSONResponse AddressPlan
+
+func (response GetPlan200JSONResponse) VisitGetPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPlan401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetPlan401JSONResponse) VisitGetPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AssignAddressRequestObject struct {
+	Body *AssignAddressJSONRequestBody
+}
+
+type AssignAddressResponseObject interface {
+	VisitAssignAddressResponse(w http.ResponseWriter) error
+}
+
+type AssignAddress201JSONResponse Entered
+
+func (response AssignAddress201JSONResponse) VisitAssignAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AssignAddress400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AssignAddress400JSONResponse) VisitAssignAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AssignAddress401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AssignAddress401JSONResponse) VisitAssignAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AssignAddress422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response AssignAddress422JSONResponse) VisitAssignAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnassignAddressRequestObject struct {
+	Assignment int64 `json:"assignment"`
+}
+
+type UnassignAddressResponseObject interface {
+	VisitUnassignAddressResponse(w http.ResponseWriter) error
+}
+
+type UnassignAddress204Response struct {
+}
+
+func (response UnassignAddress204Response) VisitUnassignAddressResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UnassignAddress401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UnassignAddress401JSONResponse) VisitUnassignAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnassignAddress404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UnassignAddress404JSONResponse) VisitUnassignAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveReservedRangeRequestObject struct {
+	Range int64 `json:"range"`
+}
+
+type RemoveReservedRangeResponseObject interface {
+	VisitRemoveReservedRangeResponse(w http.ResponseWriter) error
+}
+
+type RemoveReservedRange204Response struct {
+}
+
+func (response RemoveReservedRange204Response) VisitRemoveReservedRangeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveReservedRange401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveReservedRange401JSONResponse) VisitRemoveReservedRangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveReservedRange404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveReservedRange404JSONResponse) VisitRemoveReservedRangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddSubnetRequestObject struct {
+	Body *AddSubnetJSONRequestBody
+}
+
+type AddSubnetResponseObject interface {
+	VisitAddSubnetResponse(w http.ResponseWriter) error
+}
+
+type AddSubnet201JSONResponse Entered
+
+func (response AddSubnet201JSONResponse) VisitAddSubnetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddSubnet400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AddSubnet400JSONResponse) VisitAddSubnetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddSubnet401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AddSubnet401JSONResponse) VisitAddSubnetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddSubnet422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response AddSubnet422JSONResponse) VisitAddSubnetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveSubnetRequestObject struct {
+	Subnet int64 `json:"subnet"`
+}
+
+type RemoveSubnetResponseObject interface {
+	VisitRemoveSubnetResponse(w http.ResponseWriter) error
+}
+
+type RemoveSubnet204Response struct {
+}
+
+func (response RemoveSubnet204Response) VisitRemoveSubnetResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveSubnet401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveSubnet401JSONResponse) VisitRemoveSubnetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveSubnet404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveSubnet404JSONResponse) VisitRemoveSubnetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveSubnet409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveSubnet409JSONResponse) VisitRemoveSubnetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditSubnetRequestObject struct {
+	Subnet int64 `json:"subnet"`
+	Body   *EditSubnetJSONRequestBody
+}
+
+type EditSubnetResponseObject interface {
+	VisitEditSubnetResponse(w http.ResponseWriter) error
+}
+
+type EditSubnet204Response struct {
+}
+
+func (response EditSubnet204Response) VisitEditSubnetResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type EditSubnet400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response EditSubnet400JSONResponse) VisitEditSubnetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditSubnet401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response EditSubnet401JSONResponse) VisitEditSubnetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditSubnet404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response EditSubnet404JSONResponse) VisitEditSubnetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditSubnet422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response EditSubnet422JSONResponse) VisitEditSubnetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReserveRangeRequestObject struct {
+	Subnet int64 `json:"subnet"`
+	Body   *ReserveRangeJSONRequestBody
+}
+
+type ReserveRangeResponseObject interface {
+	VisitReserveRangeResponse(w http.ResponseWriter) error
+}
+
+type ReserveRange201JSONResponse Entered
+
+func (response ReserveRange201JSONResponse) VisitReserveRangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReserveRange400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ReserveRange400JSONResponse) VisitReserveRangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReserveRange401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ReserveRange401JSONResponse) VisitReserveRangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReserveRange404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ReserveRange404JSONResponse) VisitReserveRangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReserveRange422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response ReserveRange422JSONResponse) VisitReserveRangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddVlanRequestObject struct {
+	Body *AddVlanJSONRequestBody
+}
+
+type AddVlanResponseObject interface {
+	VisitAddVlanResponse(w http.ResponseWriter) error
+}
+
+type AddVlan201JSONResponse Entered
+
+func (response AddVlan201JSONResponse) VisitAddVlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddVlan400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AddVlan400JSONResponse) VisitAddVlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddVlan401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AddVlan401JSONResponse) VisitAddVlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddVlan422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response AddVlan422JSONResponse) VisitAddVlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveVlanRequestObject struct {
+	Vlan int64 `json:"vlan"`
+}
+
+type RemoveVlanResponseObject interface {
+	VisitRemoveVlanResponse(w http.ResponseWriter) error
+}
+
+type RemoveVlan204Response struct {
+}
+
+func (response RemoveVlan204Response) VisitRemoveVlanResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveVlan401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveVlan401JSONResponse) VisitRemoveVlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveVlan404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveVlan404JSONResponse) VisitRemoveVlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveVlan409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveVlan409JSONResponse) VisitRemoveVlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameVlanRequestObject struct {
+	Vlan int64 `json:"vlan"`
+	Body *RenameVlanJSONRequestBody
+}
+
+type RenameVlanResponseObject interface {
+	VisitRenameVlanResponse(w http.ResponseWriter) error
+}
+
+type RenameVlan204Response struct {
+}
+
+func (response RenameVlan204Response) VisitRenameVlanResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RenameVlan400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RenameVlan400JSONResponse) VisitRenameVlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameVlan401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RenameVlan401JSONResponse) VisitRenameVlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameVlan404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RenameVlan404JSONResponse) VisitRenameVlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameVlan422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response RenameVlan422JSONResponse) VisitRenameVlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListOwnKeysRequestObject struct {
 }
 
@@ -6551,6 +7617,39 @@ type StrictServerInterface interface {
 	// IssueSetupCode Make a setup code for an account not yet set up
 	// (POST /people/{person}/setup-code)
 	IssueSetupCode(ctx context.Context, request IssueSetupCodeRequestObject) (IssueSetupCodeResponseObject, error)
+	// GetPlan The address plan
+	// (GET /plan)
+	GetPlan(ctx context.Context, request GetPlanRequestObject) (GetPlanResponseObject, error)
+	// AssignAddress Assign an address to a machine's interface, or to a device
+	// (POST /plan/assignments)
+	AssignAddress(ctx context.Context, request AssignAddressRequestObject) (AssignAddressResponseObject, error)
+	// UnassignAddress Remove an assignment
+	// (DELETE /plan/assignments/{assignment})
+	UnassignAddress(ctx context.Context, request UnassignAddressRequestObject) (UnassignAddressResponseObject, error)
+	// RemoveReservedRange Remove a reserved range
+	// (DELETE /plan/reserved/{range})
+	RemoveReservedRange(ctx context.Context, request RemoveReservedRangeRequestObject) (RemoveReservedRangeResponseObject, error)
+	// AddSubnet Add a subnet to the plan
+	// (POST /plan/subnets)
+	AddSubnet(ctx context.Context, request AddSubnetRequestObject) (AddSubnetResponseObject, error)
+	// RemoveSubnet Remove a subnet that holds no assignments, with its reserved ranges
+	// (DELETE /plan/subnets/{subnet})
+	RemoveSubnet(ctx context.Context, request RemoveSubnetRequestObject) (RemoveSubnetResponseObject, error)
+	// EditSubnet Edit a subnet's VLAN, gateway, DNS servers and purpose
+	// (PATCH /plan/subnets/{subnet})
+	EditSubnet(ctx context.Context, request EditSubnetRequestObject) (EditSubnetResponseObject, error)
+	// ReserveRange Reserve a range of a subnet, which Lanvoy never hands out
+	// (POST /plan/subnets/{subnet}/reserved)
+	ReserveRange(ctx context.Context, request ReserveRangeRequestObject) (ReserveRangeResponseObject, error)
+	// AddVlan Add a VLAN to the plan
+	// (POST /plan/vlans)
+	AddVlan(ctx context.Context, request AddVlanRequestObject) (AddVlanResponseObject, error)
+	// RemoveVlan Remove a VLAN no subnet is on
+	// (DELETE /plan/vlans/{vlan})
+	RemoveVlan(ctx context.Context, request RemoveVlanRequestObject) (RemoveVlanResponseObject, error)
+	// RenameVlan Rename a VLAN
+	// (PATCH /plan/vlans/{vlan})
+	RenameVlan(ctx context.Context, request RenameVlanRequestObject) (RenameVlanResponseObject, error)
 	// ListOwnKeys The SSH keys in one's profile
 	// (GET /profile/keys)
 	ListOwnKeys(ctx context.Context, request ListOwnKeysRequestObject) (ListOwnKeysResponseObject, error)
@@ -7802,6 +8901,326 @@ func (sh *strictHandler) IssueSetupCode(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(IssueSetupCodeResponseObject); ok {
 		if err := validResponse.VisitIssueSetupCodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPlan operation middleware
+func (sh *strictHandler) GetPlan(w http.ResponseWriter, r *http.Request) {
+	var request GetPlanRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetPlan(ctx, request.(GetPlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPlanResponseObject); ok {
+		if err := validResponse.VisitGetPlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AssignAddress operation middleware
+func (sh *strictHandler) AssignAddress(w http.ResponseWriter, r *http.Request) {
+	var request AssignAddressRequestObject
+
+	var body AssignAddressJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AssignAddress(ctx, request.(AssignAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AssignAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AssignAddressResponseObject); ok {
+		if err := validResponse.VisitAssignAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UnassignAddress operation middleware
+func (sh *strictHandler) UnassignAddress(w http.ResponseWriter, r *http.Request, assignment int64) {
+	var request UnassignAddressRequestObject
+
+	request.Assignment = assignment
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UnassignAddress(ctx, request.(UnassignAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UnassignAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UnassignAddressResponseObject); ok {
+		if err := validResponse.VisitUnassignAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveReservedRange operation middleware
+func (sh *strictHandler) RemoveReservedRange(w http.ResponseWriter, r *http.Request, pRange int64) {
+	var request RemoveReservedRangeRequestObject
+
+	request.Range = pRange
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveReservedRange(ctx, request.(RemoveReservedRangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveReservedRange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveReservedRangeResponseObject); ok {
+		if err := validResponse.VisitRemoveReservedRangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddSubnet operation middleware
+func (sh *strictHandler) AddSubnet(w http.ResponseWriter, r *http.Request) {
+	var request AddSubnetRequestObject
+
+	var body AddSubnetJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddSubnet(ctx, request.(AddSubnetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddSubnet")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddSubnetResponseObject); ok {
+		if err := validResponse.VisitAddSubnetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveSubnet operation middleware
+func (sh *strictHandler) RemoveSubnet(w http.ResponseWriter, r *http.Request, subnet int64) {
+	var request RemoveSubnetRequestObject
+
+	request.Subnet = subnet
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveSubnet(ctx, request.(RemoveSubnetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveSubnet")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveSubnetResponseObject); ok {
+		if err := validResponse.VisitRemoveSubnetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EditSubnet operation middleware
+func (sh *strictHandler) EditSubnet(w http.ResponseWriter, r *http.Request, subnet int64) {
+	var request EditSubnetRequestObject
+
+	request.Subnet = subnet
+
+	var body EditSubnetJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.EditSubnet(ctx, request.(EditSubnetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EditSubnet")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EditSubnetResponseObject); ok {
+		if err := validResponse.VisitEditSubnetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReserveRange operation middleware
+func (sh *strictHandler) ReserveRange(w http.ResponseWriter, r *http.Request, subnet int64) {
+	var request ReserveRangeRequestObject
+
+	request.Subnet = subnet
+
+	var body ReserveRangeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ReserveRange(ctx, request.(ReserveRangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReserveRange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReserveRangeResponseObject); ok {
+		if err := validResponse.VisitReserveRangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddVlan operation middleware
+func (sh *strictHandler) AddVlan(w http.ResponseWriter, r *http.Request) {
+	var request AddVlanRequestObject
+
+	var body AddVlanJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddVlan(ctx, request.(AddVlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddVlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddVlanResponseObject); ok {
+		if err := validResponse.VisitAddVlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveVlan operation middleware
+func (sh *strictHandler) RemoveVlan(w http.ResponseWriter, r *http.Request, vlan int64) {
+	var request RemoveVlanRequestObject
+
+	request.Vlan = vlan
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveVlan(ctx, request.(RemoveVlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveVlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveVlanResponseObject); ok {
+		if err := validResponse.VisitRemoveVlanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RenameVlan operation middleware
+func (sh *strictHandler) RenameVlan(w http.ResponseWriter, r *http.Request, vlan int64) {
+	var request RenameVlanRequestObject
+
+	request.Vlan = vlan
+
+	var body RenameVlanJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RenameVlan(ctx, request.(RenameVlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RenameVlan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RenameVlanResponseObject); ok {
+		if err := validResponse.VisitRenameVlanResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

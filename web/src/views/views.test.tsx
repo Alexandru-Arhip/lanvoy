@@ -1105,3 +1105,119 @@ describe("machine updates", () => {
     });
   });
 });
+
+describe("the address plan", () => {
+  const plan = {
+    vlans: [{ id: 1, vlanId: 150, name: "Lab" }],
+    subnets: [
+      {
+        id: 4,
+        network: "192.168.150.0/24",
+        vlan: { id: 1, vlanId: 150, name: "Lab" },
+        gateway: "192.168.150.1",
+        dnsServers: ["192.168.150.1"],
+        purpose: "The lab",
+        reserved: [
+          {
+            id: 7,
+            first: "192.168.150.100",
+            last: "192.168.150.199",
+            purpose: "DHCP",
+          },
+        ],
+        assignments: [
+          {
+            id: 9,
+            address: "192.168.150.11",
+            machine: 3,
+            hostName: "lab-1",
+            interface: "eth0",
+            device: "",
+            note: "",
+          },
+        ],
+        nextFree: "192.168.150.2",
+      },
+    ],
+  };
+
+  test("an address goes to a device, the next free one by default", async () => {
+    const requests = renderApp("/plan", [
+      session,
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      {
+        method: "GET",
+        path: "/machines",
+        status: 200,
+        body: [{ id: 3, hostName: "lab-1" }],
+      },
+      {
+        method: "POST",
+        path: "/plan/assignments",
+        status: 201,
+        body: { id: 10 },
+      },
+      {
+        method: "DELETE",
+        path: "/plan/subnets/4",
+        status: 409,
+        body: {
+          message:
+            "it is in use: 192.168.150.0/24 holds 1 assignments; move them first",
+        },
+      },
+    ]);
+    const subnet = await screen.findByTestId("subnet-192.168.150.0/24");
+    expect(subnet.textContent).toContain(
+      "VLAN 150; gateway 192.168.150.1; DNS 192.168.150.1; The lab",
+    );
+    expect(subnet.textContent).toContain("192.168.150.11: lab-1 eth0");
+    expect(screen.getByTestId("next-free").textContent).toBe(
+      "Next free address: 192.168.150.2",
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Device" }), {
+      target: { value: "Office printer" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Assign the address" }));
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/plan/assignments")?.body,
+      ).toEqual({
+        address: "192.168.150.2",
+        machine: 0,
+        interface: "",
+        device: "Office printer",
+        note: "",
+      });
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove 192.168.150.0/24" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "move them first",
+    );
+  });
+
+  test("a machine's page lists the addresses the plan assigns it", async () => {
+    renderApp("/machines/3", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/3",
+        status: 200,
+        body: {
+          id: 3,
+          hostName: "lab-1",
+          state: "adopted",
+          products: [],
+          localUsers: [],
+        },
+      },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      { method: "GET", path: "/history", status: 200, body: [] },
+    ]);
+    expect((await screen.findByTestId("assignments")).textContent).toBe(
+      "192.168.150.11 on eth0",
+    );
+  });
+});

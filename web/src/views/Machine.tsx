@@ -31,6 +31,7 @@ export function Machine() {
   const restart = $api.useMutation("post", "/restart", {
     onSuccess: toChange,
   });
+  const plan = $api.useQuery("get", "/plan");
   const [zone, setZone] = useState("");
   const [name, setName] = useState("");
 
@@ -167,6 +168,24 @@ export function Machine() {
           </tbody>
         </table>
       )}
+
+      <h2>Addresses in the plan</h2>
+      {(() => {
+        const mine = (plan.data?.subnets ?? []).flatMap((s) =>
+          s.assignments.filter((a) => a.machine === id),
+        );
+        return mine.length === 0 ? (
+          <p>The address plan assigns it no address.</p>
+        ) : (
+          <ul data-testid="assignments">
+            {mine.map((a) => (
+              <li key={a.id}>
+                {a.address} on {a.interface}
+              </li>
+            ))}
+          </ul>
+        );
+      })()}
 
       <h2>Updates</h2>
       {m.updates ? (

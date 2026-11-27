@@ -25,6 +25,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 	terminals "github.com/Alexandru-Arhip/lanvoy/internal/terminal"
@@ -88,6 +89,8 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	term := terminals.New(pool, box, mach, acc)
 	mach.UseTerminalAuthority(term.AuthorityKey)
 	acc.OnAccessLost(term.CloseFor)
+	addresses := plan.New(pool)
+	addresses.OnChange(func() { broker.Publish(events.Event{Kind: events.Plan}) })
 	fl.OnChange(func() { broker.Publish(events.Event{Kind: events.Flag}) })
 	backup := backups.New(pool, box, fl, backups.Options{Dump: pgDump(url), Settings: settingsFile, Version: version})
 	backup.OnChange(func() { broker.Publish(events.Event{Kind: events.Backup}) })
@@ -119,7 +122,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	background, stop := context.WithCancel(context.WithoutCancel(ctx))
 	defer stop()
 	apiServer := api.New(api.Options{
-		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term,
+		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term, Plan: addresses,
 		Engine: engine, Events: broker, Background: background,
 	})
 	routes := http.NewServeMux()

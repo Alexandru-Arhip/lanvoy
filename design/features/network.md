@@ -12,14 +12,15 @@ Keeps the address plan, flags addresses outside it, and configures the network o
 
 The address plan is intent, entered by engineers; the addresses in use are observed. Keeping the two apart is what lets Lanvoy spot the difference.
 
-| Part           | Holds                                                                                                                        |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| VLAN           | An ID and a name                                                                                                             |
-| Subnet         | A range, such as 10.20.0.0/24, its VLAN if it has one, its gateway, the company's DNS servers and its purpose                |
-| Reserved range | Addresses in a subnet that Lanvoy never hands out, such as the company's DHCP pool                                           |
-| Assignment     | An address tied to a machine's network interface, written by Lanvoy when it installs or creates something, or by an engineer |
+| Part           | Holds                                                                                                                                                                                                        |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| VLAN           | An ID and a name                                                                                                                                                                                             |
+| Subnet         | A range, such as 10.20.0.0/24, its VLAN if it has one, its gateway, the company's DNS servers and its purpose                                                                                                |
+| Reserved range | Addresses in a subnet that Lanvoy never hands out, such as the company's DHCP pool                                                                                                                           |
+| Assignment     | An address tied to a machine's network interface, written by Lanvoy when it installs or creates something, or by an engineer; or to a device Lanvoy does not manage, such as a printer, named by an engineer |
 
-- When Lanvoy needs an address, it offers the next free one in the chosen subnet, outside its reserved ranges.
+- When Lanvoy needs an address, it offers the next free one in the chosen subnet: neither its network, broadcast nor gateway address, outside its reserved ranges and assigned to nothing. An engineer's assignment follows the same rules, each address once.
+- Subnets never overlap, and a subnet's range stays as entered. A reserved range never covers an assignment.
 - When Lanvoy sees a subnet in use on the machines it manages, it suggests adding it to the plan; an engineer accepts each suggestion.
 
 ## Unknown addresses
@@ -55,7 +56,7 @@ Lanvoy checks DNS but does not write to it in the first version.
 | Remove a bridge, bond or VLAN interface    | Check nothing uses it, write the settings, apply them with the timer, confirm | Stops what uses it, such as virtual machines on a bridge                                                       |
 | Scan a subnet                              | Probe every address in it, where scanning is switched on                      | None                                                                                                           |
 
-Engineers edit the address plan directly, as entered facts, and every edit enters the history. A subnet or reserved range that holds assignments cannot be removed until they are moved.
+Engineers and admins alike edit the address plan directly, as entered facts, and every edit enters the history with who made it, and what it was and became. An edit changes the record, not a machine, so it needs no preview or approval, and scopes, which cover machines, do not limit it; the changes that use the plan, such as configuring a machine's network, keep their own. A subnet that holds assignments cannot be removed until they are moved, nor a VLAN a subnet is on.
 
 ## What Lanvoy reads
 
@@ -76,4 +77,3 @@ Engineers edit the address plan directly, as entered facts, and every edit enter
 - A machine that cannot be reached on its new settings reverts them; the step fails, and the report says so.
 - A machine that stays unreachable after reverting needs its console; the report says so, and the machine is shown as unreachable.
 - A missing DNS record does not fail the change; it is flagged until fixed.
-

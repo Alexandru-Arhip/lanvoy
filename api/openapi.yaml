@@ -567,6 +567,244 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /plan:
+    get:
+      operationId: getPlan
+      summary: The address plan
+      description: The VLANs, and each subnet with its reserved ranges, its assignments and the next free address.
+      responses:
+        "200":
+          description: The plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddressPlan"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /plan/vlans:
+    post:
+      operationId: addVlan
+      summary: Add a VLAN to the plan
+      description: Anyone with an active account edits the plan; each edit enters the history.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewVlan"
+      responses:
+        "201":
+          description: Entered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entered"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /plan/vlans/{vlan}:
+    parameters:
+      - name: vlan
+        in: path
+        required: true
+        description: The VLAN's id in the plan.
+        schema:
+          type: integer
+          format: int64
+    patch:
+      operationId: renameVlan
+      summary: Rename a VLAN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VlanName"
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+    delete:
+      operationId: removeVlan
+      summary: Remove a VLAN no subnet is on
+      responses:
+        "204":
+          description: Done.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /plan/subnets:
+    post:
+      operationId: addSubnet
+      summary: Add a subnet to the plan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubnetFields"
+      responses:
+        "201":
+          description: Entered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entered"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /plan/subnets/{subnet}:
+    parameters:
+      - name: subnet
+        in: path
+        required: true
+        description: The subnet's id in the plan.
+        schema:
+          type: integer
+          format: int64
+    patch:
+      operationId: editSubnet
+      summary: Edit a subnet's VLAN, gateway, DNS servers and purpose
+      description: Its range stays as entered.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubnetFields"
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+    delete:
+      operationId: removeSubnet
+      summary: Remove a subnet that holds no assignments, with its reserved ranges
+      responses:
+        "204":
+          description: Done.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /plan/subnets/{subnet}/reserved:
+    parameters:
+      - name: subnet
+        in: path
+        required: true
+        description: The subnet's id in the plan.
+        schema:
+          type: integer
+          format: int64
+    post:
+      operationId: reserveRange
+      summary: Reserve a range of a subnet, which Lanvoy never hands out
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewReservedRange"
+      responses:
+        "201":
+          description: Entered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entered"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /plan/reserved/{range}:
+    parameters:
+      - name: range
+        in: path
+        required: true
+        description: The reserved range's id.
+        schema:
+          type: integer
+          format: int64
+    delete:
+      operationId: removeReservedRange
+      summary: Remove a reserved range
+      responses:
+        "204":
+          description: Done.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /plan/assignments:
+    post:
+      operationId: assignAddress
+      summary: Assign an address to a machine's interface, or to a device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewAssignment"
+      responses:
+        "201":
+          description: Entered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entered"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /plan/assignments/{assignment}:
+    parameters:
+      - name: assignment
+        in: path
+        required: true
+        description: The assignment's id.
+        schema:
+          type: integer
+          format: int64
+    delete:
+      operationId: unassignAddress
+      summary: Remove an assignment
+      responses:
+        "204":
+          description: Done.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /flags:
     get:
       operationId: listFlags
@@ -1581,6 +1819,168 @@ components:
         credentials:
           type: string
           description: The handle of credentials kept for this.
+    Entered:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: integer
+          format: int64
+    AddressPlan:
+      type: object
+      required: [vlans, subnets]
+      properties:
+        vlans:
+          type: array
+          items:
+            $ref: "#/components/schemas/Vlan"
+        subnets:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanSubnet"
+    Vlan:
+      type: object
+      required: [id, vlanId, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+        vlanId:
+          type: integer
+        name:
+          type: string
+    NewVlan:
+      type: object
+      additionalProperties: false
+      required: [vlanId, name]
+      properties:
+        vlanId:
+          type: integer
+        name:
+          type: string
+    VlanName:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+    PlanSubnet:
+      type: object
+      required: [id, network, gateway, dnsServers, purpose, reserved, assignments, nextFree]
+      properties:
+        id:
+          type: integer
+          format: int64
+        network:
+          type: string
+          example: 10.20.0.0/24
+        vlan:
+          $ref: "#/components/schemas/Vlan"
+        gateway:
+          description: Empty when it has none.
+          type: string
+        dnsServers:
+          type: array
+          items:
+            type: string
+        purpose:
+          type: string
+        reserved:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReservedRange"
+        assignments:
+          type: array
+          items:
+            $ref: "#/components/schemas/Assignment"
+        nextFree:
+          description: The next address Lanvoy would hand out; empty when the subnet is full.
+          type: string
+    SubnetFields:
+      type: object
+      additionalProperties: false
+      required: [network, vlan, gateway, dnsServers, purpose]
+      properties:
+        network:
+          description: The range, such as 10.20.0.0/24; ignored when editing, since a subnet's range stays.
+          type: string
+        vlan:
+          description: The plan's VLAN, by its id; zero for none.
+          type: integer
+          format: int64
+        gateway:
+          description: Empty for none.
+          type: string
+        dnsServers:
+          type: array
+          items:
+            type: string
+        purpose:
+          type: string
+    ReservedRange:
+      type: object
+      required: [id, first, last, purpose]
+      properties:
+        id:
+          type: integer
+          format: int64
+        first:
+          type: string
+        last:
+          type: string
+        purpose:
+          type: string
+    NewReservedRange:
+      type: object
+      additionalProperties: false
+      required: [first, last, purpose]
+      properties:
+        first:
+          type: string
+        last:
+          type: string
+        purpose:
+          type: string
+    Assignment:
+      type: object
+      required: [id, address, machine, hostName, interface, device, note]
+      properties:
+        id:
+          type: integer
+          format: int64
+        address:
+          type: string
+        machine:
+          description: The machine's id; zero for a device.
+          type: integer
+          format: int64
+        hostName:
+          type: string
+        interface:
+          type: string
+        device:
+          type: string
+        note:
+          type: string
+    NewAssignment:
+      type: object
+      additionalProperties: false
+      required: [address, machine, interface, device, note]
+      properties:
+        address:
+          type: string
+        machine:
+          description: The machine's id, with its interface; zero for a device.
+          type: integer
+          format: int64
+        interface:
+          type: string
+        device:
+          description: The device's name, for an address of something Lanvoy does not manage.
+          type: string
+        note:
+          type: string
     ApplyUpdatesRequest:
       type: object
       additionalProperties: false
@@ -2244,7 +2644,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, plan edit]
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.
@@ -2270,7 +2670,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [machine, change, backup, flag, update]
+          enum: [machine, change, backup, flag, update, plan]
         id:
           type: integer
           format: int64

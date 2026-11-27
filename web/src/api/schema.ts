@@ -492,6 +492,185 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The address plan
+         * @description The VLANs, and each subnet with its reserved ranges, its assignments and the next free address.
+         */
+        get: operations["getPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plan/vlans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a VLAN to the plan
+         * @description Anyone with an active account edits the plan; each edit enters the history.
+         */
+        post: operations["addVlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plan/vlans/{vlan}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The VLAN's id in the plan. */
+                vlan: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a VLAN no subnet is on */
+        delete: operations["removeVlan"];
+        options?: never;
+        head?: never;
+        /** Rename a VLAN */
+        patch: operations["renameVlan"];
+        trace?: never;
+    };
+    "/plan/subnets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a subnet to the plan */
+        post: operations["addSubnet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plan/subnets/{subnet}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subnet's id in the plan. */
+                subnet: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a subnet that holds no assignments, with its reserved ranges */
+        delete: operations["removeSubnet"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit a subnet's VLAN, gateway, DNS servers and purpose
+         * @description Its range stays as entered.
+         */
+        patch: operations["editSubnet"];
+        trace?: never;
+    };
+    "/plan/subnets/{subnet}/reserved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subnet's id in the plan. */
+                subnet: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reserve a range of a subnet, which Lanvoy never hands out */
+        post: operations["reserveRange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plan/reserved/{range}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The reserved range's id. */
+                range: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a reserved range */
+        delete: operations["removeReservedRange"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plan/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Assign an address to a machine's interface, or to a device */
+        post: operations["assignAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plan/assignments/{assignment}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The assignment's id. */
+                assignment: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an assignment */
+        delete: operations["unassignAddress"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flags": {
         parameters: {
             query?: never;
@@ -1228,6 +1407,93 @@ export interface components {
             /** @description The handle of credentials kept for this. */
             credentials: string;
         };
+        Entered: {
+            /** Format: int64 */
+            id: number;
+        };
+        AddressPlan: {
+            vlans: components["schemas"]["Vlan"][];
+            subnets: components["schemas"]["PlanSubnet"][];
+        };
+        Vlan: {
+            /** Format: int64 */
+            id: number;
+            vlanId: number;
+            name: string;
+        };
+        NewVlan: {
+            vlanId: number;
+            name: string;
+        };
+        VlanName: {
+            name: string;
+        };
+        PlanSubnet: {
+            /** Format: int64 */
+            id: number;
+            /** @example 10.20.0.0/24 */
+            network: string;
+            vlan?: components["schemas"]["Vlan"];
+            /** @description Empty when it has none. */
+            gateway: string;
+            dnsServers: string[];
+            purpose: string;
+            reserved: components["schemas"]["ReservedRange"][];
+            assignments: components["schemas"]["Assignment"][];
+            /** @description The next address Lanvoy would hand out; empty when the subnet is full. */
+            nextFree: string;
+        };
+        SubnetFields: {
+            /** @description The range, such as 10.20.0.0/24; ignored when editing, since a subnet's range stays. */
+            network: string;
+            /**
+             * Format: int64
+             * @description The plan's VLAN, by its id; zero for none.
+             */
+            vlan: number;
+            /** @description Empty for none. */
+            gateway: string;
+            dnsServers: string[];
+            purpose: string;
+        };
+        ReservedRange: {
+            /** Format: int64 */
+            id: number;
+            first: string;
+            last: string;
+            purpose: string;
+        };
+        NewReservedRange: {
+            first: string;
+            last: string;
+            purpose: string;
+        };
+        Assignment: {
+            /** Format: int64 */
+            id: number;
+            address: string;
+            /**
+             * Format: int64
+             * @description The machine's id; zero for a device.
+             */
+            machine: number;
+            hostName: string;
+            interface: string;
+            device: string;
+            note: string;
+        };
+        NewAssignment: {
+            address: string;
+            /**
+             * Format: int64
+             * @description The machine's id, with its interface; zero for a device.
+             */
+            machine: number;
+            interface: string;
+            /** @description The device's name, for an address of something Lanvoy does not manage. */
+            device: string;
+            note: string;
+        };
         ApplyUpdatesRequest: {
             machines: number[];
             securityOnly: boolean;
@@ -1572,7 +1838,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "plan edit";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -1588,7 +1854,7 @@ export interface components {
         /** @description Something changed; fetch it again. */
         Event: {
             /** @enum {string} */
-            kind: "machine" | "change" | "backup" | "flag" | "update";
+            kind: "machine" | "change" | "backup" | "flag" | "update" | "plan";
             /** Format: int64 */
             id: number;
         };
@@ -2260,6 +2526,291 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    getPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddressPlan"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    addVlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewVlan"];
+            };
+        };
+        responses: {
+            /** @description Entered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entered"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    removeVlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The VLAN's id in the plan. */
+                vlan: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    renameVlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The VLAN's id in the plan. */
+                vlan: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VlanName"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    addSubnet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubnetFields"];
+            };
+        };
+        responses: {
+            /** @description Entered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entered"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    removeSubnet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subnet's id in the plan. */
+                subnet: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    editSubnet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subnet's id in the plan. */
+                subnet: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubnetFields"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    reserveRange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subnet's id in the plan. */
+                subnet: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReservedRange"];
+            };
+        };
+        responses: {
+            /** @description Entered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entered"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    removeReservedRange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The reserved range's id. */
+                range: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    assignAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAssignment"];
+            };
+        };
+        responses: {
+            /** @description Entered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entered"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    unassignAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The assignment's id. */
+                assignment: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     listFlags: {
