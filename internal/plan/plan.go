@@ -12,12 +12,15 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 )
 
 const (
@@ -73,6 +76,11 @@ type Subnet struct {
 	Purpose     string
 	Reserved    []Range
 	Assignments []Assignment
+	// Scanning is whether an admin switched scanning on.
+	Scanning bool
+	// Unknown are the addresses seen in use in it that the plan does not
+	// account for.
+	Unknown []Unknown
 	// NextFree is the next address Lanvoy would hand out; invalid when
 	// the subnet is full.
 	NextFree netip.Addr
@@ -82,6 +90,8 @@ type Subnet struct {
 type Plan struct {
 	VLANs   []VLAN
 	Subnets []Subnet
+	// Suggestions are ranges on managed machines the plan does not cover.
+	Suggestions []Suggestion
 }
 
 // SubnetInput is what an engineer enters of a subnet. Network is ignored
@@ -108,11 +118,14 @@ type AssignmentInput struct {
 type Service struct {
 	db      *pgxpool.Pool
 	changed func()
+	prober  Prober
+	flags   *flags.Service
+	now     func() time.Time
 }
 
 // New returns a Service on the record in db, connected as the core's role.
 func New(db *pgxpool.Pool) *Service {
-	return &Service{db: db}
+	return &Service{db: db, now: time.Now}
 }
 
 // OnChange has the service call f after each edit of the plan.
@@ -150,7 +163,7 @@ func (s *Service) Plan(ctx context.Context) (Plan, error) {
 	}); err != nil {
 		return Plan{}, err
 	}
-	rows, err = s.db.Query(ctx, "SELECT id, network, vlan, gateway, dns_servers, purpose FROM facts.subnets ORDER BY network")
+	rows, err = s.db.Query(ctx, "SELECT id, network, vlan, gateway, dns_servers, purpose, scanning FROM facts.subnets ORDER BY network")
 	if err != nil {
 		return Plan{}, err
 	}
@@ -158,7 +171,7 @@ func (s *Service) Plan(ctx context.Context) (Plan, error) {
 		var sn Subnet
 		var vlan *int64
 		var gateway *netip.Addr
-		err := row.Scan(&sn.ID, &sn.Network, &vlan, &gateway, &sn.DNSServers, &sn.Purpose)
+		err := row.Scan(&sn.ID, &sn.Network, &vlan, &gateway, &sn.DNSServers, &sn.Purpose, &sn.Scanning)
 		if gateway != nil {
 			sn.Gateway = *gateway
 		}
@@ -174,8 +187,16 @@ func (s *Service) Plan(ctx context.Context) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	unknown, err := s.unknowns(ctx)
+	if err != nil {
+		return Plan{}, err
+	}
+	if p.Suggestions, err = s.Suggestions(ctx); err != nil {
+		return Plan{}, err
+	}
 	for i := range p.Subnets {
 		sn := &p.Subnets[i]
+		sn.Unknown = unknown[sn.ID]
 		if sn.Reserved, err = s.ranges(ctx, s.db, sn.ID); err != nil {
 			return Plan{}, err
 		}
@@ -283,6 +304,7 @@ func (s *Service) edit(ctx context.Context, f func(tx pgx.Tx) error) error {
 	if s.changed != nil {
 		s.changed()
 	}
+	_ = s.Check(ctx)
 	return nil
 }
 
@@ -635,6 +657,9 @@ func (s *Service) Assign(ctx context.Context, person int64, a AssignmentInput) (
 		if err := checkText(what, text, false); err != nil {
 			return 0, err
 		}
+	}
+	if err := s.probeFree(ctx, a.Address); err != nil {
+		return 0, err
 	}
 	var id int64
 	err := s.edit(ctx, func(tx pgx.Tx) error {

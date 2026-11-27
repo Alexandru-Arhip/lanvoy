@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -61,6 +62,12 @@ type Service struct {
 	restartPoll    time.Duration
 
 	notified func(machineID int64)
+	// round runs after each round of reads.
+	round func(context.Context)
+	// pendingWork works out pending updates beside the reads; pendingBusy
+	// holds the machines it is working on.
+	pendingWork sync.WaitGroup
+	pendingBusy sync.Map
 	// flags raises what a machine owes; nil leaves it unflagged.
 	flags *flags.Service
 	// terminalAuthority returns the public key of the authority adopted

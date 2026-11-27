@@ -118,7 +118,9 @@ func newFixture(t *testing.T) *fixture {
 	maps.Copy(kinds, backup.Kinds())
 	maps.Copy(kinds, upd.Kinds())
 	maps.Copy(kinds, acc.Kinds())
+	addresses := plan.New(db.Core)
 	maps.Copy(kinds, term.Kinds())
+	maps.Copy(kinds, addresses.Kinds())
 	kinds[slowKind] = slowAction(release)
 	engine := changes.New(db.Core, acc, kinds)
 	upd.UseEngine(engine)
@@ -127,7 +129,7 @@ func newFixture(t *testing.T) *fixture {
 
 	f := &fixture{clock: c, release: release, stop: stop, db: db, secret: secret}
 	f.server = New(Options{
-		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term, Plan: plan.New(db.Core),
+		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term, Plan: addresses,
 		Engine: engine, Events: broker, Background: background,
 	})
 	f.https = httptest.NewTLSServer(f.server.Handler())

@@ -115,3 +115,24 @@ func TestAnAssignmentToAnInterfaceTheMachineLacksIsFlagged(t *testing.T) {
 		t.Errorf("the flag stays: %+v", list)
 	}
 }
+
+func TestAReadRecordsTheAddressesItSees(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.connected(t)
+	f.observeOnce(t)
+	rows, err := f.db.Superuser.Query(t.Context(), "SELECT host(address) || ' ' || how FROM live.seen_addresses ORDER BY address")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	for rows.Next() {
+		var s string
+		_ = rows.Scan(&s)
+		seen = append(seen, s)
+	}
+	rows.Close()
+	if !slices.Equal(seen, []string{"192.168.150.1 neighbor", "192.168.150.11 own"}) {
+		t.Errorf("the read saw %q, want the gateway as a neighbor and lab-1's own address", seen)
+	}
+}

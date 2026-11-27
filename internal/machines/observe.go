@@ -39,10 +39,26 @@ func (s *Service) Observe(ctx context.Context) {
 		}
 		select {
 		case <-ctx.Done():
+			s.pendingWork.Wait()
 			return
 		case <-ticker.C:
 		}
 	}
+}
+
+// workOutLater works out m's pending updates beside the reads, one at a time
+// per machine: fetching package lists can wait minutes on a machine's own
+// apt, and no read waits on it. A failure is recorded with the updates, and
+// tried again later.
+func (s *Service) workOutLater(ctx context.Context, m Machine) {
+	if _, busy := s.pendingBusy.LoadOrStore(m.ID, true); busy {
+		return
+	}
+	s.pendingWork.Go(func() {
+		defer s.pendingBusy.Delete(m.ID)
+		_ = s.recordPending(ctx, m, false)
+		s.notify(m.ID)
+	})
 }
 
 // ObserveOnce reads every connected machine once, at most observers at a
@@ -73,7 +89,16 @@ func (s *Service) ObserveOnce(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
+	if s.round != nil {
+		s.round(ctx)
+	}
 	return errors.Join(errs...)
+}
+
+// OnRound has the observer call f after each round of reads, as the address
+// plan does to compare what the machines see with itself.
+func (s *Service) OnRound(f func(context.Context)) {
+	s.round = f
 }
 
 // observe reads one machine and records the result: its facts, or one more
@@ -166,6 +191,9 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 				facts.StartedAt, facts.TimeZone, facts.BootID, facts.Products, facts.Users, facts.Settings, facts.Packages, updates, facts.Network); err != nil {
 				return err
 			}
+			if err := s.recordSeen(ctx, tx, m, facts.Network, now); err != nil {
+				return err
+			}
 			if !reachable {
 				return recordReachability(ctx, tx, id, "regained", "")
 			}
@@ -185,8 +213,7 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 		return nil
 	})
 	if err == nil && stale {
-		// A failure is recorded with the updates, and tried again later.
-		_ = s.recordPending(ctx, m, false)
+		s.workOutLater(ctx, m)
 	}
 	if err == nil && readErr == nil {
 		_ = s.flagPlan(ctx, m, facts.Network)

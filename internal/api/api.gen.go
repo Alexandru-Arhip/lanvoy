@@ -537,7 +537,10 @@ type AccountState string
 // AddressPlan defines model for AddressPlan.
 type AddressPlan struct {
 	Subnets []PlanSubnet `json:"subnets"`
-	Vlans   []Vlan       `json:"vlans"`
+
+	// Suggestions Ranges on managed machines' interfaces that the plan does not cover.
+	Suggestions []RangeSuggestion `json:"suggestions"`
+	Vlans       []Vlan            `json:"vlans"`
 }
 
 // ApplyUpdate defines model for ApplyUpdate.
@@ -699,6 +702,11 @@ type Destination struct {
 	// HasAuthority Whether the company's own authority certificate is trusted for the storage.
 	HasAuthority bool   `json:"hasAuthority"`
 	Prefix       string `json:"prefix"`
+}
+
+// Dismissal defines model for Dismissal.
+type Dismissal struct {
+	Network string `json:"network"`
 }
 
 // EmergencyKeys defines model for EmergencyKeys.
@@ -1076,7 +1084,13 @@ type PlanSubnet struct {
 	NextFree string          `json:"nextFree"`
 	Purpose  string          `json:"purpose"`
 	Reserved []ReservedRange `json:"reserved"`
-	Vlan     *Vlan           `json:"vlan,omitempty"`
+
+	// Scanning An admin switched scanning on.
+	Scanning bool `json:"scanning"`
+
+	// Unknown Addresses seen in use in it that the plan does not account for.
+	Unknown []UnknownAddress `json:"unknown"`
+	Vlan    *Vlan            `json:"vlan,omitempty"`
 }
 
 // PlannedStep defines model for PlannedStep.
@@ -1106,6 +1120,16 @@ type Preview struct {
 type Product struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+}
+
+// RangeSuggestion defines model for RangeSuggestion.
+type RangeSuggestion struct {
+	// Gateway A gateway guessed from a default route; empty when none.
+	Gateway string `json:"gateway"`
+	Network string `json:"network"`
+
+	// On Each machine and interface it is on.
+	On []string `json:"on"`
 }
 
 // RenameRequest defines model for RenameRequest.
@@ -1157,6 +1181,11 @@ type SSHKey struct {
 	AddedAt     time.Time `json:"addedAt"`
 	Comment     string    `json:"comment"`
 	Fingerprint string    `json:"fingerprint"`
+}
+
+// Scanning defines model for Scanning.
+type Scanning struct {
+	On bool `json:"on"`
 }
 
 // Scope A machine a person may change, at a level.
@@ -1298,6 +1327,19 @@ type TimeServersRequest struct {
 type TimeZoneRequest struct {
 	// Zone Example: Europe/Bucharest
 	Zone string `json:"zone"`
+}
+
+// UnknownAddress defines model for UnknownAddress.
+type UnknownAddress struct {
+	Address string `json:"address"`
+
+	// Conflict The assignment it contradicts, when the plan gives the address to a machine's interface with another MAC.
+	Conflict string    `json:"conflict"`
+	LastSeen time.Time `json:"lastSeen"`
+
+	// Mac The MAC that answered; empty when it answered a probe from afar.
+	Mac    string `json:"mac"`
+	SeenBy string `json:"seenBy"`
 }
 
 // Update defines model for Update.
@@ -1488,6 +1530,12 @@ type EditSubnetJSONRequestBody = SubnetFields
 // ReserveRangeJSONRequestBody defines body for ReserveRange for application/json ContentType.
 type ReserveRangeJSONRequestBody = NewReservedRange
 
+// SetScanningJSONRequestBody defines body for SetScanning for application/json ContentType.
+type SetScanningJSONRequestBody = Scanning
+
+// DismissSuggestionJSONRequestBody defines body for DismissSuggestion for application/json ContentType.
+type DismissSuggestionJSONRequestBody = Dismissal
+
 // AddVlanJSONRequestBody defines body for AddVlan for application/json ContentType.
 type AddVlanJSONRequestBody = NewVlan
 
@@ -1670,6 +1718,15 @@ type ServerInterface interface {
 	// ReserveRange Reserve a range of a subnet, which Lanvoy never hands out
 	// (POST /plan/subnets/{subnet}/reserved)
 	ReserveRange(w http.ResponseWriter, r *http.Request, subnet int64)
+	// PreviewScan Preview scanning a subnet whose scanning is on
+	// (POST /plan/subnets/{subnet}/scan)
+	PreviewScan(w http.ResponseWriter, r *http.Request, subnet int64)
+	// SetScanning Switch scanning of a subnet on or off
+	// (PUT /plan/subnets/{subnet}/scanning)
+	SetScanning(w http.ResponseWriter, r *http.Request, subnet int64)
+	// DismissSuggestion Dismiss a suggested range as no part of the plan
+	// (POST /plan/suggestions/dismiss)
+	DismissSuggestion(w http.ResponseWriter, r *http.Request)
 	// AddVlan Add a VLAN to the plan
 	// (POST /plan/vlans)
 	AddVlan(w http.ResponseWriter, r *http.Request)
@@ -2826,6 +2883,72 @@ func (siw *ServerInterfaceWrapper) ReserveRange(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewScan operation middleware
+func (siw *ServerInterfaceWrapper) PreviewScan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "subnet" -------------
+	var subnet int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subnet", r.PathValue("subnet"), &subnet, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subnet", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewScan(w, r, subnet)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetScanning operation middleware
+func (siw *ServerInterfaceWrapper) SetScanning(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "subnet" -------------
+	var subnet int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subnet", r.PathValue("subnet"), &subnet, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subnet", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetScanning(w, r, subnet)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DismissSuggestion operation middleware
+func (siw *ServerInterfaceWrapper) DismissSuggestion(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissSuggestion(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // AddVlan operation middleware
 func (siw *ServerInterfaceWrapper) AddVlan(w http.ResponseWriter, r *http.Request) {
 
@@ -3271,6 +3394,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/plan/reserved/{range}", wrapper.RemoveReservedRange)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/plan/assignments", wrapper.AssignAddress)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/plan/assignments/{assignment}", wrapper.UnassignAddress)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/plan/subnets/{subnet}/scanning", wrapper.SetScanning)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/plan/subnets/{subnet}/scan", wrapper.PreviewScan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/plan/suggestions/dismiss", wrapper.DismissSuggestion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
@@ -6428,6 +6554,215 @@ func (response ReserveRange422JSONResponse) VisitReserveRangeResponse(w http.Res
 	return err
 }
 
+type PreviewScanRequestObject struct {
+	Subnet int64 `json:"subnet"`
+}
+
+type PreviewScanResponseObject interface {
+	VisitPreviewScanResponse(w http.ResponseWriter) error
+}
+
+type PreviewScan201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewScan201JSONResponse) VisitPreviewScanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewScan401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewScan401JSONResponse) VisitPreviewScanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewScan404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewScan404JSONResponse) VisitPreviewScanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewScan422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewScan422JSONResponse) VisitPreviewScanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetScanningRequestObject struct {
+	Subnet int64 `json:"subnet"`
+	Body   *SetScanningJSONRequestBody
+}
+
+type SetScanningResponseObject interface {
+	VisitSetScanningResponse(w http.ResponseWriter) error
+}
+
+type SetScanning204Response struct {
+}
+
+func (response SetScanning204Response) VisitSetScanningResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SetScanning400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetScanning400JSONResponse) VisitSetScanningResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetScanning401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetScanning401JSONResponse) VisitSetScanningResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetScanning403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetScanning403JSONResponse) VisitSetScanningResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetScanning404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetScanning404JSONResponse) VisitSetScanningResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetScanning422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response SetScanning422JSONResponse) VisitSetScanningResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DismissSuggestionRequestObject struct {
+	Body *DismissSuggestionJSONRequestBody
+}
+
+type DismissSuggestionResponseObject interface {
+	VisitDismissSuggestionResponse(w http.ResponseWriter) error
+}
+
+type DismissSuggestion204Response struct {
+}
+
+func (response DismissSuggestion204Response) VisitDismissSuggestionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DismissSuggestion400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DismissSuggestion400JSONResponse) VisitDismissSuggestionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DismissSuggestion401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DismissSuggestion401JSONResponse) VisitDismissSuggestionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DismissSuggestion422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response DismissSuggestion422JSONResponse) VisitDismissSuggestionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type AddVlanRequestObject struct {
 	Body *AddVlanJSONRequestBody
 }
@@ -7696,6 +8031,15 @@ type StrictServerInterface interface {
 	// ReserveRange Reserve a range of a subnet, which Lanvoy never hands out
 	// (POST /plan/subnets/{subnet}/reserved)
 	ReserveRange(ctx context.Context, request ReserveRangeRequestObject) (ReserveRangeResponseObject, error)
+	// PreviewScan Preview scanning a subnet whose scanning is on
+	// (POST /plan/subnets/{subnet}/scan)
+	PreviewScan(ctx context.Context, request PreviewScanRequestObject) (PreviewScanResponseObject, error)
+	// SetScanning Switch scanning of a subnet on or off
+	// (PUT /plan/subnets/{subnet}/scanning)
+	SetScanning(ctx context.Context, request SetScanningRequestObject) (SetScanningResponseObject, error)
+	// DismissSuggestion Dismiss a suggested range as no part of the plan
+	// (POST /plan/suggestions/dismiss)
+	DismissSuggestion(ctx context.Context, request DismissSuggestionRequestObject) (DismissSuggestionResponseObject, error)
 	// AddVlan Add a VLAN to the plan
 	// (POST /plan/vlans)
 	AddVlan(ctx context.Context, request AddVlanRequestObject) (AddVlanResponseObject, error)
@@ -9186,6 +9530,96 @@ func (sh *strictHandler) ReserveRange(w http.ResponseWriter, r *http.Request, su
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReserveRangeResponseObject); ok {
 		if err := validResponse.VisitReserveRangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewScan operation middleware
+func (sh *strictHandler) PreviewScan(w http.ResponseWriter, r *http.Request, subnet int64) {
+	var request PreviewScanRequestObject
+
+	request.Subnet = subnet
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewScan(ctx, request.(PreviewScanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewScan")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewScanResponseObject); ok {
+		if err := validResponse.VisitPreviewScanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetScanning operation middleware
+func (sh *strictHandler) SetScanning(w http.ResponseWriter, r *http.Request, subnet int64) {
+	var request SetScanningRequestObject
+
+	request.Subnet = subnet
+
+	var body SetScanningJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetScanning(ctx, request.(SetScanningRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetScanning")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetScanningResponseObject); ok {
+		if err := validResponse.VisitSetScanningResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DismissSuggestion operation middleware
+func (sh *strictHandler) DismissSuggestion(w http.ResponseWriter, r *http.Request) {
+	var request DismissSuggestionRequestObject
+
+	var body DismissSuggestionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DismissSuggestion(ctx, request.(DismissSuggestionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DismissSuggestion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DismissSuggestionResponseObject); ok {
+		if err := validResponse.VisitDismissSuggestionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

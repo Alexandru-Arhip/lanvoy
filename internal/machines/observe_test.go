@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,7 @@ func (f *fixture) observeOnce(t *testing.T) {
 	if err := f.machines.ObserveOnce(t.Context()); err != nil {
 		t.Fatalf("observe: %v", err)
 	}
+	f.machines.pendingWork.Wait()
 }
 
 func (f *fixture) machine(t *testing.T, id int64) Machine {
@@ -246,8 +248,8 @@ func TestObservingReportsEachMachine(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	// Recorded when connected, then read once.
-	if len(seen) != 2 || seen[0] != m.ID || seen[1] != m.ID {
-		t.Errorf("the service reported %v, want machine %d twice", seen, m.ID)
+	// Recorded when connected, read once, then its updates worked out.
+	if len(seen) != 3 || slices.ContainsFunc(seen, func(id int64) bool { return id != m.ID }) {
+		t.Errorf("the service reported %v, want machine %d three times", seen, m.ID)
 	}
 }

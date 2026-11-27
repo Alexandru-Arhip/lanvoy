@@ -1194,8 +1194,11 @@ describe("the address plan", () => {
           },
         ],
         nextFree: "192.168.150.2",
+        scanning: false,
+        unknown: [],
       },
     ],
+    suggestions: [],
   };
 
   test("an address goes to a device, the next free one by default", async () => {
@@ -1276,5 +1279,79 @@ describe("the address plan", () => {
     expect((await screen.findByTestId("assignments")).textContent).toBe(
       "192.168.150.11 on eth0",
     );
+  });
+});
+
+describe("unknown addresses", () => {
+  test("a suggested subnet, an unknown address and the admin's switch", async () => {
+    const requests = renderApp("/plan", [
+      session,
+      {
+        method: "GET",
+        path: "/plan",
+        status: 200,
+        body: {
+          vlans: [],
+          subnets: [
+            {
+              id: 4,
+              network: "192.168.150.0/24",
+              gateway: "192.168.150.1",
+              dnsServers: [],
+              purpose: "",
+              reserved: [],
+              assignments: [],
+              nextFree: "192.168.150.2",
+              scanning: false,
+              unknown: [
+                {
+                  address: "192.168.150.12",
+                  mac: "52:54:00:4c:41:02",
+                  seenBy: "lab-1",
+                  lastSeen: "2026-11-27T10:00:00Z",
+                  conflict: "",
+                },
+              ],
+            },
+          ],
+          suggestions: [
+            { network: "10.99.0.0/24", on: ["lab-1 enp6s0"], gateway: "" },
+          ],
+        },
+      },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      { method: "PUT", path: "/plan/subnets/4/scanning", status: 204 },
+      { method: "POST", path: "/plan/suggestions/dismiss", status: 204 },
+    ]);
+    expect((await screen.findByTestId("unknown")).textContent).toContain(
+      "192.168.150.12 from 52:54:00:4c:41:02, seen by lab-1",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Assign 192.168.150.12" }),
+    );
+    expect(
+      screen.getByRole<HTMLInputElement>("textbox", { name: "Address" }).value,
+    ).toBe("192.168.150.12");
+    expect(screen.getByTestId("suggestion-10.99.0.0/24").textContent).toContain(
+      "10.99.0.0/24, on lab-1 enp6s0",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Dismiss 10.99.0.0/24" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Switch scanning on" }));
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/plan/suggestions/dismiss")
+          ?.body,
+      ).toEqual({
+        network: "10.99.0.0/24",
+      });
+      expect(
+        requests.find((r) => r.path === "/api/v1/plan/subnets/4/scanning")
+          ?.body,
+      ).toEqual({
+        on: true,
+      });
+    });
   });
 });

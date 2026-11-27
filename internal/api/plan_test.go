@@ -60,3 +60,27 @@ func TestTheAddressPlanIsEditedAndEachEditEntersTheHistory(t *testing.T) {
 		t.Errorf("the history holds %d plan edits, want 4: %s", n, body)
 	}
 }
+
+func TestOnlyAnAdminSwitchesScanningOn(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	ada, _ := f.newPerson(t, "Ada Example", "ada", "engineer")
+	_, body := f.do(t, http.MethodPost, "/plan/subnets", `{"network": "192.168.150.0/24", "vlan": 0, "gateway": "", "dnsServers": [], "purpose": ""}`)
+	subnet := decode[Entered](t, body).Id
+	if resp, body := f.do(t, http.MethodPost, fmt.Sprintf("/plan/subnets/%d/scan", subnet), ""); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "an admin switches it on") {
+		t.Errorf("a scan while scanning is off: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := ada.do(t, http.MethodPut, fmt.Sprintf("/plan/subnets/%d/scanning", subnet), `{"on": true}`); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("an engineer switching scanning on: %d, want 403", resp.StatusCode)
+	}
+	if resp, body := f.do(t, http.MethodPut, fmt.Sprintf("/plan/subnets/%d/scanning", subnet), `{"on": true}`); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("an admin switching scanning on: %d %s", resp.StatusCode, body)
+	}
+	_, body = f.do(t, http.MethodGet, "/plan", "")
+	if p := decode[AddressPlan](t, body); !p.Subnets[0].Scanning {
+		t.Errorf("the plan is %s, want scanning on", body)
+	}
+	if resp, body := f.do(t, http.MethodPost, "/plan/suggestions/dismiss", `{"network": "10.99.0.0/24"}`); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("dismissing a range: %d %s", resp.StatusCode, body)
+	}
+}

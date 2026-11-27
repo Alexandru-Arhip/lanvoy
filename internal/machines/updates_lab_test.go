@@ -82,6 +82,7 @@ func TestLabUpdates(t *testing.T) {
 	if err := svc.ObserveOnce(ctx); err != nil {
 		t.Fatalf("observe: %v", err)
 	}
+	svc.pendingWork.Wait()
 	for _, name := range []string{"lab-1", "lab-3"} {
 		u := machine(name).Updates
 		t.Logf("%s: %d waiting, %d security, updates itself %t", name, len(u.Pending), u.SecurityCount(), u.UpdatesItself)
@@ -104,6 +105,7 @@ func TestLabUpdates(t *testing.T) {
 	if err := svc.ObserveOnce(ctx); err != nil {
 		t.Fatalf("observe: %v", err)
 	}
+	svc.pendingWork.Wait()
 	entries, _ := history.List(ctx, svc.db, history.Filter{Machine: ids["lab-1"]})
 	if !slices.ContainsFunc(entries, func(e history.Entry) bool {
 		return e.Kind == history.OutsideChange && strings.HasPrefix(e.Summary, "updates: ") && strings.Contains(e.Summary, first.Name+" "+first.To)
@@ -164,6 +166,7 @@ func TestLabUpdates(t *testing.T) {
 	if err := svc.ObserveOnce(ctx); err != nil {
 		t.Fatalf("observe: %v", err)
 	}
+	svc.pendingWork.Wait()
 	for _, name := range []string{"lab-1", "lab-3", "lab-pve"} {
 		var n int
 		if err := svc.db.QueryRow(ctx, `

@@ -50,7 +50,10 @@ func (s *Server) GetPlan(ctx context.Context, _ GetPlanRequestObject) (GetPlanRe
 	if err != nil {
 		return nil, err
 	}
-	out := GetPlan200JSONResponse{Vlans: make([]Vlan, len(p.VLANs)), Subnets: make([]PlanSubnet, len(p.Subnets))}
+	out := GetPlan200JSONResponse{Vlans: make([]Vlan, len(p.VLANs)), Subnets: make([]PlanSubnet, len(p.Subnets)), Suggestions: make([]RangeSuggestion, len(p.Suggestions))}
+	for i, sg := range p.Suggestions {
+		out.Suggestions[i] = RangeSuggestion{Network: sg.Network.String(), On: sg.On, Gateway: addrText(sg.Gateway)}
+	}
 	for i, v := range p.VLANs {
 		out.Vlans[i] = vlan(v)
 	}
@@ -58,6 +61,10 @@ func (s *Server) GetPlan(ctx context.Context, _ GetPlanRequestObject) (GetPlanRe
 		ps := PlanSubnet{
 			Id: sn.ID, Network: sn.Network.String(), Gateway: addrText(sn.Gateway), Purpose: sn.Purpose, NextFree: addrText(sn.NextFree),
 			DnsServers: make([]string, len(sn.DNSServers)), Reserved: make([]ReservedRange, len(sn.Reserved)), Assignments: make([]Assignment, len(sn.Assignments)),
+			Scanning: sn.Scanning, Unknown: make([]UnknownAddress, len(sn.Unknown)),
+		}
+		for j, u := range sn.Unknown {
+			ps.Unknown[j] = UnknownAddress{Address: u.Address.String(), Mac: u.MAC, SeenBy: u.SeenBy, LastSeen: u.LastSeen, Conflict: u.Conflict}
 		}
 		if sn.VLAN != nil {
 			v := vlan(*sn.VLAN)
@@ -225,4 +232,45 @@ func (s *Server) UnassignAddress(ctx context.Context, req UnassignAddressRequest
 		return nil, planError(err)
 	}
 	return UnassignAddress204Response{}, nil
+}
+
+// SetScanning switches scanning of a subnet on or off; only admins may.
+func (s *Server) SetScanning(ctx context.Context, req SetScanningRequestObject) (SetScanningResponseObject, error) {
+	if err := onlyAdmins(ctx, "switch scanning on or off"); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send whether scanning is on"))
+	}
+	if err := s.Plan.SetScanning(ctx, session(ctx).PersonID, req.Subnet, req.Body.On); err != nil {
+		return nil, planError(err)
+	}
+	return SetScanning204Response{}, nil
+}
+
+// PreviewScan previews scanning a subnet whose scanning is on.
+func (s *Server) PreviewScan(ctx context.Context, req PreviewScanRequestObject) (PreviewScanResponseObject, error) {
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, plan.ScanKind, plan.ScanParameters{Subnet: req.Subnet})
+	if err != nil {
+		if errors.Is(err, plan.ErrNotFound) {
+			return nil, fail(http.StatusNotFound, err)
+		}
+		return nil, previewError(err)
+	}
+	return PreviewScan201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
+}
+
+// DismissSuggestion dismisses a suggested range as no part of the plan.
+func (s *Server) DismissSuggestion(ctx context.Context, req DismissSuggestionRequestObject) (DismissSuggestionResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the range"))
+	}
+	network, err := netip.ParsePrefix(req.Body.Network)
+	if err != nil {
+		return nil, fail(http.StatusUnprocessableEntity, fmt.Errorf("%q is not a range", req.Body.Network))
+	}
+	if err := s.Plan.Dismiss(ctx, session(ctx).PersonID, network); err != nil {
+		return nil, planError(err)
+	}
+	return DismissSuggestion204Response{}, nil
 }
