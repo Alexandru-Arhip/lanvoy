@@ -351,6 +351,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview renaming a machine
+         * @description Proxmox hosts are not renamed; their guests' configuration relies on the name.
+         */
+        post: operations["previewRename"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/time-servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview setting the time servers of machines
+         * @description The servers replace the distribution's; none gives the distribution's back.
+         */
+        post: operations["previewTimeServers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/console": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview sending the console of machines to serial, or taking Lanvoy's part off */
+        post: operations["previewConsole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flags": {
         parameters: {
             query?: never;
@@ -1087,6 +1146,45 @@ export interface components {
             /** @description The handle of credentials kept for this. */
             credentials: string;
         };
+        RenameRequest: {
+            /**
+             * @description One DNS label, without a domain.
+             * @example web-1
+             */
+            name: string;
+        };
+        TimeServersRequest: {
+            /** @description Host names or IP addresses; none gives the distribution's back. */
+            servers: string[];
+            machines: number[];
+        };
+        ConsoleRequest: {
+            /** @description Send the console to serial, or take off what Lanvoy added for it. */
+            on: boolean;
+            machines: number[];
+        };
+        /** @description The time servers and the console, once read. */
+        Settings: {
+            /**
+             * @description What keeps the time.
+             * @enum {string}
+             */
+            timeDaemon: "chrony" | "timesyncd" | "none";
+            /** @description The servers it is set to use. */
+            timeServers: string[];
+            /** @description The servers Lanvoy set; none means the distribution's own. */
+            lanvoyTimeServers: string[];
+            /**
+             * @description The console, as the history writes it.
+             * @example on from the next restart, by Lanvoy
+             */
+            console: string;
+            /** @description The console goes to serial from the next start, with a login prompt. */
+            consoleOn: boolean;
+            consoleByLanvoy: boolean;
+            /** @description What writes the kernel's command line. */
+            consoleBoot: string;
+        };
         TimeZoneRequest: {
             /** @example Europe/Bucharest */
             zone: string;
@@ -1126,6 +1224,7 @@ export interface components {
             approvalForEveryChange: boolean;
             /** @description Its local users, UID 1000 and up, once read. */
             localUsers: components["schemas"]["LocalUser"][];
+            settings?: components["schemas"]["Settings"];
             reachable: boolean;
             missedReads: number;
             readError: string;
@@ -1880,6 +1979,68 @@ export interface operations {
             201: components["responses"]["Previewed"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewTimeServers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimeServersRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewConsole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsoleRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
         };
     };

@@ -28,6 +28,8 @@ type Facts struct {
 	Products []Product
 	// Users are the machine's local users, UID 1000 and up; nil until read.
 	Users []LocalUser
+	// Settings are the time servers and the console; nil until read.
+	Settings *Settings
 
 	// BootID changes at every start, so a new one means a restart.
 	BootID string
@@ -60,6 +62,74 @@ func (u LocalUser) text() string {
 		keys = "keys " + strings.Join(u.Keys, ", ")
 	}
 	return state + ", " + keys
+}
+
+// Settings are what Lanvoy reads of a machine's time servers and console.
+type Settings struct {
+	// TimeDaemon keeps the time: chrony, timesyncd, or none.
+	TimeDaemon string `json:"time_daemon"`
+	// TimeServers are the servers it is set to use.
+	TimeServers []string `json:"time_servers"`
+	// LanvoyTimeServers are the ones Lanvoy set; none means the
+	// distribution's own.
+	LanvoyTimeServers []string `json:"lanvoy_time_servers"`
+	Console           Console  `json:"console"`
+}
+
+// Console is whether the console goes to the serial port.
+type Console struct {
+	// Boot is what writes the kernel's command line: grub, or
+	// proxmox-boot-tool.
+	Boot   string `json:"boot"`
+	Next   bool   `json:"next"`   // From the next start.
+	Now    bool   `json:"now"`    // In this start.
+	Getty  bool   `json:"getty"`  // A login prompt waits on the port.
+	Lanvoy bool   `json:"lanvoy"` // Lanvoy's own setting sends it there.
+}
+
+// On is whether the console goes to serial from the next start, with a
+// login prompt.
+func (c Console) On() bool { return c.Next && c.Getty }
+
+// text writes the console as the history shows it.
+func (c Console) text() string {
+	var state string
+	switch {
+	case c.Next && c.Now:
+		state = "on"
+	case c.Next:
+		state = "on from the next restart"
+	case c.Now:
+		state = "on until the next restart"
+	default:
+		return "off"
+	}
+	if !c.Getty {
+		state += ", without a login prompt"
+	}
+	if c.Lanvoy {
+		state += ", by Lanvoy"
+	}
+	return state
+}
+
+// timeServersText writes the time servers as the history shows them.
+func (s *Settings) timeServersText() string {
+	if s == nil {
+		return ""
+	}
+	if len(s.TimeServers) == 0 {
+		return "none"
+	}
+	return strings.Join(s.TimeServers, ", ")
+}
+
+// ConsoleText writes the console as the history shows it.
+func (s *Settings) ConsoleText() string {
+	if s == nil {
+		return ""
+	}
+	return s.Console.text()
 }
 
 // Product is software that makes a machine more than its distribution, such
@@ -116,6 +186,31 @@ users='getent passwd | while IFS=: read -r name pw uid gid comment home shell; d
 done'
 if [ "$(id -u)" -eq 0 ]; then sh -c "$users"; else sudo -n sh -c "$users"; fi
 printf 'users_read=yes\n'
+if systemctl is-active --quiet chrony 2>/dev/null; then
+  printf 'time_daemon=chrony\n'
+  printf 'time_servers=%s\n' "$(grep -hsE '^[[:space:]]*(server|pool)[[:space:]]' /etc/chrony/chrony.conf /etc/chrony/sources.d/*.sources /etc/chrony/conf.d/*.conf | awk '{print $2}' | tr '\n' ' ')"
+  printf 'time_lanvoy=%s\n' "$(awk '$1 == "server" {print $2}' /etc/chrony/sources.d/lanvoy.sources 2>/dev/null | tr '\n' ' ')"
+elif systemctl is-active --quiet systemd-timesyncd 2>/dev/null; then
+  servers=$(timedatectl show-timesync --property=SystemNTPServers --value 2>/dev/null)
+  [ -n "$servers" ] || servers=$(timedatectl show-timesync --property=FallbackNTPServers --value 2>/dev/null)
+  printf 'time_daemon=timesyncd\n'
+  printf 'time_servers=%s\n' "$servers"
+  printf 'time_lanvoy=%s\n' "$(sed -n 's/^NTP=//p' /etc/systemd/timesyncd.conf.d/50-lanvoy.conf 2>/dev/null)"
+else
+  printf 'time_daemon=none\ntime_servers=\ntime_lanvoy=\n'
+fi
+if [ -s /etc/kernel/proxmox-boot-uuids ]; then
+  boot=proxmox-boot-tool
+  next=$(cat /etc/kernel/cmdline 2>/dev/null)
+else
+  boot=grub
+  next=$( (cat /boot/grub/grub.cfg 2>/dev/null || sudo -n cat /boot/grub/grub.cfg 2>/dev/null) | grep -m1 -E '^[[:space:]]*linux[[:space:]]')
+fi
+has_serial() { case "$1" in *console=ttyS0*) echo yes ;; *) echo no ;; esac; }
+lanvoy=no
+[ -f /etc/default/grub.d/90-lanvoy-console.cfg ] && lanvoy=yes
+printf 'console=%s %s %s %s %s\n' "$boot" "$(has_serial "$next")" "$(has_serial "$(cat /proc/cmdline)")" "$(systemctl is-active serial-getty@ttyS0 2>/dev/null)" "$lanvoy"
+printf 'settings_read=yes\n'
 `
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -154,6 +249,9 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 	if values["users_read"] == "yes" {
 		f.Users = append([]LocalUser{}, users...)
 	}
+	if values["settings_read"] == "yes" {
+		f.Settings = parseSettings(values)
+	}
 	for _, p := range products {
 		if v := values[p.key]; v != "" {
 			f.Products = append(f.Products, Product{Name: p.name, Version: v})
@@ -176,6 +274,24 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 		}
 	}
 	return f, nil
+}
+
+// parseSettings reads the settings lines of the read script.
+func parseSettings(values map[string]string) *Settings {
+	s := &Settings{
+		TimeDaemon:        values["time_daemon"],
+		TimeServers:       append([]string{}, strings.Fields(values["time_servers"])...),
+		LanvoyTimeServers: append([]string{}, strings.Fields(values["time_lanvoy"])...),
+	}
+	console := strings.Fields(values["console"])
+	for len(console) < 5 {
+		console = append(console, "")
+	}
+	s.Console = Console{
+		Boot: console[0], Next: console[1] == "yes", Now: console[2] == "yes",
+		Getty: console[3] == "active", Lanvoy: console[4] == "yes",
+	}
+	return s
 }
 
 // parseUser reads a user line of the read script: name, comment, the day the

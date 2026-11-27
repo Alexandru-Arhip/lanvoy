@@ -406,6 +406,73 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/name:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewRename
+      summary: Preview renaming a machine
+      description: Proxmox hosts are not renamed; their guests' configuration relies on the name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenameRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /time-servers:
+    post:
+      operationId: previewTimeServers
+      summary: Preview setting the time servers of machines
+      description: The servers replace the distribution's; none gives the distribution's back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TimeServersRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /console:
+    post:
+      operationId: previewConsole
+      summary: Preview sending the console of machines to serial, or taking Lanvoy's part off
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConsoleRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /flags:
     get:
       operationId: listFlags
@@ -1420,6 +1487,74 @@ components:
         credentials:
           type: string
           description: The handle of credentials kept for this.
+    RenameRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          description: One DNS label, without a domain.
+          type: string
+          example: web-1
+    TimeServersRequest:
+      type: object
+      additionalProperties: false
+      required: [servers, machines]
+      properties:
+        servers:
+          description: Host names or IP addresses; none gives the distribution's back.
+          type: array
+          items:
+            type: string
+        machines:
+          type: array
+          items:
+            type: integer
+            format: int64
+    ConsoleRequest:
+      type: object
+      additionalProperties: false
+      required: [on, machines]
+      properties:
+        "on":
+          description: Send the console to serial, or take off what Lanvoy added for it.
+          type: boolean
+        machines:
+          type: array
+          items:
+            type: integer
+            format: int64
+    Settings:
+      description: The time servers and the console, once read.
+      type: object
+      required: [timeDaemon, timeServers, lanvoyTimeServers, console, consoleOn, consoleByLanvoy, consoleBoot]
+      properties:
+        timeDaemon:
+          description: What keeps the time.
+          type: string
+          enum: [chrony, timesyncd, none]
+        timeServers:
+          description: The servers it is set to use.
+          type: array
+          items:
+            type: string
+        lanvoyTimeServers:
+          description: The servers Lanvoy set; none means the distribution's own.
+          type: array
+          items:
+            type: string
+        console:
+          description: The console, as the history writes it.
+          type: string
+          example: on from the next restart, by Lanvoy
+        consoleOn:
+          description: The console goes to serial from the next start, with a login prompt.
+          type: boolean
+        consoleByLanvoy:
+          type: boolean
+        consoleBoot:
+          description: What writes the kernel's command line.
+          type: string
     TimeZoneRequest:
       type: object
       additionalProperties: false
@@ -1494,6 +1629,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/LocalUser"
+        settings:
+          $ref: "#/components/schemas/Settings"
         reachable:
           type: boolean
         missedReads:

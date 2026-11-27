@@ -23,6 +23,10 @@ Configuration is a fixed list of named settings:
 
 Lanvoy does not edit arbitrary files, templates or scripts. Engineers who need them use the terminal, and the record catches what changes. The list grows one setting at a time, each by decision.
 
+- **Name:** renaming keeps the new name resolving on the machine, and the name lasts across restarts: cloud-init leaves a name it did not set as it is. Proxmox VE and Proxmox Backup Server hosts are not renamed: their guests' configuration, certificates and cluster rely on the name.
+- **Time servers:** the servers Lanvoy sets replace the distribution's, so the machine uses those alone, whether chrony or systemd-timesyncd keeps its time. Setting none gives the distribution's back. Time servers are set on the machines the engineer chooses.
+- **Console:** sending the console to serial starts a login prompt there at once; kernel messages follow from the next restart, which the preview says. Lanvoy turns it on through GRUB on the machines the engineer chooses, and turning it off removes only what Lanvoy added: a console the machine's own settings send to serial stays.
+
 ## Users and SSH keys
 
 - Lanvoy creates an account for each engineer on every adopted or built machine their scopes cover at the whole or guests level, with administrator rights, and locks it when the scope goes. A machine adopted later gets the accounts as it is adopted.
