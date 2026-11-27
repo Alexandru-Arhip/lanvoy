@@ -139,8 +139,8 @@ func machine(m machines.Machine) Machine {
 		ConnectedAt: m.ConnectedAt, ReadAt: m.ReadAt,
 		HostName: m.HostName, Distribution: m.Distribution, Version: m.Version, Kernel: m.Kernel,
 		StartedAt: m.StartedAt, TimeZone: m.TimeZone, Products: products(m.Products), ApprovalForEveryChange: m.ApprovalForEveryChange,
-		LocalUsers: localUsers(m.Users),
-		Reachable:  m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
+		LocalUsers: localUsers(m.Users), Settings: settings(m.Settings),
+		Reachable: m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
 	}
 }
 

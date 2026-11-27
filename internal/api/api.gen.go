@@ -325,6 +325,27 @@ func (e SessionRole) Valid() bool {
 	}
 }
 
+// Defines values for SettingsTimeDaemon.
+const (
+	Chrony    SettingsTimeDaemon = "chrony"
+	None      SettingsTimeDaemon = "none"
+	Timesyncd SettingsTimeDaemon = "timesyncd"
+)
+
+// Valid indicates whether the value is a known member of the SettingsTimeDaemon enum.
+func (e SettingsTimeDaemon) Valid() bool {
+	switch e {
+	case Chrony:
+		return true
+	case None:
+		return true
+	case Timesyncd:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StepReportResult.
 const (
 	StepReportResultAlreadyDone StepReportResult = "already done"
@@ -564,6 +585,14 @@ type ConnectRequest struct {
 	Credentials string `json:"credentials"`
 }
 
+// ConsoleRequest defines model for ConsoleRequest.
+type ConsoleRequest struct {
+	Machines []int64 `json:"machines"`
+
+	// On Send the console to serial, or take off what Lanvoy added for it.
+	On bool `json:"on"`
+}
+
 // CreatedLocalUser A local user Lanvoy created, with the machines it is on.
 type CreatedLocalUser struct {
 	Comment  string                    `json:"comment"`
@@ -722,8 +751,11 @@ type Machine struct {
 	Reachable bool      `json:"reachable"`
 
 	// ReadAt When its facts were read; an unreachable machine keeps its last ones.
-	ReadAt     time.Time    `json:"readAt"`
-	ReadError  string       `json:"readError"`
+	ReadAt    time.Time `json:"readAt"`
+	ReadError string    `json:"readError"`
+
+	// Settings The time servers and the console, once read.
+	Settings   *Settings    `json:"settings,omitempty"`
 	StartedAt  time.Time    `json:"startedAt"`
 	State      MachineState `json:"state"`
 	SystemUuid string       `json:"systemUuid"`
@@ -849,6 +881,14 @@ type Product struct {
 	Version string `json:"version"`
 }
 
+// RenameRequest defines model for RenameRequest.
+type RenameRequest struct {
+	// Name One DNS label, without a domain.
+	//
+	// Example: web-1
+	Name string `json:"name"`
+}
+
 // Report defines model for Report.
 type Report struct {
 	Approval        *Approval    `json:"approval,omitempty"`
@@ -902,6 +942,33 @@ type Session struct {
 
 // SessionRole defines model for Session.Role.
 type SessionRole string
+
+// Settings The time servers and the console, once read.
+type Settings struct {
+	// Console The console, as the history writes it.
+	//
+	// Example: on from the next restart, by Lanvoy
+	Console string `json:"console"`
+
+	// ConsoleBoot What writes the kernel's command line.
+	ConsoleBoot     string `json:"consoleBoot"`
+	ConsoleByLanvoy bool   `json:"consoleByLanvoy"`
+
+	// ConsoleOn The console goes to serial from the next start, with a login prompt.
+	ConsoleOn bool `json:"consoleOn"`
+
+	// LanvoyTimeServers The servers Lanvoy set; none means the distribution's own.
+	LanvoyTimeServers []string `json:"lanvoyTimeServers"`
+
+	// TimeDaemon What keeps the time.
+	TimeDaemon SettingsTimeDaemon `json:"timeDaemon"`
+
+	// TimeServers The servers it is set to use.
+	TimeServers []string `json:"timeServers"`
+}
+
+// SettingsTimeDaemon What keeps the time.
+type SettingsTimeDaemon string
 
 // SetupAuthenticator defines model for SetupAuthenticator.
 type SetupAuthenticator struct {
@@ -963,6 +1030,14 @@ type TerminalCheck struct {
 
 // TerminalCheckState defines model for TerminalCheck.State.
 type TerminalCheckState string
+
+// TimeServersRequest defines model for TimeServersRequest.
+type TimeServersRequest struct {
+	Machines []int64 `json:"machines"`
+
+	// Servers Host names or IP addresses; none gives the distribution's back.
+	Servers []string `json:"servers"`
+}
 
 // TimeZoneRequest defines model for TimeZoneRequest.
 type TimeZoneRequest struct {
@@ -1083,6 +1158,9 @@ type PreviewCertificateJSONRequestBody = NewCertificate
 // ApproveChangeJSONRequestBody defines body for ApproveChange for application/json ContentType.
 type ApproveChangeJSONRequestBody = ApprovalRequest
 
+// PreviewConsoleJSONRequestBody defines body for PreviewConsole for application/json ContentType.
+type PreviewConsoleJSONRequestBody = ConsoleRequest
+
 // GiveCredentialsJSONRequestBody defines body for GiveCredentials for application/json ContentType.
 type GiveCredentialsJSONRequestBody = Credentials
 
@@ -1103,6 +1181,9 @@ type PreviewConnectJSONRequestBody = ConnectRequest
 
 // PreviewApprovalForEveryChangeJSONRequestBody defines body for PreviewApprovalForEveryChange for application/json ContentType.
 type PreviewApprovalForEveryChangeJSONRequestBody = ApprovalMark
+
+// PreviewRenameJSONRequestBody defines body for PreviewRename for application/json ContentType.
+type PreviewRenameJSONRequestBody = RenameRequest
 
 // PreviewTimeZoneJSONRequestBody defines body for PreviewTimeZone for application/json ContentType.
 type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
@@ -1133,6 +1214,9 @@ type FinishSetupJSONRequestBody = SetupFinish
 
 // StartSetupJSONRequestBody defines body for StartSetup for application/json ContentType.
 type StartSetupJSONRequestBody = SetupStart
+
+// PreviewTimeServersJSONRequestBody defines body for PreviewTimeServers for application/json ContentType.
+type PreviewTimeServersJSONRequestBody = TimeServersRequest
 
 // ApplyUpdateJSONRequestBody defines body for ApplyUpdate for application/json ContentType.
 type ApplyUpdateJSONRequestBody = ApplyUpdate
@@ -1172,6 +1256,9 @@ type ServerInterface interface {
 	// PreviewUndo Preview the change that undoes this one
 	// (POST /changes/{change}/undo)
 	PreviewUndo(w http.ResponseWriter, r *http.Request, change ChangeID)
+	// PreviewConsole Preview sending the console of machines to serial, or taking Lanvoy's part off
+	// (POST /console)
+	PreviewConsole(w http.ResponseWriter, r *http.Request)
 	// GiveCredentials Keep credentials to connect a machine
 	// (POST /credentials)
 	GiveCredentials(w http.ResponseWriter, r *http.Request)
@@ -1214,6 +1301,9 @@ type ServerInterface interface {
 	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
 	// (POST /machines/{machine}/approval)
 	PreviewApprovalForEveryChange(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewRename Preview renaming a machine
+	// (POST /machines/{machine}/name)
+	PreviewRename(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// CheckTerminal Whether one may open a terminal on the machine now
 	// (GET /machines/{machine}/terminal/check)
 	CheckTerminal(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -1277,6 +1367,9 @@ type ServerInterface interface {
 	// StartSetup Choose a password from a setup code
 	// (POST /setup/start)
 	StartSetup(w http.ResponseWriter, r *http.Request)
+	// PreviewTimeServers Preview setting the time servers of machines
+	// (POST /time-servers)
+	PreviewTimeServers(w http.ResponseWriter, r *http.Request)
 	// GetUpdates The state of updates
 	// (GET /updates)
 	GetUpdates(w http.ResponseWriter, r *http.Request)
@@ -1491,6 +1584,20 @@ func (siw *ServerInterfaceWrapper) PreviewUndo(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewUndo(w, r, change)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewConsole operation middleware
+func (siw *ServerInterfaceWrapper) PreviewConsole(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewConsole(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1831,6 +1938,32 @@ func (siw *ServerInterfaceWrapper) PreviewApprovalForEveryChange(w http.Response
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewApprovalForEveryChange(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRename operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRename(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRename(w, r, machine)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2275,6 +2408,20 @@ func (siw *ServerInterfaceWrapper) StartSetup(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewTimeServers operation middleware
+func (siw *ServerInterfaceWrapper) PreviewTimeServers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewTimeServers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetUpdates operation middleware
 func (siw *ServerInterfaceWrapper) GetUpdates(w http.ResponseWriter, r *http.Request) {
 
@@ -2470,6 +2617,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/local-users", wrapper.PreviewCreateLocalUser)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/local-users/{username}/keys", wrapper.PreviewLocalUserKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/local-users/{username}/remove", wrapper.PreviewRemoveLocalUser)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/name", wrapper.PreviewRename)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/time-servers", wrapper.PreviewTimeServers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/console", wrapper.PreviewConsole)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
@@ -3160,6 +3310,84 @@ func (response PreviewUndo409JSONResponse) VisitPreviewUndoResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConsoleRequestObject struct {
+	Body *PreviewConsoleJSONRequestBody
+}
+
+type PreviewConsoleResponseObject interface {
+	VisitPreviewConsoleResponse(w http.ResponseWriter) error
+}
+
+type PreviewConsole201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewConsole201JSONResponse) VisitPreviewConsoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConsole400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewConsole400JSONResponse) VisitPreviewConsoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConsole401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewConsole401JSONResponse) VisitPreviewConsoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConsole404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewConsole404JSONResponse) VisitPreviewConsoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConsole422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewConsole422JSONResponse) VisitPreviewConsoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3866,6 +4094,85 @@ func (response PreviewApprovalForEveryChange404JSONResponse) VisitPreviewApprova
 type PreviewApprovalForEveryChange422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewApprovalForEveryChange422JSONResponse) VisitPreviewApprovalForEveryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRenameRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewRenameJSONRequestBody
+}
+
+type PreviewRenameResponseObject interface {
+	VisitPreviewRenameResponse(w http.ResponseWriter) error
+}
+
+type PreviewRename201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRename201JSONResponse) VisitPreviewRenameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRename400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewRename400JSONResponse) VisitPreviewRenameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRename401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRename401JSONResponse) VisitPreviewRenameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRename404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRename404JSONResponse) VisitPreviewRenameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRename422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRename422JSONResponse) VisitPreviewRenameResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -5309,6 +5616,84 @@ func (response StartSetup429JSONResponse) VisitStartSetupResponse(w http.Respons
 	return err
 }
 
+type PreviewTimeServersRequestObject struct {
+	Body *PreviewTimeServersJSONRequestBody
+}
+
+type PreviewTimeServersResponseObject interface {
+	VisitPreviewTimeServersResponse(w http.ResponseWriter) error
+}
+
+type PreviewTimeServers201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewTimeServers201JSONResponse) VisitPreviewTimeServersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTimeServers400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewTimeServers400JSONResponse) VisitPreviewTimeServersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTimeServers401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewTimeServers401JSONResponse) VisitPreviewTimeServersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTimeServers404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewTimeServers404JSONResponse) VisitPreviewTimeServersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTimeServers422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewTimeServers422JSONResponse) VisitPreviewTimeServersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetUpdatesRequestObject struct {
 }
 
@@ -5575,6 +5960,9 @@ type StrictServerInterface interface {
 	// PreviewUndo Preview the change that undoes this one
 	// (POST /changes/{change}/undo)
 	PreviewUndo(ctx context.Context, request PreviewUndoRequestObject) (PreviewUndoResponseObject, error)
+	// PreviewConsole Preview sending the console of machines to serial, or taking Lanvoy's part off
+	// (POST /console)
+	PreviewConsole(ctx context.Context, request PreviewConsoleRequestObject) (PreviewConsoleResponseObject, error)
 	// GiveCredentials Keep credentials to connect a machine
 	// (POST /credentials)
 	GiveCredentials(ctx context.Context, request GiveCredentialsRequestObject) (GiveCredentialsResponseObject, error)
@@ -5617,6 +6005,9 @@ type StrictServerInterface interface {
 	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
 	// (POST /machines/{machine}/approval)
 	PreviewApprovalForEveryChange(ctx context.Context, request PreviewApprovalForEveryChangeRequestObject) (PreviewApprovalForEveryChangeResponseObject, error)
+	// PreviewRename Preview renaming a machine
+	// (POST /machines/{machine}/name)
+	PreviewRename(ctx context.Context, request PreviewRenameRequestObject) (PreviewRenameResponseObject, error)
 	// CheckTerminal Whether one may open a terminal on the machine now
 	// (GET /machines/{machine}/terminal/check)
 	CheckTerminal(ctx context.Context, request CheckTerminalRequestObject) (CheckTerminalResponseObject, error)
@@ -5680,6 +6071,9 @@ type StrictServerInterface interface {
 	// StartSetup Choose a password from a setup code
 	// (POST /setup/start)
 	StartSetup(ctx context.Context, request StartSetupRequestObject) (StartSetupResponseObject, error)
+	// PreviewTimeServers Preview setting the time servers of machines
+	// (POST /time-servers)
+	PreviewTimeServers(ctx context.Context, request PreviewTimeServersRequestObject) (PreviewTimeServersResponseObject, error)
 	// GetUpdates The state of updates
 	// (GET /updates)
 	GetUpdates(ctx context.Context, request GetUpdatesRequestObject) (GetUpdatesResponseObject, error)
@@ -6000,6 +6394,37 @@ func (sh *strictHandler) PreviewUndo(w http.ResponseWriter, r *http.Request, cha
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewUndoResponseObject); ok {
 		if err := validResponse.VisitPreviewUndoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewConsole operation middleware
+func (sh *strictHandler) PreviewConsole(w http.ResponseWriter, r *http.Request) {
+	var request PreviewConsoleRequestObject
+
+	var body PreviewConsoleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewConsole(ctx, request.(PreviewConsoleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewConsole")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewConsoleResponseObject); ok {
+		if err := validResponse.VisitPreviewConsoleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -6397,6 +6822,39 @@ func (sh *strictHandler) PreviewApprovalForEveryChange(w http.ResponseWriter, r 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewApprovalForEveryChangeResponseObject); ok {
 		if err := validResponse.VisitPreviewApprovalForEveryChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRename operation middleware
+func (sh *strictHandler) PreviewRename(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewRenameRequestObject
+
+	request.Machine = machine
+
+	var body PreviewRenameJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRename(ctx, request.(PreviewRenameRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRename")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRenameResponseObject); ok {
+		if err := validResponse.VisitPreviewRenameResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -6994,6 +7452,37 @@ func (sh *strictHandler) StartSetup(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(StartSetupResponseObject); ok {
 		if err := validResponse.VisitStartSetupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewTimeServers operation middleware
+func (sh *strictHandler) PreviewTimeServers(w http.ResponseWriter, r *http.Request) {
+	var request PreviewTimeServersRequestObject
+
+	var body PreviewTimeServersJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewTimeServers(ctx, request.(PreviewTimeServersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewTimeServers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewTimeServersResponseObject); ok {
+		if err := validResponse.VisitPreviewTimeServersResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

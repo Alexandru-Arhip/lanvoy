@@ -44,6 +44,8 @@ type pretendMachine struct {
 	breakAcc bool // The account script fails.
 	// sshd refuses local users, as a DenyUsers line would.
 	refuseSignIn bool
+	settings     Settings
+	imageConsole bool // The machine's own settings send the console to serial.
 	slow         bool // Reads wait until the reader gives up.
 	reads        int
 }
@@ -68,6 +70,11 @@ func newPretendMachine(t *testing.T, address, hostName string, givenKey ssh.Publ
 			"debian": {password: "correct horse battery", keys: []ssh.PublicKey{givenKey}, sudo: true},
 		},
 		answers: true,
+		settings: Settings{
+			TimeDaemon: "timesyncd", TimeServers: []string{"0.debian.pool.ntp.org"}, LanvoyTimeServers: []string{},
+			Console: Console{Boot: "grub", Next: true, Now: true, Getty: true},
+		},
+		imageConsole: true,
 	}
 }
 
@@ -175,6 +182,20 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			out = fmt.Appendf(out, "user=%s|%s|%s|%s\n", name, u.comment, expires, strings.Join(keys, ","))
 		}
 		out = append(out, "users_read=yes\n"...)
+		st := p.settings
+		yes := func(b bool) string {
+			if b {
+				return "yes"
+			}
+			return "no"
+		}
+		getty := "inactive"
+		if st.Console.Getty {
+			getty = "active"
+		}
+		out = fmt.Appendf(out, "time_daemon=%s\ntime_servers=%s\ntime_lanvoy=%s\nconsole=%s %s %s %s %s\nsettings_read=yes\n",
+			st.TimeDaemon, strings.Join(st.TimeServers, " "), strings.Join(st.LanvoyTimeServers, " "),
+			st.Console.Boot, yes(st.Console.Next), yes(st.Console.Now), getty, yes(st.Console.Lanvoy))
 		// As the read script prints them: every product, empty when absent.
 		for _, product := range products {
 			version := ""
@@ -328,6 +349,40 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			u.expired = true
 		default:
 			delete(p.users, user)
+		}
+		return nil, nil
+	case asRoot(AccountName, renameScript):
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		lines := strings.Split(string(stdin), "\n")
+		p.facts.HostName = lines[1]
+		return nil, nil
+	case nameStateScript:
+		return []byte(p.facts.HostName + "\nyes\n"), nil
+	case asRoot(AccountName, timesyncdScript), asRoot(AccountName, chronyScript):
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		servers := strings.Fields(string(stdin))
+		p.settings.LanvoyTimeServers = append([]string{}, servers...)
+		p.settings.TimeServers = append([]string{}, servers...)
+		if len(servers) == 0 {
+			p.settings.TimeServers = []string{"0.debian.pool.ntp.org"}
+		}
+		return nil, nil
+	case asRoot(AccountName, consoleOnScript):
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		p.settings.Console.Next, p.settings.Console.Getty, p.settings.Console.Lanvoy = true, true, true
+		return nil, nil
+	case asRoot(AccountName, consoleOffScript):
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		if p.settings.Console.Lanvoy {
+			p.settings.Console.Lanvoy, p.settings.Console.Next = false, p.imageConsole
 		}
 		return nil, nil
 	case userStateScript:

@@ -210,6 +210,34 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     page.getByText("Lanvoy has created no local user yet."),
   ).toBeVisible();
 
+  // lab-1's time servers set by Lanvoy, then the distribution's again.
+  const settings = page.getByRole("link", { name: "Time servers and console" });
+  await settings.click();
+  await page.getByRole("checkbox", { name: "lab-1" }).check();
+  await page.getByLabel(/Time servers, one per line/).fill("192.168.150.1");
+  await page
+    .getByRole("button", { name: "Preview setting the time servers" })
+    .click();
+  await startAndSucceed(page);
+  await settings.click();
+  await expect(page.getByTestId("settings-lab-1")).toContainText(
+    "192.168.150.1, set by Lanvoy",
+  );
+  await page.getByRole("checkbox", { name: "lab-1" }).check();
+  await page
+    .getByRole("button", {
+      name: "Preview giving back the distribution's time servers",
+    })
+    .click();
+  await startAndSucceed(page);
+  await settings.click();
+  await expect(page.getByTestId("settings-lab-1")).toContainText(
+    "pool.ntp.org",
+  );
+  await expect(page.getByTestId("settings-lab-1")).not.toContainText(
+    "set by Lanvoy",
+  );
+
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.
   await page.getByRole("link", { name: "People" }).click();

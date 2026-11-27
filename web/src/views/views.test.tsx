@@ -647,6 +647,15 @@ describe("scopes", () => {
           reachable: true,
           missedReads: 0,
           readError: "",
+          settings: {
+            timeDaemon: "timesyncd",
+            timeServers: ["192.168.150.1"],
+            lanvoyTimeServers: ["192.168.150.1"],
+            console: "on from the next restart, by Lanvoy",
+            consoleOn: true,
+            consoleByLanvoy: true,
+            consoleBoot: "grub",
+          },
         },
       },
       {
@@ -668,6 +677,12 @@ describe("scopes", () => {
     );
     expect(screen.getByTestId("user-svc").textContent).toContain(
       "Lanvoy, as a local user",
+    );
+    expect(screen.getByTestId("time-servers").textContent).toBe(
+      "192.168.150.1, set by Lanvoy",
+    );
+    expect(screen.getByTestId("console").textContent).toBe(
+      "on from the next restart, by Lanvoy",
     );
     fireEvent.click(
       screen.getByRole("button", { name: "Make every change need approval" }),
@@ -874,6 +889,92 @@ describe("local users", () => {
       expect(
         requests.find((r) => r.path === "/api/v1/local-users/svc/remove")?.body,
       ).toEqual({ machines: [3] });
+    });
+  });
+});
+
+describe("time servers and console", () => {
+  const machines = [
+    {
+      id: 3,
+      hostName: "lab-1",
+      state: "adopted",
+      settings: {
+        timeDaemon: "timesyncd",
+        timeServers: ["0.debian.pool.ntp.org"],
+        lanvoyTimeServers: [],
+        console: "on",
+        consoleOn: true,
+        consoleByLanvoy: false,
+        consoleBoot: "grub",
+      },
+    },
+    { id: 4, hostName: "lab-2", state: "adopted" },
+  ];
+
+  test("time servers are set on the machines chosen", async () => {
+    const requests = renderApp("/settings", [
+      session,
+      { method: "GET", path: "/machines", status: 200, body: machines },
+      {
+        method: "POST",
+        path: "/time-servers",
+        status: 201,
+        body: { ...report, change: 18 },
+      },
+      { method: "GET", path: "/changes/18", status: 200, body: report },
+    ]);
+    expect((await screen.findByTestId("settings-lab-1")).textContent).toContain(
+      "0.debian.pool.ntp.org",
+    );
+    expect(screen.getByTestId("settings-lab-2").textContent).toContain(
+      "not read yet",
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "lab-1" }));
+    expect(
+      screen.getByRole("button", {
+        name: "Preview giving back the distribution's time servers",
+      }),
+    ).toBeDefined();
+    fireEvent.change(screen.getByRole("textbox", { name: /Time servers/ }), {
+      target: { value: "192.168.150.1\n\nntp.example.org" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview setting the time servers" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/time-servers")?.body,
+      ).toEqual({
+        servers: ["192.168.150.1", "ntp.example.org"],
+        machines: [3],
+      });
+    });
+  });
+
+  test("the console goes to serial on the machines chosen", async () => {
+    const requests = renderApp("/settings", [
+      session,
+      { method: "GET", path: "/machines", status: 200, body: machines },
+      {
+        method: "POST",
+        path: "/console",
+        status: 201,
+        body: { ...report, change: 19 },
+      },
+      { method: "GET", path: "/changes/19", status: 200, body: report },
+    ]);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "lab-2" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Preview sending the console to serial",
+      }),
+    );
+    await waitFor(() => {
+      expect(requests.find((r) => r.path === "/api/v1/console")?.body).toEqual({
+        on: true,
+        machines: [4],
+      });
     });
   });
 });

@@ -25,7 +25,11 @@ export function Machine() {
   const mark = $api.useMutation("post", "/machines/{machine}/approval", {
     onSuccess: toChange,
   });
+  const rename = $api.useMutation("post", "/machines/{machine}/name", {
+    onSuccess: toChange,
+  });
   const [zone, setZone] = useState("");
+  const [name, setName] = useState("");
 
   if (machine.isError) {
     return <p role="alert">{message(machine.error)}</p>;
@@ -38,6 +42,11 @@ export function Machine() {
     event.preventDefault();
     timeZone.mutate({ ...path, body: { zone } });
   };
+  const previewRename = (event: SubmitEvent) => {
+    event.preventDefault();
+    rename.mutate({ ...path, body: { name } });
+  };
+  const proxmox = m.products.some((p) => p.name.startsWith("Proxmox"));
 
   return (
     <>
@@ -63,6 +72,24 @@ export function Machine() {
           <tr>
             <th>Time zone</th>
             <td data-testid="time-zone">{m.timeZone}</td>
+          </tr>
+          <tr>
+            <th>Time servers</th>
+            <td data-testid="time-servers">
+              {m.settings
+                ? `${m.settings.timeServers.join(", ") || "none"}, ${
+                    m.settings.lanvoyTimeServers.length > 0
+                      ? "set by Lanvoy"
+                      : "the distribution's"
+                  }`
+                : "not read yet"}
+            </td>
+          </tr>
+          <tr>
+            <th>Console</th>
+            <td data-testid="console">
+              {m.settings ? m.settings.console : "not read yet"}
+            </td>
           </tr>
           <tr>
             <th>Address</th>
@@ -185,6 +212,37 @@ export function Machine() {
             </button>
           </form>
           {timeZone.isError && <p role="alert">{message(timeZone.error)}</p>}
+          <h2>Name</h2>
+          {proxmox ? (
+            <p>
+              Proxmox hosts keep their name: their guests&apos; configuration,
+              certificates and cluster rely on it.
+            </p>
+          ) : (
+            <form onSubmit={previewRename}>
+              <label>
+                New name, without a domain
+                <input
+                  name="name"
+                  placeholder="web-1"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                  }}
+                  required
+                />
+              </label>
+              <button type="submit" disabled={rename.isPending}>
+                Preview renaming
+              </button>
+            </form>
+          )}
+          {rename.isError && <p role="alert">{message(rename.error)}</p>}
+          <p>
+            <Link to="/settings">
+              Change the time servers or the console of machines
+            </Link>
+          </p>
         </section>
       )}
 
