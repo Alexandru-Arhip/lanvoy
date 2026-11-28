@@ -270,6 +270,7 @@ func differences(held, read Facts) []difference {
 	if read.Settings != nil {
 		compare("time servers", held.Settings.timeServersText(), read.Settings.timeServersText())
 		compare("console", held.Settings.ConsoleText(), read.Settings.ConsoleText())
+		compare("DNS resolvers", held.Settings.resolversText(), read.Settings.resolversText())
 	}
 	found = append(found, userDifferences(held.Users, read.Users)...)
 	found = append(found, packageDifferences(held.Packages, read.Packages)...)

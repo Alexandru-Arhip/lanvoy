@@ -216,7 +216,9 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible();
 
   // lab-1's time servers set by Lanvoy, then the distribution's again.
-  const settings = page.getByRole("link", { name: "Time servers and console" });
+  const settings = page.getByRole("link", {
+    name: "Time servers, console and DNS servers",
+  });
   await settings.click();
   await page.getByRole("checkbox", { name: "lab-1" }).check();
   await page.getByLabel(/Time servers, one per line/).fill("192.168.150.1");
@@ -280,6 +282,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await page.getByLabel("Range").fill("192.168.150.0/24");
   await page.getByLabel("Gateway").fill("192.168.150.1");
   await page.getByLabel(/DNS servers/).fill("192.168.150.1");
+  await page.getByLabel(/DNS domain/).fill("lab");
   await page.getByLabel("Purpose").fill("The lab");
   await page.getByRole("button", { name: "Add the subnet" }).click();
   const labSubnet = page.getByTestId("subnet-192.168.150.0/24");
@@ -355,6 +358,28 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(page.getByTestId("network-changes")).toContainText(
     "Lanvoy set up no bond, bridge or VLAN interface here.",
   );
+
+  // lab-1 takes its subnet's DNS servers from the plan, under the timer,
+  // then its own back.
+  await settings.click();
+  await page.getByRole("checkbox", { name: "lab-1" }).check();
+  await page
+    .getByRole("button", {
+      name: "Preview giving them their subnet's DNS servers",
+    })
+    .click();
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(page.getByTestId("resolvers")).toHaveText(
+    "192.168.150.1, set by Lanvoy; as the plan gives 192.168.150.0/24",
+  );
+  await settings.click();
+  await page.getByRole("checkbox", { name: "lab-1" }).check();
+  await page
+    .getByRole("button", { name: "Preview giving them back their own" })
+    .click();
+  await startAndSucceed(page);
 
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.

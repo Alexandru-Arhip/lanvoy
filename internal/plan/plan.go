@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -69,11 +70,13 @@ type Assignment struct {
 // Subnet is a subnet of the plan, with its reserved ranges, its
 // assignments and the next address Lanvoy would hand out.
 type Subnet struct {
-	ID          int64
-	Network     netip.Prefix
-	VLAN        *VLAN
-	Gateway     netip.Addr // Invalid when it has none.
-	DNSServers  []netip.Addr
+	ID         int64
+	Network    netip.Prefix
+	VLAN       *VLAN
+	Gateway    netip.Addr // Invalid when it has none.
+	DNSServers []netip.Addr
+	// Domain is its DNS domain; empty when its addresses go unchecked.
+	Domain      string
 	Purpose     string
 	Reserved    []Range
 	Assignments []Assignment
@@ -102,7 +105,18 @@ type SubnetInput struct {
 	VLAN       int64 // The plan's VLAN, or zero for none.
 	Gateway    netip.Addr
 	DNSServers []netip.Addr
+	Domain     string
 	Purpose    string
+}
+
+// domainPattern is a DNS domain of one or more labels, in lowercase.
+var domainPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+
+// normalized writes what an engineer enters of a subnet as the plan keeps
+// it: its domain in lowercase, without a final dot.
+func (in SubnetInput) normalized() SubnetInput {
+	in.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(in.Domain), "."))
+	return in
 }
 
 // AssignmentInput is what an engineer enters of an assignment: a machine
@@ -127,11 +141,15 @@ type Service struct {
 	// changes.
 	foundMu sync.Mutex
 	found   string
+	// dnsPort is where DNS servers answer; tests change it. dnsWork runs
+	// the checks an edit of the plan asks for.
+	dnsPort uint16
+	dnsWork sync.WaitGroup
 }
 
 // New returns a Service on the record in db, connected as the core's role.
 func New(db *pgxpool.Pool) *Service {
-	return &Service{db: db, now: time.Now}
+	return &Service{db: db, now: time.Now, dnsPort: 53}
 }
 
 // OnChange has the service call f after each edit of the plan.
@@ -169,7 +187,7 @@ func (s *Service) Plan(ctx context.Context) (Plan, error) {
 	}); err != nil {
 		return Plan{}, err
 	}
-	rows, err = s.db.Query(ctx, "SELECT id, network, vlan, gateway, dns_servers, purpose, scanning FROM facts.subnets ORDER BY network")
+	rows, err = s.db.Query(ctx, "SELECT id, network, vlan, gateway, dns_servers, domain, purpose, scanning FROM facts.subnets ORDER BY network")
 	if err != nil {
 		return Plan{}, err
 	}
@@ -177,7 +195,7 @@ func (s *Service) Plan(ctx context.Context) (Plan, error) {
 		var sn Subnet
 		var vlan *int64
 		var gateway *netip.Addr
-		err := row.Scan(&sn.ID, &sn.Network, &vlan, &gateway, &sn.DNSServers, &sn.Purpose, &sn.Scanning)
+		err := row.Scan(&sn.ID, &sn.Network, &vlan, &gateway, &sn.DNSServers, &sn.Domain, &sn.Purpose, &sn.Scanning)
 		if gateway != nil {
 			sn.Gateway = *gateway
 		}
@@ -392,6 +410,9 @@ func (in SubnetInput) check(network netip.Prefix) error {
 			return invalid("the DNS server %s is not an IPv4 address", d)
 		}
 	}
+	if in.Domain != "" && (len(in.Domain) > 253 || !domainPattern.MatchString(in.Domain)) {
+		return invalid("%q is not a DNS domain, such as lab.example.com", in.Domain)
+	}
 	return checkText("purpose", in.Purpose, false)
 }
 
@@ -409,6 +430,9 @@ func subnetText(in SubnetInput, vlan string) string {
 			dns[i] = d.String()
 		}
 		parts = append(parts, "DNS "+strings.Join(dns, ", "))
+	}
+	if in.Domain != "" {
+		parts = append(parts, "domain "+in.Domain)
 	}
 	if in.Purpose != "" {
 		parts = append(parts, in.Purpose)
@@ -442,6 +466,7 @@ func addrOrNil(a netip.Addr) *netip.Addr {
 
 // AddSubnet adds a subnet to the plan.
 func (s *Service) AddSubnet(ctx context.Context, person int64, in SubnetInput) (int64, error) {
+	in = in.normalized()
 	network := in.Network.Masked()
 	switch {
 	case !network.IsValid() || !network.Addr().Is4():
@@ -461,8 +486,8 @@ func (s *Service) AddSubnet(ctx context.Context, person int64, in SubnetInput) (
 			return err
 		}
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO facts.subnets (network, vlan, gateway, dns_servers, purpose) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-			network, vlan, addrOrNil(in.Gateway), nonNil(in.DNSServers), in.Purpose).Scan(&id); err != nil {
+			INSERT INTO facts.subnets (network, vlan, gateway, dns_servers, domain, purpose) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			network, vlan, addrOrNil(in.Gateway), nonNil(in.DNSServers), in.Domain, in.Purpose).Scan(&id); err != nil {
 			return err
 		}
 		return record(ctx, tx, person, 0, "subnet "+network.String(), "none", subnetText(in, vlanText))
@@ -477,16 +502,18 @@ func nonNil(list []netip.Addr) []netip.Addr {
 	return list
 }
 
-// EditSubnet changes a subnet's VLAN, gateway, DNS servers and purpose; its
-// range stays.
+// EditSubnet changes a subnet's VLAN, gateway, DNS servers, domain and
+// purpose; its range stays. The records its machines need are checked again.
 func (s *Service) EditSubnet(ctx context.Context, person, id int64, in SubnetInput) error {
-	return s.edit(ctx, func(tx pgx.Tx) error {
+	in = in.normalized()
+	var machines []int64
+	err := s.edit(ctx, func(tx pgx.Tx) error {
 		var before SubnetInput
 		var vlan *int64
 		var gateway *netip.Addr
 		var network netip.Prefix
-		if err := tx.QueryRow(ctx, "SELECT network, vlan, gateway, dns_servers, purpose FROM facts.subnets WHERE id = $1 FOR UPDATE", id).Scan(
-			&network, &vlan, &gateway, &before.DNSServers, &before.Purpose); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT network, vlan, gateway, dns_servers, domain, purpose FROM facts.subnets WHERE id = $1 FOR UPDATE", id).Scan(
+			&network, &vlan, &gateway, &before.DNSServers, &before.Domain, &before.Purpose); err != nil {
 			return notFound(err)
 		}
 		if err := in.check(network); err != nil {
@@ -512,12 +539,23 @@ func (s *Service) EditSubnet(ctx context.Context, person, id int64, in SubnetInp
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE facts.subnets SET vlan = $2, gateway = $3, dns_servers = $4, purpose = $5 WHERE id = $1",
-			id, newVLAN, addrOrNil(in.Gateway), nonNil(in.DNSServers), in.Purpose); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE facts.subnets SET vlan = $2, gateway = $3, dns_servers = $4, domain = $5, purpose = $6 WHERE id = $1",
+			id, newVLAN, addrOrNil(in.Gateway), nonNil(in.DNSServers), in.Domain, in.Purpose); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, "SELECT DISTINCT machine_id FROM facts.assignments WHERE subnet = $1 AND machine_id IS NOT NULL", id)
+		if err != nil {
+			return err
+		}
+		if machines, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
 			return err
 		}
 		return record(ctx, tx, person, 0, "subnet "+network.String(), subnetText(before, beforeVLAN), subnetText(in, vlanText))
 	})
+	if err == nil && len(machines) > 0 {
+		s.checkSoon(machines...)
+	}
+	return err
 }
 
 // RemoveSubnet removes a subnet that holds no assignments, with its
@@ -704,6 +742,9 @@ func (s *Service) Assign(ctx context.Context, person int64, a AssignmentInput) (
 		}
 		return record(ctx, tx, person, a.Machine, "address "+a.Address.String(), "none", assignmentText(a, hostName))
 	})
+	if err == nil && a.Machine != 0 {
+		s.checkSoon(a.Machine)
+	}
 	return id, err
 }
 
@@ -724,8 +765,8 @@ func whyNot(sn Subnet, addr netip.Addr) string {
 
 // Unassign removes an assignment.
 func (s *Service) Unassign(ctx context.Context, person, id int64) error {
-	return s.edit(ctx, func(tx pgx.Tx) error {
-		var a AssignmentInput
+	var a AssignmentInput
+	err := s.edit(ctx, func(tx pgx.Tx) error {
 		var machine *int64
 		var hostName string
 		if err := tx.QueryRow(ctx, `
@@ -742,4 +783,8 @@ func (s *Service) Unassign(ctx context.Context, person, id int64) error {
 		}
 		return record(ctx, tx, person, a.Machine, "address "+a.Address.String(), assignmentText(a, hostName), "none")
 	})
+	if err == nil && a.Machine != 0 {
+		s.checkSoon(a.Machine)
+	}
+	return err
 }

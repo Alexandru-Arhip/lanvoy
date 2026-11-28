@@ -5,7 +5,8 @@ import { $api, message } from "../api/client";
 import { MachinePicker } from "./MachinePicker";
 
 /**
- * The time servers and the console, on the machines one chooses.
+ * The time servers, the console and the DNS servers, on the machines one
+ * chooses.
  */
 export function Settings() {
   const navigate = useNavigate();
@@ -16,6 +17,7 @@ export function Settings() {
   };
   const servers = $api.useMutation("post", "/time-servers", toChange);
   const consoleChange = $api.useMutation("post", "/console", toChange);
+  const resolvers = $api.useMutation("post", "/resolvers", toChange);
   const [chosen, setChosen] = useState<number[]>([]);
   const [text, setText] = useState("");
   const adopted = (machines.data ?? []).filter((m) => m.state !== "observed");
@@ -27,13 +29,14 @@ export function Settings() {
 
   return (
     <>
-      <h1>Time servers and console</h1>
+      <h1>Time servers, console and DNS servers</h1>
       <table>
         <thead>
           <tr>
             <th>Machine</th>
             <th>Time servers</th>
             <th>Console</th>
+            <th>DNS servers</th>
           </tr>
         </thead>
         <tbody>
@@ -50,6 +53,15 @@ export function Settings() {
                   : "not read yet"}
               </td>
               <td>{m.settings ? m.settings.console : "not read yet"}</td>
+              <td data-testid={`resolvers-${m.hostName}`}>
+                {m.settings
+                  ? `${m.settings.resolvers.join(", ") || "none"}${
+                      m.settings.lanvoyResolvers.length > 0
+                        ? ", set by Lanvoy"
+                        : ""
+                    }`
+                  : "not read yet"}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -119,6 +131,33 @@ export function Settings() {
         {consoleChange.isError && (
           <p role="alert">{message(consoleChange.error)}</p>
         )}
+      </section>
+      <section>
+        <h2>DNS servers</h2>
+        <p>
+          Each machine takes the DNS servers the address plan gives the subnet
+          of the address Lanvoy reaches it on. On netplan, they apply under a
+          timer of 2 minutes, as network changes do.
+        </p>
+        <button
+          type="button"
+          disabled={resolvers.isPending || chosen.length === 0}
+          onClick={() => {
+            resolvers.mutate({ body: { on: true, machines: chosen } });
+          }}
+        >
+          Preview giving them their subnet&apos;s DNS servers
+        </button>
+        <button
+          type="button"
+          disabled={resolvers.isPending || chosen.length === 0}
+          onClick={() => {
+            resolvers.mutate({ body: { on: false, machines: chosen } });
+          }}
+        >
+          Preview giving them back their own
+        </button>
+        {resolvers.isError && <p role="alert">{message(resolvers.error)}</p>}
       </section>
     </>
   );

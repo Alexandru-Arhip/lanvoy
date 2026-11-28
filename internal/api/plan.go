@@ -59,7 +59,7 @@ func (s *Server) GetPlan(ctx context.Context, _ GetPlanRequestObject) (GetPlanRe
 	}
 	for i, sn := range p.Subnets {
 		ps := PlanSubnet{
-			Id: sn.ID, Network: sn.Network.String(), Gateway: addrText(sn.Gateway), Purpose: sn.Purpose, NextFree: addrText(sn.NextFree),
+			Id: sn.ID, Network: sn.Network.String(), Gateway: addrText(sn.Gateway), Domain: sn.Domain, Purpose: sn.Purpose, NextFree: addrText(sn.NextFree),
 			DnsServers: make([]string, len(sn.DNSServers)), Reserved: make([]ReservedRange, len(sn.Reserved)), Assignments: make([]Assignment, len(sn.Assignments)),
 			Scanning: sn.Scanning, Unknown: make([]UnknownAddress, len(sn.Unknown)),
 		}
@@ -117,7 +117,7 @@ func (s *Server) RemoveVlan(ctx context.Context, req RemoveVlanRequestObject) (R
 
 // subnetInput reads what an engineer entered of a subnet.
 func subnetInput(f SubnetFields, withNetwork bool) (plan.SubnetInput, error) {
-	in := plan.SubnetInput{VLAN: f.Vlan, Purpose: f.Purpose}
+	in := plan.SubnetInput{VLAN: f.Vlan, Purpose: f.Purpose, Domain: value(f.Domain)}
 	if withNetwork {
 		network, err := netip.ParsePrefix(f.Network)
 		if err != nil {

@@ -521,6 +521,28 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /resolvers:
+    post:
+      operationId: previewResolvers
+      summary: Preview giving machines their subnet's DNS servers, or giving them back their own
+      description: Each machine takes the DNS servers the plan gives the subnet of the address Lanvoy reaches it on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolversRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /packages/install:
     post:
       operationId: previewInstallPackages
@@ -1992,7 +2014,7 @@ components:
           type: string
     PlanSubnet:
       type: object
-      required: [id, network, gateway, dnsServers, purpose, reserved, assignments, nextFree, scanning, unknown]
+      required: [id, network, gateway, dnsServers, domain, purpose, reserved, assignments, nextFree, scanning, unknown]
       properties:
         id:
           type: integer
@@ -2009,6 +2031,9 @@ components:
           type: array
           items:
             type: string
+        domain:
+          description: Its DNS domain; empty when its addresses go unchecked.
+          type: string
         purpose:
           type: string
         reserved:
@@ -2094,6 +2119,10 @@ components:
           type: array
           items:
             type: string
+        domain:
+          description: Its DNS domain, where the names of the machines its addresses go to are checked; empty for none.
+          type: string
+          example: lab.example.com
         purpose:
           type: string
     ReservedRange:
@@ -2451,6 +2480,19 @@ components:
           items:
             type: integer
             format: int64
+    ResolversRequest:
+      type: object
+      additionalProperties: false
+      required: ["on", machines]
+      properties:
+        "on":
+          description: Give each machine its subnet's DNS servers from the plan, or give it back its own.
+          type: boolean
+        machines:
+          type: array
+          items:
+            type: integer
+            format: int64
     ConsoleRequest:
       type: object
       additionalProperties: false
@@ -2465,10 +2507,20 @@ components:
             type: integer
             format: int64
     Settings:
-      description: The time servers and the console, once read.
+      description: The time servers, the console and the DNS servers, once read.
       type: object
-      required: [timeDaemon, timeServers, lanvoyTimeServers, console, consoleOn, consoleByLanvoy, consoleBoot]
+      required: [timeDaemon, timeServers, lanvoyTimeServers, console, consoleOn, consoleByLanvoy, consoleBoot, resolvers, lanvoyResolvers]
       properties:
+        resolvers:
+          description: The DNS servers the machine uses.
+          type: array
+          items:
+            type: string
+        lanvoyResolvers:
+          description: The DNS servers Lanvoy set; none means the machine's own.
+          type: array
+          items:
+            type: string
         timeDaemon:
           description: What keeps the time.
           type: string

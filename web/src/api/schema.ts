@@ -454,6 +454,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/resolvers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview giving machines their subnet's DNS servers, or giving them back their own
+         * @description Each machine takes the DNS servers the plan gives the subnet of the address Lanvoy reaches it on.
+         */
+        post: operations["previewResolvers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/install": {
         parameters: {
             query?: never;
@@ -1543,6 +1563,8 @@ export interface components {
             /** @description Empty when it has none. */
             gateway: string;
             dnsServers: string[];
+            /** @description Its DNS domain; empty when its addresses go unchecked. */
+            domain: string;
             purpose: string;
             reserved: components["schemas"]["ReservedRange"][];
             assignments: components["schemas"]["Assignment"][];
@@ -1587,6 +1609,11 @@ export interface components {
             /** @description Empty for none. */
             gateway: string;
             dnsServers: string[];
+            /**
+             * @description Its DNS domain, where the names of the machines its addresses go to are checked; empty for none.
+             * @example lab.example.com
+             */
+            domain?: string;
             purpose: string;
         };
         ReservedRange: {
@@ -1775,13 +1802,22 @@ export interface components {
             servers: string[];
             machines: number[];
         };
+        ResolversRequest: {
+            /** @description Give each machine its subnet's DNS servers from the plan, or give it back its own. */
+            on: boolean;
+            machines: number[];
+        };
         ConsoleRequest: {
             /** @description Send the console to serial, or take off what Lanvoy added for it. */
             on: boolean;
             machines: number[];
         };
-        /** @description The time servers and the console, once read. */
+        /** @description The time servers, the console and the DNS servers, once read. */
         Settings: {
+            /** @description The DNS servers the machine uses. */
+            resolvers: string[];
+            /** @description The DNS servers Lanvoy set; none means the machine's own. */
+            lanvoyResolvers: string[];
             /**
              * @description What keeps the time.
              * @enum {string}
@@ -2702,6 +2738,26 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ConsoleRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewResolvers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolversRequest"];
             };
         };
         responses: {

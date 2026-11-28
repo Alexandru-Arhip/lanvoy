@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -80,6 +81,35 @@ type Settings struct {
 	// distribution's own.
 	LanvoyTimeServers []string `json:"lanvoy_time_servers"`
 	Console           Console  `json:"console"`
+	// Resolvers are the DNS servers it uses; nil until read.
+	// LanvoyResolvers are the ones Lanvoy set; none means the machine's own.
+	Resolvers       []string `json:"resolvers"`
+	LanvoyResolvers []string `json:"lanvoy_resolvers"`
+}
+
+// readResolversShell prints the DNS servers the machine uses, as
+// systemd-resolved has them where it runs, or else /etc/resolv.conf, and
+// those Lanvoy set.
+const readResolversShell = `if systemctl is-active --quiet systemd-resolved 2>/dev/null && command -v resolvectl >/dev/null 2>&1; then
+  printf 'resolvers=%s\n' "$(resolvectl dns 2>/dev/null | sed 's/^[^:]*://' | tr ' ' '\n' | grep -E '^[0-9]+([.][0-9]+){3}$' | sort -u | tr '\n' ' ')"
+else
+  printf 'resolvers=%s\n' "$(awk '$1 == "nameserver" {print $2}' /etc/resolv.conf 2>/dev/null | grep -E '^[0-9]+([.][0-9]+){3}$' | tr '\n' ' ')"
+fi
+if [ -r /var/lib/lanvoy/network/resolvers.json ]; then
+  printf 'resolvers_lanvoy=%s\n' "$(tr -d '\n' </var/lib/lanvoy/network/resolvers.json)"
+fi
+`
+
+// resolversText writes the DNS servers as the history shows them; nothing
+// until read.
+func (s *Settings) resolversText() string {
+	if s == nil || s.Resolvers == nil {
+		return ""
+	}
+	if len(s.Resolvers) == 0 {
+		return "none"
+	}
+	return strings.Join(s.Resolvers, ", ")
 }
 
 // Console is whether the console goes to the serial port.
@@ -217,7 +247,7 @@ lanvoy=no
 [ -f /etc/default/grub.d/90-lanvoy-console.cfg ] && lanvoy=yes
 printf 'console=%s %s %s %s %s\n' "$boot" "$(has_serial "$next")" "$(has_serial "$(cat /proc/cmdline)")" "$(systemctl is-active serial-getty@ttyS0 2>/dev/null)" "$lanvoy"
 printf 'settings_read=yes\n'
-` + readPackagesShell + readUpdatesShell + readNetworkShell
+` + readPackagesShell + readUpdatesShell + readNetworkShell + readResolversShell
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -348,6 +378,14 @@ func parseSettings(values map[string]string) *Settings {
 	s.Console = Console{
 		Boot: console[0], Next: console[1] == "yes", Now: console[2] == "yes",
 		Getty: console[3] == "active", Lanvoy: console[4] == "yes",
+	}
+	if text, ok := values["resolvers"]; ok {
+		s.Resolvers = append([]string{}, strings.Fields(text)...)
+	}
+	s.LanvoyResolvers = []string{}
+	var lanvoy Resolvers
+	if json.Unmarshal([]byte(values["resolvers_lanvoy"]), &lanvoy) == nil {
+		s.LanvoyResolvers = append(s.LanvoyResolvers, lanvoy.Servers...)
 	}
 	return s
 }

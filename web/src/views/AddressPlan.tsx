@@ -143,6 +143,8 @@ function SubnetFields({
   setGateway,
   dns,
   setDns,
+  domain,
+  setDomain,
   purpose,
   setPurpose,
 }: {
@@ -153,6 +155,8 @@ function SubnetFields({
   setGateway: (v: string) => void;
   dns: string;
   setDns: (v: string) => void;
+  domain: string;
+  setDomain: (v: string) => void;
   purpose: string;
   setPurpose: (v: string) => void;
 }) {
@@ -189,6 +193,16 @@ function SubnetFields({
           value={dns}
           onChange={(e) => {
             setDns(e.target.value);
+          }}
+        />
+      </label>
+      <label>
+        DNS domain
+        <input
+          placeholder="lab.example.com"
+          value={domain}
+          onChange={(e) => {
+            setDomain(e.target.value);
           }}
         />
       </label>
@@ -269,11 +283,12 @@ function AddSubnet({
   const [vlan, setVlan] = useState(0);
   const [gateway, setGateway] = useState(prefill?.gateway ?? "");
   const [dns, setDns] = useState("");
+  const [domain, setDomain] = useState("");
   const [purpose, setPurpose] = useState("");
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
     add.mutate({
-      body: { network, vlan, gateway, dnsServers: list(dns), purpose },
+      body: { network, vlan, gateway, dnsServers: list(dns), domain, purpose },
     });
   };
   return (
@@ -294,7 +309,7 @@ function AddSubnet({
         </label>
         <SubnetFields
           {...{ vlans, vlan, setVlan, gateway, setGateway, dns, setDns }}
-          {...{ purpose, setPurpose }}
+          {...{ domain, setDomain, purpose, setPurpose }}
         />
         <button type="submit" disabled={add.isPending}>
           Add the subnet
@@ -348,6 +363,7 @@ function Subnet({
   const [vlan, setVlan] = useState(subnet.vlan?.id ?? 0);
   const [gateway, setGateway] = useState(subnet.gateway);
   const [dns, setDns] = useState(subnet.dnsServers.join(", "));
+  const [domain, setDomain] = useState(subnet.domain);
   const [purpose, setPurpose] = useState(subnet.purpose);
   const [first, setFirst] = useState("");
   const [last, setLast] = useState("");
@@ -378,6 +394,7 @@ function Subnet({
           subnet.dnsServers.length > 0
             ? `DNS ${subnet.dnsServers.join(", ")}`
             : "",
+          subnet.domain ? `domain ${subnet.domain}` : "",
           subnet.purpose,
         ]
           .filter(Boolean)
@@ -621,6 +638,7 @@ function Subnet({
                 vlan,
                 gateway,
                 dnsServers: list(dns),
+                domain,
                 purpose,
               },
             });
@@ -628,7 +646,7 @@ function Subnet({
         >
           <SubnetFields
             {...{ vlans, vlan, setVlan, gateway, setGateway, dns, setDns }}
-            {...{ purpose, setPurpose }}
+            {...{ domain, setDomain, purpose, setPurpose }}
           />
           <button type="submit" disabled={edit.isPending}>
             Save the subnet

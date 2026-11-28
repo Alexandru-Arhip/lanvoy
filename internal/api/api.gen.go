@@ -885,7 +885,7 @@ type Machine struct {
 	ReadAt    time.Time `json:"readAt"`
 	ReadError string    `json:"readError"`
 
-	// Settings The time servers and the console, once read.
+	// Settings The time servers, the console and the DNS servers, once read.
 	Settings   *Settings    `json:"settings,omitempty"`
 	StartedAt  time.Time    `json:"startedAt"`
 	State      MachineState `json:"state"`
@@ -1132,6 +1132,9 @@ type PlanSubnet struct {
 	Assignments []Assignment `json:"assignments"`
 	DnsServers  []string     `json:"dnsServers"`
 
+	// Domain Its DNS domain; empty when its addresses go unchecked.
+	Domain string `json:"domain"`
+
 	// Gateway Empty when it has none.
 	Gateway string `json:"gateway"`
 	Id      int64  `json:"id"`
@@ -1225,6 +1228,14 @@ type ReservedRange struct {
 	Purpose string `json:"purpose"`
 }
 
+// ResolversRequest defines model for ResolversRequest.
+type ResolversRequest struct {
+	Machines []int64 `json:"machines"`
+
+	// On Give each machine its subnet's DNS servers from the plan, or give it back its own.
+	On bool `json:"on"`
+}
+
 // RestartRequest defines model for RestartRequest.
 type RestartRequest struct {
 	Machines []int64 `json:"machines"`
@@ -1274,7 +1285,7 @@ type Session struct {
 // SessionRole defines model for Session.Role.
 type SessionRole string
 
-// Settings The time servers and the console, once read.
+// Settings The time servers, the console and the DNS servers, once read.
 type Settings struct {
 	// Console The console, as the history writes it.
 	//
@@ -1288,8 +1299,14 @@ type Settings struct {
 	// ConsoleOn The console goes to serial from the next start, with a login prompt.
 	ConsoleOn bool `json:"consoleOn"`
 
+	// LanvoyResolvers The DNS servers Lanvoy set; none means the machine's own.
+	LanvoyResolvers []string `json:"lanvoyResolvers"`
+
 	// LanvoyTimeServers The servers Lanvoy set; none means the distribution's own.
 	LanvoyTimeServers []string `json:"lanvoyTimeServers"`
+
+	// Resolvers The DNS servers the machine uses.
+	Resolvers []string `json:"resolvers"`
 
 	// TimeDaemon What keeps the time.
 	TimeDaemon SettingsTimeDaemon `json:"timeDaemon"`
@@ -1359,6 +1376,11 @@ type StepReportResult string
 // SubnetFields defines model for SubnetFields.
 type SubnetFields struct {
 	DnsServers []string `json:"dnsServers"`
+
+	// Domain Its DNS domain, where the names of the machines its addresses go to are checked; empty for none.
+	//
+	// Example: lab.example.com
+	Domain *string `json:"domain,omitempty"`
 
 	// Gateway Empty for none.
 	Gateway string `json:"gateway"`
@@ -1619,6 +1641,9 @@ type PreviewAddOwnKeyJSONRequestBody = NewKey
 // PreviewRemoveOwnKeyJSONRequestBody defines body for PreviewRemoveOwnKey for application/json ContentType.
 type PreviewRemoveOwnKeyJSONRequestBody = KeyRemoval
 
+// PreviewResolversJSONRequestBody defines body for PreviewResolvers for application/json ContentType.
+type PreviewResolversJSONRequestBody = ResolversRequest
+
 // PreviewRestartJSONRequestBody defines body for PreviewRestart for application/json ContentType.
 type PreviewRestartJSONRequestBody = RestartRequest
 
@@ -1822,6 +1847,9 @@ type ServerInterface interface {
 	// PreviewRemoveOwnKey Preview removing a key from one's profile
 	// (POST /profile/keys/remove)
 	PreviewRemoveOwnKey(w http.ResponseWriter, r *http.Request)
+	// PreviewResolvers Preview giving machines their subnet's DNS servers, or giving them back their own
+	// (POST /resolvers)
+	PreviewResolvers(w http.ResponseWriter, r *http.Request)
 	// PreviewRestart Preview restarting machines, one at a time
 	// (POST /restart)
 	PreviewRestart(w http.ResponseWriter, r *http.Request)
@@ -3186,6 +3214,20 @@ func (siw *ServerInterfaceWrapper) PreviewRemoveOwnKey(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewResolvers operation middleware
+func (siw *ServerInterfaceWrapper) PreviewResolvers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewResolvers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewRestart operation middleware
 func (siw *ServerInterfaceWrapper) PreviewRestart(w http.ResponseWriter, r *http.Request) {
 
@@ -3510,6 +3552,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/network/remove", wrapper.PreviewNetworkRemoval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/time-servers", wrapper.PreviewTimeServers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/console", wrapper.PreviewConsole)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/resolvers", wrapper.PreviewResolvers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/packages/install", wrapper.PreviewInstallPackages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/packages/remove", wrapper.PreviewRemovePackages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machine-updates", wrapper.PreviewApplyUpdates)
@@ -7410,6 +7453,84 @@ func (response PreviewRemoveOwnKey422JSONResponse) VisitPreviewRemoveOwnKeyRespo
 	return err
 }
 
+type PreviewResolversRequestObject struct {
+	Body *PreviewResolversJSONRequestBody
+}
+
+type PreviewResolversResponseObject interface {
+	VisitPreviewResolversResponse(w http.ResponseWriter) error
+}
+
+type PreviewResolvers201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewResolvers201JSONResponse) VisitPreviewResolversResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewResolvers400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewResolvers400JSONResponse) VisitPreviewResolversResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewResolvers401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewResolvers401JSONResponse) VisitPreviewResolversResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewResolvers404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewResolvers404JSONResponse) VisitPreviewResolversResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewResolvers422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewResolvers422JSONResponse) VisitPreviewResolversResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewRestartRequestObject struct {
 	Body *PreviewRestartJSONRequestBody
 }
@@ -8353,6 +8474,9 @@ type StrictServerInterface interface {
 	// PreviewRemoveOwnKey Preview removing a key from one's profile
 	// (POST /profile/keys/remove)
 	PreviewRemoveOwnKey(ctx context.Context, request PreviewRemoveOwnKeyRequestObject) (PreviewRemoveOwnKeyResponseObject, error)
+	// PreviewResolvers Preview giving machines their subnet's DNS servers, or giving them back their own
+	// (POST /resolvers)
+	PreviewResolvers(ctx context.Context, request PreviewResolversRequestObject) (PreviewResolversResponseObject, error)
 	// PreviewRestart Preview restarting machines, one at a time
 	// (POST /restart)
 	PreviewRestart(ctx context.Context, request PreviewRestartRequestObject) (PreviewRestartResponseObject, error)
@@ -10157,6 +10281,37 @@ func (sh *strictHandler) PreviewRemoveOwnKey(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewRemoveOwnKeyResponseObject); ok {
 		if err := validResponse.VisitPreviewRemoveOwnKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewResolvers operation middleware
+func (sh *strictHandler) PreviewResolvers(w http.ResponseWriter, r *http.Request) {
+	var request PreviewResolversRequestObject
+
+	var body PreviewResolversJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewResolvers(ctx, request.(PreviewResolversRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewResolvers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewResolversResponseObject); ok {
+		if err := validResponse.VisitPreviewResolversResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

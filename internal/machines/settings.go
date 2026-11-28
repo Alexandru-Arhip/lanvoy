@@ -232,7 +232,17 @@ func (a *rename) Steps(ctx context.Context) ([]changes.Step, error) {
 	if facts.HostName != a.p.From && facts.HostName != a.p.To {
 		return nil, fmt.Errorf("%s is named %s now, not %s; preview the change again", m.HostName, facts.HostName, a.p.From)
 	}
-	return []changes.Step{&renameStep{s: a.s, m: m, p: a.p}}, nil
+	steps := []changes.Step{&renameStep{s: a.s, m: m, p: a.p}}
+	// The new name needs its records in the DNS of each subnet with a
+	// domain.
+	dns, err := a.s.dnsStepFor(ctx, m, a.p.To, nil)
+	if err != nil {
+		return nil, err
+	}
+	if dns != nil {
+		steps = append(steps, dns)
+	}
+	return steps, nil
 }
 
 // renameStep writes the new name, applies it and reads it back.

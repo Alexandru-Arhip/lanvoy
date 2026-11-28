@@ -7,6 +7,35 @@ import { machineRoute } from "../router";
 import { HistoryTable } from "./HistoryTable";
 import { NetworkChanges } from "./MachineNetwork";
 
+/** inSubnet reports whether an IPv4 address lies in a range such as 10.20.0.0/24. */
+function inSubnet(address: string, network: string): boolean {
+  const toNumber = (a: string) =>
+    a.split(".").reduce((n, part) => n * 256 + Number(part), 0);
+  const [base = "", bits = "32"] = network.split("/");
+  const size = 2 ** (32 - Number(bits));
+  return (
+    Math.floor(toNumber(address) / size) === Math.floor(toNumber(base) / size)
+  );
+}
+
+/** resolversText writes a machine's DNS servers, and how they stand to its subnet's in the plan. */
+function resolversText(
+  servers: string[],
+  byLanvoy: boolean,
+  subnet?: { network: string; dnsServers: string[] },
+): string {
+  let text = `${servers.join(", ") || "none"}, ${byLanvoy ? "set by Lanvoy" : "the machine's own"}`;
+  if (subnet && subnet.dnsServers.length > 0) {
+    const same =
+      servers.length === subnet.dnsServers.length &&
+      subnet.dnsServers.every((s) => servers.includes(s));
+    text += same
+      ? `; as the plan gives ${subnet.network}`
+      : `; the plan gives ${subnet.network} ${subnet.dnsServers.join(", ")}`;
+  }
+  return text;
+}
+
 export function Machine() {
   const { machine: id } = machineRoute.useParams();
   const navigate = useNavigate();
@@ -94,6 +123,20 @@ export function Machine() {
             <th>Console</th>
             <td data-testid="console">
               {m.settings ? m.settings.console : "not read yet"}
+            </td>
+          </tr>
+          <tr>
+            <th>DNS servers</th>
+            <td data-testid="resolvers">
+              {m.settings
+                ? resolversText(
+                    m.settings.resolvers,
+                    m.settings.lanvoyResolvers.length > 0,
+                    (plan.data?.subnets ?? []).find((s) =>
+                      inSubnet(m.address, s.network),
+                    ),
+                  )
+                : "not read yet"}
             </td>
           </tr>
           <tr>

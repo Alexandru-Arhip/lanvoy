@@ -67,6 +67,9 @@ type Service struct {
 	netTimer, netSettle, netMargin, netGrace, netPoll, netTry time.Duration
 	// addresses are the plan's, for network changes; nil until set.
 	addresses Addresses
+	// dns checks the records machines need and gives their subnet's DNS
+	// servers; nil until set.
+	dns DNSChecks
 
 	notified func(machineID int64)
 	// round runs after each round of reads.
@@ -133,6 +136,7 @@ func (s *Service) Kinds() map[string]changes.Kind {
 
 		ConfigureNetworkKind: s.configureNetworkAction,
 		RemoveNetworkKind:    s.removeNetworkAction,
+		ResolversKind:        s.resolversAction,
 	}
 }
 

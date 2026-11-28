@@ -120,6 +120,7 @@ func newFixture(t *testing.T) *fixture {
 	maps.Copy(kinds, acc.Kinds())
 	addresses := plan.New(db.Core)
 	mach.UseAddresses(addresses)
+	mach.UseDNS(addresses)
 	maps.Copy(kinds, term.Kinds())
 	maps.Copy(kinds, addresses.Kinds())
 	kinds[slowKind] = slowAction(release)

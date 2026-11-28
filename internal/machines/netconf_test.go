@@ -24,7 +24,11 @@ type pretendNetconf struct {
 	tool         string         // netplan when empty.
 	applied      []NetInterface // Lanvoy's interfaces, as the machine runs them.
 	previous     []NetInterface
-	file         string // ifupdown2's file.
+	resolvers    *Resolvers // The DNS servers Lanvoy set.
+	resolvconf   bool       // Lanvoy wrote them in /etc/resolv.conf.
+	previousDNS  *Resolvers
+	ownServers   []string // The DNS servers the machine has of its own, such as DHCP's.
+	file         string   // ifupdown2's file.
 	previousFile string
 	config       string // The settings last written.
 	pending      bool
@@ -68,6 +72,10 @@ func (p *pretendMachine) netconfRun(args []string) ([]byte, error) {
 			j, _ := json.Marshal(n.applied)
 			out = fmt.Appendf(out, "lanvoy=%s\n", base64.StdEncoding.EncodeToString(j))
 		}
+		if n.resolvers != nil {
+			j, _ := json.Marshal(n.resolvers)
+			out = fmt.Appendf(out, "resolvers=%s\n", base64.StdEncoding.EncodeToString(j))
+		}
 		if n.toolName() == "ifupdown2" {
 			out = fmt.Appendf(out, "file=%s\n", base64.StdEncoding.EncodeToString([]byte(n.file)))
 		}
@@ -105,7 +113,11 @@ func (p *pretendMachine) netconfRun(args []string) ([]byte, error) {
 			return []byte("an earlier network change waits for its timer\n"), errors.New("exit status 3")
 		}
 		seconds, _ := strconv.Atoi(args[1])
-		n.previous, n.previousFile = n.applied, n.file
+		n.previous, n.previousFile, n.previousDNS = n.applied, n.file, n.resolvers
+		n.resolvers = nil
+		if text := decodeArg(args[9]); text != "" {
+			_ = json.Unmarshal([]byte(text), &n.resolvers)
+		}
 		n.config = decodeArg(args[3])
 		if args[2] == "ifupdown2" {
 			n.file = n.config
@@ -142,13 +154,36 @@ func (p *pretendMachine) netconfRun(args []string) ([]byte, error) {
 			n.restore()
 		}
 		return []byte("restored=yes\n"), nil
+	case "resolvconf":
+		n.resolvers, n.resolvconf = nil, true
+		if text := decodeArg(args[2]); text != "" {
+			_ = json.Unmarshal([]byte(text), &n.resolvers)
+		}
+		return []byte("resolvconf=yes\n"), nil
 	}
 	return nil, fmt.Errorf("no such mode %s", args[0])
 }
 
 func (n *pretendNetconf) restore() {
-	n.applied, n.file = n.previous, n.previousFile
+	n.applied, n.file, n.resolvers = n.previous, n.previousFile, n.previousDNS
 	n.pending, n.reverted = false, true
+}
+
+// resolversOutput writes the DNS server lines of a read: Lanvoy's, or the
+// machine's own.
+func (p *pretendMachine) resolversOutput() []byte {
+	n := &p.netconf
+	used := n.ownServers
+	if used == nil {
+		used = []string{"192.168.150.1"}
+	}
+	out := []byte{}
+	if n.resolvers != nil {
+		used = n.resolvers.Servers
+		j, _ := json.Marshal(n.resolvers)
+		out = fmt.Appendf(out, "resolvers_lanvoy=%s\n", j)
+	}
+	return fmt.Appendf(out, "resolvers=%s\n", strings.Join(used, " "))
 }
 
 // networkOutput writes the network lines of a read: the machine's own
@@ -629,7 +664,8 @@ source /etc/network/interfaces.d/*
 func TestNetplansFileMovesACardsAddressesOntoTheBond(t *testing.T) {
 	t.Parallel()
 	got := renderNetplan([]NetInterface{{Kind: "bond", Name: "bond0", Cards: []string{"enp1s0", "enp6s0"}, Mode: "active-backup",
-		Moved: &MovedCard{Card: "enp1s0", MAC: "52:54:00:4c:41:01", DHCP4: true, DHCP6: true}}})
+		Moved: &MovedCard{Card: "enp1s0", MAC: "52:54:00:4c:41:01", DHCP4: true, DHCP6: true}}},
+		&Resolvers{Interface: "bond0", Servers: []string{"192.168.150.1", "9.9.9.9"}, DHCP4: true})
 	want := `# Set up by Lanvoy, which writes this file whole.
 network:
   version: 2
@@ -644,6 +680,10 @@ network:
       macaddress: "52:54:00:4c:41:01"
       dhcp4: true
       dhcp6: true
+      dhcp4-overrides:
+        use-dns: false
+      nameservers:
+        addresses: ["192.168.150.1", "9.9.9.9"]
       parameters:
         mode: active-backup
         mii-monitor-interval: 100
@@ -652,7 +692,12 @@ network:
 	if got != want {
 		t.Errorf("netplan's file:\n%s\nwant:\n%s", got, want)
 	}
-	if renderNetplan(nil) != "" {
-		t.Error("no interfaces leave a file")
+	if renderNetplan(nil, nil) != "" {
+		t.Error("no interfaces and no DNS servers leave a file")
+	}
+	// DNS servers alone go on the card holding the machine's address.
+	got = renderNetplan(nil, &Resolvers{Interface: "enp1s0", Servers: []string{"192.168.150.1"}, DHCP4: true, DHCP6: true})
+	if !strings.Contains(got, "  ethernets:\n    enp1s0:\n      dhcp4-overrides:\n        use-dns: false\n      dhcp6-overrides:\n        use-dns: false\n      nameservers:\n        addresses: [\"192.168.150.1\"]\n") {
+		t.Errorf("netplan's file for DNS servers alone:\n%s", got)
 	}
 }
