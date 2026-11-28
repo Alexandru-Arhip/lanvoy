@@ -111,14 +111,14 @@ func (e *Engine) load(ctx context.Context, db querier, changeID int64) (storedCh
 	}
 
 	rows, err := db.Query(ctx, `
-		SELECT position, name, stops, destroys, undoable
+		SELECT position, name, stops, destroys, undoable, reverts
 		FROM history.change_steps WHERE change_id = $1 ORDER BY position`, changeID)
 	if err != nil {
 		return storedChange{}, fmt.Errorf("read the steps of change %d: %w", changeID, err)
 	}
 	c.preview.Steps, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (PlannedStep, error) {
 		var s PlannedStep
-		err := row.Scan(&s.Position, &s.Name, &s.Effects.Stops, &s.Effects.Destroys, &s.Effects.Undoable)
+		err := row.Scan(&s.Position, &s.Name, &s.Effects.Stops, &s.Effects.Destroys, &s.Effects.Undoable, &s.Effects.Reverts)
 		return s, err
 	})
 	if err != nil {

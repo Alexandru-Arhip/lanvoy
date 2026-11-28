@@ -112,7 +112,7 @@ func (s *Server) report(ctx context.Context, r changes.Report) (Report, error) {
 	for i, step := range r.Steps {
 		p := plannedStep(step.PlannedStep)
 		out.Steps[i] = StepReport{
-			Position: p.Position, Name: p.Name, Stops: p.Stops, Destroys: p.Destroys, Undoable: p.Undoable,
+			Position: p.Position, Name: p.Name, Stops: p.Stops, Destroys: p.Destroys, Undoable: p.Undoable, Reverts: p.Reverts,
 			Result: StepReportResult(step.Result), Reason: step.Reason,
 		}
 	}

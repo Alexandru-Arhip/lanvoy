@@ -21,6 +21,8 @@ type Network struct {
 	Interfaces []Interface `json:"interfaces"`
 	Routes     []Route     `json:"routes"`
 	Neighbors  []Neighbor  `json:"neighbors"`
+	// Lanvoy are the bonds, bridges and VLAN interfaces Lanvoy set up.
+	Lanvoy []NetInterface `json:"lanvoy,omitempty"`
 }
 
 // Interface is one network interface of a machine.
@@ -73,6 +75,10 @@ const readNetworkShell = `if command -v ip >/dev/null 2>&1 && ip -j link show lo
   elif [ -f /etc/network/interfaces ]; then tool=ifupdown
   fi
   printf 'network_tool=%s\n' "$tool"
+  # The interfaces Lanvoy set up, as netconf.sh keeps them.
+  if [ -r /var/lib/lanvoy/network/interfaces.json ]; then
+    printf 'network_lanvoy=%s\n' "$(tr -d '\n' </var/lib/lanvoy/network/interfaces.json)"
+  fi
   # lldpcli lives in /usr/sbin, out of an ordinary account's path, and only
   # root and lldpd's group may run it.
   if [ -e /usr/sbin/lldpcli ] && systemctl is-active --quiet lldpd 2>/dev/null; then
@@ -196,6 +202,11 @@ func parseNetwork(values map[string]string) (*Network, error) {
 		}
 	}
 	n := &Network{Tool: values["network_tool"], Interfaces: []Interface{}, Routes: []Route{}, Neighbors: []Neighbor{}}
+	if text := values["network_lanvoy"]; text != "" {
+		if err := json.Unmarshal([]byte(text), &n.Lanvoy); err != nil {
+			return nil, fmt.Errorf("read the interfaces Lanvoy set up: %w", err)
+		}
+	}
 	ports := switchPorts(values["lldp"])
 	kept := map[string]bool{}
 	for _, l := range links {
@@ -236,8 +247,10 @@ func parseNetwork(values map[string]string) (*Network, error) {
 		}
 	}
 	for _, r := range routes {
-		// A route the kernel adds for an address follows the address.
-		if r.Protocol == "kernel" || !kept[r.Dev] {
+		// A route the kernel adds for an address follows the address; one
+		// through a gateway was set, even when ifupdown2 marks it the
+		// kernel's.
+		if (r.Protocol == "kernel" && r.Gateway == "") || !kept[r.Dev] {
 			continue
 		}
 		n.Routes = append(n.Routes, Route{Destination: r.Dst, Gateway: r.Gateway, Interface: r.Dev, Protocol: r.Protocol})

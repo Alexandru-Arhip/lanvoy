@@ -26,6 +26,7 @@ KNOWN_HOSTS=$STATE/lab_known_hosts
 POOL=lanvoy-lab
 POOL_DIR=/var/lib/libvirt/images/lanvoy-lab
 NETWORK=lanvoy-lab
+GATEWAY=192.168.150.1 # The lab network's own address, in network.xml.
 # DATA_NETWORK is isolated; DATA_MACHINES each have two cards on it.
 DATA_NETWORK=lanvoy-lab-data
 DATA_MACHINES="lab-1 lab-3 lab-pve"
@@ -118,6 +119,7 @@ up() {
 		wait_ready "$name" "$address"
 	done < <(machines)
 	without_subscription
+	proxmox_network
 
 	say "ready; sign in with:"
 	while read -r name mac address; do
@@ -134,6 +136,24 @@ without_subscription() {
 		[[ $name == "$PVE_MACHINE" ]] || continue
 		lab_ssh "$address" "sudo sh -c 'for f in /etc/apt/sources.list.d/*enterprise*.sources; do [ -f \"\$f\" ] || continue; grep -q \"^Enabled:\" \"\$f\" || printf \"Enabled: no\\n\" >>\"\$f\"; done'"
 	done < <(machines)
+}
+
+# proxmox_network gives lab-pve the network Proxmox's installer leaves, as
+# lab/proxmox-network.sh writes it, and waits until lab-pve starts again on
+# it.
+proxmox_network() {
+	local name mac address boot now deadline
+	read -r name mac address < <(hosts | grep -E "^$PVE_MACHINE ")
+	boot=$(lab_ssh "$address" cat /proc/sys/kernel/random/boot_id </dev/null)
+	lab_ssh "$address" sudo sh -s -- "$address" "$GATEWAY" <"$LAB/proxmox-network.sh"
+	deadline=$((SECONDS + READY_TIMEOUT))
+	while :; do
+		now=$(lab_ssh "$address" cat /proc/sys/kernel/random/boot_id </dev/null 2>/dev/null) || now=""
+		[[ -n $now && $now != "$boot" ]] && break
+		((SECONDS < deadline)) || die "lanvoy-$name did not start again on Proxmox's network within $READY_TIMEOUT seconds"
+		sleep 3
+	done
+	wait_ready "$name" "$address"
 }
 
 ensure_key() {

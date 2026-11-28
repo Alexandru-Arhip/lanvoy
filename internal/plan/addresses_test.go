@@ -210,6 +210,30 @@ func TestSubnetsOnMachinesAreSuggestedUntilAddedOrDismissed(t *testing.T) {
 	}
 }
 
+func TestARoundOfReadsTellsWhoFollowsThePlanWhatItFound(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.lab(t)
+	told := 0
+	f.s.OnChange(func() { told++ })
+	now := time.Now()
+	f.seen(t, "192.168.150.12", "52:54:00:4c:41:02", now)
+	f.s.Round(t.Context())
+	if told != 1 {
+		t.Errorf("a new unknown address told %d times, want once", told)
+	}
+	f.seen(t, "192.168.150.12", "52:54:00:4c:41:02", now.Add(time.Minute))
+	f.s.Round(t.Context())
+	if told != 1 {
+		t.Errorf("seeing the same address again told %d times, want none", told-1)
+	}
+	f.seen(t, "192.168.150.13", "52:54:00:4c:41:03", now)
+	f.s.Round(t.Context())
+	if told != 2 {
+		t.Errorf("another unknown address told %d times in all, want twice", told)
+	}
+}
+
 // noScopes approves every change and gives no scope reasons.
 type noScopes struct{}
 

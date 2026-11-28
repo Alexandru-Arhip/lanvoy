@@ -762,6 +762,28 @@ type Flag struct {
 // FlagLevel defines model for Flag.Level.
 type FlagLevel string
 
+// InterfaceRequest defines model for InterfaceRequest.
+type InterfaceRequest struct {
+	// Address An address of that subnet; Lanvoy offers the next free one otherwise.
+	Address *string   `json:"address,omitempty"`
+	Cards   *[]string `json:"cards,omitempty"`
+
+	// Kind bond, bridge or vlan.
+	Kind string `json:"kind"`
+
+	// Mode A bond's: active-backup, the default, or 802.3ad.
+	Mode *string `json:"mode,omitempty"`
+
+	// Name Example: bond0
+	Name   string  `json:"name"`
+	Parent *string `json:"parent,omitempty"`
+	Port   *string `json:"port,omitempty"`
+
+	// Subnet The plan subnet its address comes from; none gives it no address.
+	Subnet *int64 `json:"subnet,omitempty"`
+	Vlan   *int   `json:"vlan,omitempty"`
+}
+
 // KeyChoice defines model for KeyChoice.
 type KeyChoice struct {
 	Fingerprint string `json:"fingerprint"`
@@ -771,6 +793,30 @@ type KeyChoice struct {
 type KeyRemoval struct {
 	Code        string `json:"code"`
 	Fingerprint string `json:"fingerprint"`
+}
+
+// LanvoyInterface defines model for LanvoyInterface.
+type LanvoyInterface struct {
+	// Address The address the plan gave it, with its prefix length.
+	Address string `json:"address"`
+
+	// Cards A bond's; in active-backup, the first is the primary.
+	Cards []string `json:"cards"`
+
+	// Kind bond, bridge or vlan.
+	Kind string `json:"kind"`
+
+	// Mode A bond's: active-backup or 802.3ad.
+	Mode string `json:"mode"`
+
+	// MovedFrom The card whose addresses it took.
+	MovedFrom string `json:"movedFrom"`
+	Name      string `json:"name"`
+	Parent    string `json:"parent"`
+
+	// Port A bridge's: a card, a bond, or none.
+	Port string `json:"port"`
+	Vlan int    `json:"vlan"`
 }
 
 // LocalUser A local user on a machine.
@@ -857,8 +903,11 @@ type MachineState string
 // MachineNetwork The machine's network, once read; IPv4 only, without loopback and the interfaces guests and containers bring.
 type MachineNetwork struct {
 	Interfaces []NetworkInterface `json:"interfaces"`
-	Neighbors  []NetworkNeighbor  `json:"neighbors"`
-	Routes     []NetworkRoute     `json:"routes"`
+
+	// Lanvoy The bonds, bridges and VLAN interfaces Lanvoy set up, which it changes and removes.
+	Lanvoy    *[]LanvoyInterface `json:"lanvoy,omitempty"`
+	Neighbors []NetworkNeighbor  `json:"neighbors"`
+	Routes    []NetworkRoute     `json:"routes"`
 
 	// Tool What sets the network up: netplan, ifupdown, ifupdown2, NetworkManager, or none Lanvoy knows.
 	Tool string `json:"tool"`
@@ -884,6 +933,11 @@ type MachineUpdates struct {
 	// WorkedOut Whether the updates waiting have been worked out yet.
 	WorkedOut   bool       `json:"workedOut"`
 	WorkedOutAt *time.Time `json:"workedOutAt,omitempty"`
+}
+
+// NetworkChangeRequest defines model for NetworkChangeRequest.
+type NetworkChangeRequest struct {
+	Interfaces []InterfaceRequest `json:"interfaces"`
 }
 
 // NetworkInterface defines model for NetworkInterface.
@@ -918,6 +972,11 @@ type NetworkNeighbor struct {
 	Interface string `json:"interface"`
 	Mac       string `json:"mac"`
 	State     string `json:"state"`
+}
+
+// NetworkRemovalRequest defines model for NetworkRemovalRequest.
+type NetworkRemovalRequest struct {
+	Names []string `json:"names"`
 }
 
 // NetworkRoute defines model for NetworkRoute.
@@ -1098,6 +1157,9 @@ type PlannedStep struct {
 	Destroys []string `json:"destroys"`
 	Name     string   `json:"name"`
 	Position int      `json:"position"`
+
+	// Reverts The step changes a machine's network, which restores its previous settings on its own if Lanvoy cannot reach it on the new ones in time.
+	Reverts  bool     `json:"reverts"`
 	Stops    []string `json:"stops"`
 	Undoable bool     `json:"undoable"`
 }
@@ -1284,8 +1346,11 @@ type StepReport struct {
 	Position int              `json:"position"`
 	Reason   string           `json:"reason"`
 	Result   StepReportResult `json:"result"`
-	Stops    []string         `json:"stops"`
-	Undoable bool             `json:"undoable"`
+
+	// Reverts The step changes a machine's network, which restores its previous settings on its own if Lanvoy cannot reach it on the new ones in time.
+	Reverts  bool     `json:"reverts"`
+	Stops    []string `json:"stops"`
+	Undoable bool     `json:"undoable"`
 }
 
 // StepReportResult defines model for StepReport.Result.
@@ -1497,6 +1562,12 @@ type PreviewApprovalForEveryChangeJSONRequestBody = ApprovalMark
 // PreviewRenameJSONRequestBody defines body for PreviewRename for application/json ContentType.
 type PreviewRenameJSONRequestBody = RenameRequest
 
+// PreviewNetworkChangeJSONRequestBody defines body for PreviewNetworkChange for application/json ContentType.
+type PreviewNetworkChangeJSONRequestBody = NetworkChangeRequest
+
+// PreviewNetworkRemovalJSONRequestBody defines body for PreviewNetworkRemoval for application/json ContentType.
+type PreviewNetworkRemovalJSONRequestBody = NetworkRemovalRequest
+
 // PreviewTimeZoneJSONRequestBody defines body for PreviewTimeZone for application/json ContentType.
 type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
 
@@ -1652,6 +1723,12 @@ type ServerInterface interface {
 	// PreviewRename Preview renaming a machine
 	// (POST /machines/{machine}/name)
 	PreviewRename(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewNetworkChange Preview setting up bonds, bridges and VLAN interfaces on a machine
+	// (POST /machines/{machine}/network)
+	PreviewNetworkChange(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewNetworkRemoval Preview removing bonds, bridges and VLAN interfaces Lanvoy set up
+	// (POST /machines/{machine}/network/remove)
+	PreviewNetworkRemoval(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// CheckTerminal Whether one may open a terminal on the machine now
 	// (GET /machines/{machine}/terminal/check)
 	CheckTerminal(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -2377,6 +2454,58 @@ func (siw *ServerInterfaceWrapper) PreviewRename(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewRename(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewNetworkChange operation middleware
+func (siw *ServerInterfaceWrapper) PreviewNetworkChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewNetworkChange(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewNetworkRemoval operation middleware
+func (siw *ServerInterfaceWrapper) PreviewNetworkRemoval(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewNetworkRemoval(w, r, machine)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3377,6 +3506,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/local-users/{username}/keys", wrapper.PreviewLocalUserKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/local-users/{username}/remove", wrapper.PreviewRemoveLocalUser)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/name", wrapper.PreviewRename)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/network", wrapper.PreviewNetworkChange)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/network/remove", wrapper.PreviewNetworkRemoval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/time-servers", wrapper.PreviewTimeServers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/console", wrapper.PreviewConsole)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/packages/install", wrapper.PreviewInstallPackages)
@@ -5028,6 +5159,164 @@ func (response PreviewRename404JSONResponse) VisitPreviewRenameResponse(w http.R
 type PreviewRename422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewRename422JSONResponse) VisitPreviewRenameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewNetworkChangeRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewNetworkChangeJSONRequestBody
+}
+
+type PreviewNetworkChangeResponseObject interface {
+	VisitPreviewNetworkChangeResponse(w http.ResponseWriter) error
+}
+
+type PreviewNetworkChange201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewNetworkChange201JSONResponse) VisitPreviewNetworkChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewNetworkChange400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewNetworkChange400JSONResponse) VisitPreviewNetworkChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewNetworkChange401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewNetworkChange401JSONResponse) VisitPreviewNetworkChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewNetworkChange404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewNetworkChange404JSONResponse) VisitPreviewNetworkChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewNetworkChange422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewNetworkChange422JSONResponse) VisitPreviewNetworkChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewNetworkRemovalRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewNetworkRemovalJSONRequestBody
+}
+
+type PreviewNetworkRemovalResponseObject interface {
+	VisitPreviewNetworkRemovalResponse(w http.ResponseWriter) error
+}
+
+type PreviewNetworkRemoval201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewNetworkRemoval201JSONResponse) VisitPreviewNetworkRemovalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewNetworkRemoval400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewNetworkRemoval400JSONResponse) VisitPreviewNetworkRemovalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewNetworkRemoval401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewNetworkRemoval401JSONResponse) VisitPreviewNetworkRemovalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewNetworkRemoval404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewNetworkRemoval404JSONResponse) VisitPreviewNetworkRemovalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewNetworkRemoval422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewNetworkRemoval422JSONResponse) VisitPreviewNetworkRemovalResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -7965,6 +8254,12 @@ type StrictServerInterface interface {
 	// PreviewRename Preview renaming a machine
 	// (POST /machines/{machine}/name)
 	PreviewRename(ctx context.Context, request PreviewRenameRequestObject) (PreviewRenameResponseObject, error)
+	// PreviewNetworkChange Preview setting up bonds, bridges and VLAN interfaces on a machine
+	// (POST /machines/{machine}/network)
+	PreviewNetworkChange(ctx context.Context, request PreviewNetworkChangeRequestObject) (PreviewNetworkChangeResponseObject, error)
+	// PreviewNetworkRemoval Preview removing bonds, bridges and VLAN interfaces Lanvoy set up
+	// (POST /machines/{machine}/network/remove)
+	PreviewNetworkRemoval(ctx context.Context, request PreviewNetworkRemovalRequestObject) (PreviewNetworkRemovalResponseObject, error)
 	// CheckTerminal Whether one may open a terminal on the machine now
 	// (GET /machines/{machine}/terminal/check)
 	CheckTerminal(ctx context.Context, request CheckTerminalRequestObject) (CheckTerminalResponseObject, error)
@@ -8894,6 +9189,72 @@ func (sh *strictHandler) PreviewRename(w http.ResponseWriter, r *http.Request, m
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewRenameResponseObject); ok {
 		if err := validResponse.VisitPreviewRenameResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewNetworkChange operation middleware
+func (sh *strictHandler) PreviewNetworkChange(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewNetworkChangeRequestObject
+
+	request.Machine = machine
+
+	var body PreviewNetworkChangeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewNetworkChange(ctx, request.(PreviewNetworkChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewNetworkChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewNetworkChangeResponseObject); ok {
+		if err := validResponse.VisitPreviewNetworkChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewNetworkRemoval operation middleware
+func (sh *strictHandler) PreviewNetworkRemoval(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewNetworkRemovalRequestObject
+
+	request.Machine = machine
+
+	var body PreviewNetworkRemovalJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewNetworkRemoval(ctx, request.(PreviewNetworkRemovalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewNetworkRemoval")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewNetworkRemovalResponseObject); ok {
+		if err := validResponse.VisitPreviewNetworkRemovalResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

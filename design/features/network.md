@@ -33,13 +33,30 @@ The address plan is intent, entered by engineers; the addresses in use are obser
 
 ## Machine networks
 
-Lanvoy configures bridges, bonds and VLAN interfaces on machines, with the standard tools of Debian, Ubuntu LTS and Proxmox VE. On a machine whose network is set up with another tool, network changes are not offered.
+Lanvoy configures bridges, bonds and VLAN interfaces on machines, with the standard tools of Debian, Ubuntu LTS and Proxmox VE: netplan and ifupdown2. On a machine whose network is set up with another tool, such as plain ifupdown or NetworkManager, network changes are not offered, and its page says why.
 
-- The machine applies new network settings with a timer of 2 minutes.
-- If Lanvoy reaches the machine on its new settings in time, it confirms them, and the change goes on.
-- If not, the machine restores its previous settings on its own, and the step is reported as failed and reverted.
+- **netplan:** Lanvoy writes a file of its own, `/etc/netplan/90-lanvoy.yaml`, and never edits another's.
+- **ifupdown2:** Lanvoy edits `/etc/network/interfaces` itself, as Proxmox VE's own screens do, since Proxmox reads no interface from another file and its guests could not use Lanvoy's bridges otherwise. Each stanza Lanvoy writes carries the comment "Set up by Lanvoy", which Proxmox keeps and shows.
 
-This is the exception to "nothing is undone automatically" stated in the changes concept.
+One change holds one machine, with any number of bonds, bridges and VLAN interfaces, applied together under one timer.
+
+- **Bond:** its cards and a mode: active-backup, where the first card is the primary, or 802.3ad (LACP), which needs the switch set up to match.
+- **Bridge:** its port, a card, a bond or none; spanning tree off and no forwarding delay, as Proxmox's installer sets them.
+- **VLAN interface:** the interface it sits on and a VLAN of the plan.
+- **Address:** any of them can take one address from the plan subnet on its VLAN, or from an untagged subnet for a bond or bridge. Lanvoy offers the next free one, probes it, and records the assignment when the run starts. The machine keeps its default route.
+
+A card joins a bond or becomes a bridge's port with or without addresses. When it has them, they move onto the bond or bridge, set as they were, by DHCP or statically, which takes the card's MAC so a DHCP lease holds, and the plan's assignment follows them. On netplan, a card whose static addresses are set in another's file cannot join, since a later file cannot take them off; the form says why. Interfaces someone else set up, such as cloud-init's card or the `vmbr0` of Proxmox's installer, can serve as a port or carry a VLAN interface, but Lanvoy does not change or remove them.
+
+The machine applies new network settings with a timer of 2 minutes:
+
+- It keeps a copy of its settings, arms the timer, which also runs 2 minutes after a restart, and applies the new settings on its own, apart from Lanvoy's connection, which they may cut.
+- Lanvoy reaches the machine again and reads its network. Once the new interfaces read as written, it confirms them, and the change goes on.
+- If the machine answers but does not read as written in time, Lanvoy restores the previous settings at once, and the step fails, saying how they differed.
+- If Lanvoy cannot reach it in time, the machine restores its previous settings on its own when the timer ends, and the step is reported as failed and reverted.
+
+This is the exception to "nothing is undone automatically" stated in the changes concept; every preview marks such a step. An address the change moves or takes away is listed as stopping, so such a change needs approval.
+
+Removing an interface is refused while anything uses it, and the refusal names what does: an interface built on it, a port on a bridge that Lanvoy did not set up, such as a guest's, a Proxmox guest whose settings name the bridge, even while stopped, or an address someone else set. One change can remove a bond, the bridge over it and the VLAN interface on that together. Addresses Lanvoy gave from the plan go with the interface, and their assignments are released; addresses moved from a card go back to it.
 
 ## DNS
 
@@ -54,7 +71,7 @@ Lanvoy checks DNS but does not write to it in the first version.
 | ------------------------------------------ | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | Assign an address                          | Probe the address, record the assignment                                      | None until a change uses it                                                                                    |
 | Configure a bridge, bond or VLAN interface | Write the settings, apply them with the timer, confirm                        | Interrupts traffic on the interfaces it replaces, briefly; reverts on its own if the machine cannot be reached |
-| Remove a bridge, bond or VLAN interface    | Check nothing uses it, write the settings, apply them with the timer, confirm | Stops what uses it, such as virtual machines on a bridge                                                       |
+| Remove a bridge, bond or VLAN interface    | Check nothing uses it, write the settings, apply them with the timer, confirm | Interrupts traffic on its cards, briefly; reverts on its own if the machine cannot be reached                  |
 | Scan a subnet                              | Probe every address in it, where scanning is switched on                      | None                                                                                                           |
 
 Engineers and admins alike edit the address plan directly, as entered facts, and every edit enters the history with who made it, and what it was and became. An edit changes the record, not a machine, so it needs no preview or approval, and scopes, which cover machines, do not limit it; the changes that use the plan, such as configuring a machine's network, keep their own. A subnet that holds assignments cannot be removed until they are moved, nor a VLAN a subnet is on.
@@ -82,5 +99,6 @@ Lanvoy reads a machine's network at each read, through `ip`, IPv4 only, with the
 
 - An address that answers its probe is not used, and is flagged.
 - A machine that cannot be reached on its new settings reverts them; the step fails, and the report says so.
+- A machine that answers but does not take its new settings as written is restored at once; the step fails, and the report says how they differed.
 - A machine that stays unreachable after reverting needs its console; the report says so, and the machine is shown as unreachable.
 - A missing DNS record does not fail the change; it is flagged until fixed.

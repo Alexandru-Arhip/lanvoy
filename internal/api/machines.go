@@ -178,7 +178,7 @@ func preview(p changes.Preview) Preview {
 func plannedStep(s changes.PlannedStep) PlannedStep {
 	return PlannedStep{
 		Position: s.Position, Name: s.Name,
-		Stops: nonNil(s.Effects.Stops), Destroys: nonNil(s.Effects.Destroys), Undoable: s.Effects.Undoable,
+		Stops: nonNil(s.Effects.Stops), Destroys: nonNil(s.Effects.Destroys), Undoable: s.Effects.Undoable, Reverts: s.Effects.Reverts,
 	}
 }
 
@@ -215,6 +215,19 @@ func network(n *machines.Network) *MachineNetwork {
 	}
 	for i, nb := range n.Neighbors {
 		out.Neighbors[i] = NetworkNeighbor{Address: nb.Address, Mac: nb.MAC, Interface: nb.Interface, State: nb.State}
+	}
+	if len(n.Lanvoy) > 0 {
+		lanvoy := make([]LanvoyInterface, len(n.Lanvoy))
+		for i, x := range n.Lanvoy {
+			lanvoy[i] = LanvoyInterface{
+				Kind: x.Kind, Name: x.Name, Cards: nonNil(x.Cards), Mode: x.Mode, Port: x.Port,
+				Parent: x.Parent, Vlan: x.VLAN, Address: x.Address,
+			}
+			if x.Moved != nil {
+				lanvoy[i].MovedFrom = x.Moved.Card
+			}
+		}
+		out.Lanvoy = &lanvoy
 	}
 	return out
 }

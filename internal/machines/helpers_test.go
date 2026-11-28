@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -59,6 +58,7 @@ type pretendMachine struct {
 	silentAfter  bool // The machine does not answer after a restart.
 	pendingRuns  int
 	network      pretendNetwork
+	netconf      pretendNetconf
 	slow         bool // Reads wait until the reader gives up.
 	reads        int
 }
@@ -424,6 +424,15 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 	defer p.mu.Unlock()
 	u := p.users[s.username]
 	privileged := s.username == "root" || u.sudo
+	if rest, ok := strings.CutPrefix(script, "sudo -n sh -s -- "); ok && string(stdin) == netconfScript {
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		return p.netconfRun(strings.Fields(rest))
+	}
+	if script == readNetworkShell {
+		return p.networkOutput(), nil
+	}
 	if rest, ok := strings.CutPrefix(script, "sudo -n sh -s -- "); ok && string(stdin) == updatesScript {
 		if !privileged {
 			return nil, errors.New("exit status 1: sudo: a password is required")
@@ -493,15 +502,7 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			out = fmt.Appendf(out, "dpkg_upgrade=%s\n", line)
 		}
 		out = append(out, "updates_read=yes\n"...)
-		for key, v := range map[string]any{"ip_link": p.network.links, "ip_addr": p.network.addrs, "ip_route": p.network.routes, "ip_neigh": p.network.neighbors} {
-			j, _ := json.Marshal(v)
-			out = fmt.Appendf(out, "%s=%s\n", key, j)
-		}
-		out = append(out, "network_tool=netplan\n"...)
-		if p.network.lldp != "" {
-			out = fmt.Appendf(out, "lldp=%s\n", p.network.lldp)
-		}
-		out = append(out, "network_read=yes\n"...)
+		out = append(out, p.networkOutput()...)
 		// As the read script prints them: every product, empty when absent.
 		for _, product := range products {
 			version := ""

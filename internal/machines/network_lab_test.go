@@ -24,10 +24,12 @@ func TestLabMachineNetworks(t *testing.T) {
 	svc, engine, grace, given := labFixture(t)
 	svc.UseFlags(flags.New(svc.db))
 	ctx := t.Context()
-	lab := []struct{ name, address string }{
-		{"lab-1", "192.168.150.11"},
-		{"lab-3", "192.168.150.15"},
-		{"lab-pve", "192.168.150.14"},
+	// lab-pve's network is as Proxmox's installer leaves it: its address on
+	// the bridge vmbr0, its card in it, set up by ifupdown2.
+	lab := []struct{ name, address, tool, main string }{
+		{"lab-1", "192.168.150.11", "netplan", "enp1s0"},
+		{"lab-3", "192.168.150.15", "netplan", "enp1s0"},
+		{"lab-pve", "192.168.150.14", "ifupdown2", "vmbr0"},
 	}
 	byHand := func(address, script string) {
 		t.Helper()
@@ -71,9 +73,12 @@ func TestLabMachineNetworks(t *testing.T) {
 	// Each machine's network as connecting read it.
 	for _, l := range lab {
 		n := network(l.name)
-		main, a, b := iface(n, "enp1s0"), iface(n, "enp6s0"), iface(n, "enp7s0")
-		if n.Tool != "netplan" || !slices.Equal(main.Addresses, []string{l.address + "/24"}) || !main.Up || !main.Carrier {
-			t.Errorf("%s: tool %s, main card %+v", l.name, n.Tool, main)
+		main, a, b := iface(n, l.main), iface(n, "enp6s0"), iface(n, "enp7s0")
+		if n.Tool != l.tool || !slices.Equal(main.Addresses, []string{l.address + "/24"}) || !main.Up || !main.Carrier {
+			t.Errorf("%s: tool %s, main interface %+v", l.name, n.Tool, main)
+		}
+		if card := iface(n, "enp1s0"); l.main != "enp1s0" && card.Master != l.main {
+			t.Errorf("%s: its card is %+v, want it in %s", l.name, card, l.main)
 		}
 		if a.Kind != "ethernet" || b.Kind != "ethernet" || len(a.Addresses)+len(b.Addresses) != 0 {
 			t.Errorf("%s: the data cards are %+v and %+v, want two unconfigured cards", l.name, a, b)

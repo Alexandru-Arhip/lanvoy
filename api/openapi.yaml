@@ -430,6 +430,54 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/network:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewNetworkChange
+      summary: Preview setting up bonds, bridges and VLAN interfaces on a machine
+      description: An interface of a name Lanvoy set up already is changed. The machine applies the settings under a timer and restores its previous ones unless Lanvoy reaches it on the new ones in time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkChangeRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/network/remove:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewNetworkRemoval
+      summary: Preview removing bonds, bridges and VLAN interfaces Lanvoy set up
+      description: Refused while anything uses them, such as a guest on a bridge.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkRemovalRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /time-servers:
     post:
       operationId: previewTimeServers
@@ -2156,6 +2204,90 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/NetworkNeighbor"
+        lanvoy:
+          description: The bonds, bridges and VLAN interfaces Lanvoy set up, which it changes and removes.
+          type: array
+          items:
+            $ref: "#/components/schemas/LanvoyInterface"
+    LanvoyInterface:
+      type: object
+      required: [kind, name, cards, mode, port, parent, vlan, address, movedFrom]
+      properties:
+        kind:
+          description: bond, bridge or vlan.
+          type: string
+        name:
+          type: string
+        cards:
+          description: A bond's; in active-backup, the first is the primary.
+          type: array
+          items:
+            type: string
+        mode:
+          description: "A bond's: active-backup or 802.3ad."
+          type: string
+        port:
+          description: "A bridge's: a card, a bond, or none."
+          type: string
+        parent:
+          type: string
+        vlan:
+          type: integer
+        address:
+          description: The address the plan gave it, with its prefix length.
+          type: string
+        movedFrom:
+          description: The card whose addresses it took.
+          type: string
+    NetworkChangeRequest:
+      type: object
+      additionalProperties: false
+      required: [interfaces]
+      properties:
+        interfaces:
+          type: array
+          items:
+            $ref: "#/components/schemas/InterfaceRequest"
+    InterfaceRequest:
+      type: object
+      additionalProperties: false
+      required: [kind, name]
+      properties:
+        kind:
+          description: bond, bridge or vlan.
+          type: string
+        name:
+          type: string
+          example: bond0
+        cards:
+          type: array
+          items:
+            type: string
+        mode:
+          description: "A bond's: active-backup, the default, or 802.3ad."
+          type: string
+        port:
+          type: string
+        parent:
+          type: string
+        vlan:
+          type: integer
+        subnet:
+          description: The plan subnet its address comes from; none gives it no address.
+          type: integer
+          format: int64
+        address:
+          description: An address of that subnet; Lanvoy offers the next free one otherwise.
+          type: string
+    NetworkRemovalRequest:
+      type: object
+      additionalProperties: false
+      required: [names]
+      properties:
+        names:
+          type: array
+          items:
+            type: string
     NetworkInterface:
       type: object
       required: [name, kind, mac, up, carrier, master, parent, vlanId, addresses, switch]
@@ -2453,7 +2585,7 @@ components:
           type: string
     PlannedStep:
       type: object
-      required: [position, name, stops, destroys, undoable]
+      required: [position, name, stops, destroys, undoable, reverts]
       properties:
         position:
           type: integer
@@ -2468,6 +2600,9 @@ components:
           items:
             type: string
         undoable:
+          type: boolean
+        reverts:
+          description: The step changes a machine's network, which restores its previous settings on its own if Lanvoy cannot reach it on the new ones in time.
           type: boolean
     Preview:
       type: object
@@ -2793,7 +2928,7 @@ components:
           format: date-time
     StepReport:
       type: object
-      required: [position, name, stops, destroys, undoable, result, reason]
+      required: [position, name, stops, destroys, undoable, reverts, result, reason]
       properties:
         position:
           type: integer
@@ -2808,6 +2943,9 @@ components:
           items:
             type: string
         undoable:
+          type: boolean
+        reverts:
+          description: The step changes a machine's network, which restores its previous settings on its own if Lanvoy cannot reach it on the new ones in time.
           type: boolean
         result:
           type: string

@@ -5,6 +5,7 @@ import { $api, message } from "../api/client";
 import { system, when } from "../format";
 import { machineRoute } from "../router";
 import { HistoryTable } from "./HistoryTable";
+import { NetworkChanges } from "./MachineNetwork";
 
 export function Machine() {
   const { machine: id } = machineRoute.useParams();
@@ -229,6 +230,13 @@ export function Machine() {
               ))}
             </ul>
           </details>
+          {m.state !== "observed" && (
+            <NetworkChanges
+              machine={id}
+              network={m.network}
+              subnets={plan.data?.subnets ?? []}
+            />
+          )}
         </section>
       ) : (
         <p>Not read yet.</p>

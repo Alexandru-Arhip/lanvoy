@@ -200,8 +200,38 @@ func (s *Service) Check(ctx context.Context) error {
 	return nil
 }
 
-// Round runs after each round of machine reads.
-func (s *Service) Round(ctx context.Context) { _ = s.Check(ctx) }
+// Round runs after each round of machine reads: it raises and clears the
+// flags, and tells who follows the plan when the reads found other unknown
+// addresses or suggested subnets than the last round did.
+func (s *Service) Round(ctx context.Context) {
+	_ = s.Check(ctx)
+	unknown, err := s.unknowns(ctx)
+	if err != nil {
+		return
+	}
+	suggestions, err := s.Suggestions(ctx)
+	if err != nil {
+		return
+	}
+	var found []string
+	for subnet, list := range unknown {
+		for _, u := range list {
+			found = append(found, fmt.Sprintf("%d %s %s %s", subnet, u.Address, u.MAC, u.Conflict))
+		}
+	}
+	for _, sg := range suggestions {
+		found = append(found, fmt.Sprintf("%s %s %s", sg.Network, strings.Join(sg.On, ","), sg.Gateway))
+	}
+	slices.Sort(found)
+	text := strings.Join(found, "\n")
+	s.foundMu.Lock()
+	changed := text != s.found
+	s.found = text
+	s.foundMu.Unlock()
+	if changed && s.changed != nil {
+		s.changed()
+	}
+}
 
 // recordSeen records what a probe found as seen now.
 func (s *Service) recordSeen(ctx context.Context, how string, r probe.Result) error {

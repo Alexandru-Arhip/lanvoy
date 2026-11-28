@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -121,6 +122,11 @@ type Service struct {
 	prober  Prober
 	flags   *flags.Service
 	now     func() time.Time
+	// found is what the last round of reads found of the plan: its unknown
+	// addresses and suggested subnets, to tell who follows the plan when it
+	// changes.
+	foundMu sync.Mutex
+	found   string
 }
 
 // New returns a Service on the record in db, connected as the core's role.

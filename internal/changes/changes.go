@@ -78,6 +78,12 @@ type Effects struct {
 	// Undoable is false unless a step says otherwise, so one that forgets
 	// errs on the side of caution.
 	Undoable bool
+
+	// Reverts marks a step that changes a machine's network: the machine
+	// restores its previous settings on its own if Lanvoy cannot reach it
+	// on the new ones in time, the one exception to nothing being undone
+	// automatically.
+	Reverts bool
 }
 
 // Kind builds an action from the parameters stored with its change.
@@ -205,9 +211,9 @@ func (e *Engine) preview(ctx context.Context, requestedBy int64, kind string, pa
 		}
 		for _, s := range planned {
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO history.change_steps (change_id, position, name, stops, destroys, undoable)
-				VALUES ($1, $2, $3, $4, $5, $6)`,
-				preview.ChangeID, s.Position, s.Name, nonNil(s.Effects.Stops), nonNil(s.Effects.Destroys), s.Effects.Undoable); err != nil {
+				INSERT INTO history.change_steps (change_id, position, name, stops, destroys, undoable, reverts)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+				preview.ChangeID, s.Position, s.Name, nonNil(s.Effects.Stops), nonNil(s.Effects.Destroys), s.Effects.Undoable, s.Effects.Reverts); err != nil {
 				return err
 			}
 		}
@@ -273,7 +279,7 @@ func samePreview(previewed Preview, action Action, planned []PlannedStep) bool {
 	}
 	for i, p := range previewed.Steps {
 		q := planned[i]
-		if p.Name != q.Name || p.Effects.Undoable != q.Effects.Undoable ||
+		if p.Name != q.Name || p.Effects.Undoable != q.Effects.Undoable || p.Effects.Reverts != q.Effects.Reverts ||
 			!slices.Equal(nonNil(p.Effects.Stops), nonNil(q.Effects.Stops)) ||
 			!slices.Equal(nonNil(p.Effects.Destroys), nonNil(q.Effects.Destroys)) {
 			return false
