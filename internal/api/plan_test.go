@@ -84,3 +84,19 @@ func TestOnlyAnAdminSwitchesScanningOn(t *testing.T) {
 		t.Errorf("dismissing a range: %d %s", resp.StatusCode, body)
 	}
 }
+
+func TestASubnetsDNSDomainGoesThroughTheAPI(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	resp, body := f.do(t, http.MethodPost, "/plan/subnets", `{"network": "192.168.150.0/24", "vlan": 0, "gateway": "", "dnsServers": ["192.168.150.1"], "domain": "Lab.Example.", "purpose": ""}`)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("adding a subnet with a domain: %d %s", resp.StatusCode, body)
+	}
+	_, body = f.do(t, http.MethodGet, "/plan", "")
+	if p := decode[AddressPlan](t, body); p.Subnets[0].Domain != "lab.example" {
+		t.Errorf("the plan is %s, want the domain lab.example", body)
+	}
+	if resp, body := f.do(t, http.MethodPost, "/plan/subnets", `{"network": "10.20.0.0/24", "vlan": 0, "gateway": "", "dnsServers": [], "domain": "not a domain", "purpose": ""}`); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "is not a DNS domain") {
+		t.Errorf("a domain that is no DNS name: %d %s", resp.StatusCode, body)
+	}
+}

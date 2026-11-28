@@ -15,7 +15,7 @@ The address plan is intent, entered by engineers; the addresses in use are obser
 | Part           | Holds                                                                                                                                                                                                        |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | VLAN           | An ID and a name                                                                                                                                                                                             |
-| Subnet         | A range, such as 10.20.0.0/24, its VLAN if it has one, its gateway, the company's DNS servers and its purpose                                                                                                |
+| Subnet         | A range, such as 10.20.0.0/24, its VLAN if it has one, its gateway, the company's DNS servers, its DNS domain and its purpose                                                                                |
 | Reserved range | Addresses in a subnet that Lanvoy never hands out, such as the company's DHCP pool                                                                                                                           |
 | Assignment     | An address tied to a machine's network interface, written by Lanvoy when it installs or creates something, or by an engineer; or to a device Lanvoy does not manage, such as a printer, named by an engineer |
 
@@ -62,8 +62,10 @@ Removing an interface is refused while anything uses it, and the refusal names w
 
 Lanvoy checks DNS but does not write to it in the first version.
 
-- When Lanvoy assigns an address, the preview lists the records the machine needs: its name to its address, and back.
-- After the change, Lanvoy looks the name up. A missing or wrong record is flagged as a disagreement until it is fixed in the company's DNS.
+- **The names:** a subnet of the plan can have a DNS domain. Each address the plan assigns to a machine in a subnet with a domain needs two records: the machine's name in that domain pointing to the address, such as `web-1.lab.example.com`, and the address pointing back. Every such address of a machine needs its name; a VLAN's subnet can have a domain of its own. Devices, whose names are free text, and subnets without a domain or DNS servers are not checked.
+- **The servers:** Lanvoy asks the subnet's DNS servers from the plan, from the Lanvoy machine, the name and the address apart. Any answer counts, "no such name" included; a server that does not answer within 2 seconds gives way to the next.
+- **Previews:** a change that gives a machine an address or renames it ends with a step that lists the records the machine needs, such as "Check the DNS records web-1 needs: web-1.lab.example.com to 10.20.0.5, and back". The step looks them up, and never fails.
+- **Flags:** each machine raises one flag, as a disagreement, listing each record that is missing or wrong and what it should be, or that no server of the plan's answers. Lanvoy checks again right after an edit of the plan touches the machine's addresses, which never waits on DNS, and every 5 minutes, so a fixed record clears the flag within 5 minutes.
 
 ## Actions
 

@@ -20,9 +20,17 @@ func settings(s *machines.Settings) *Settings {
 	if lanvoy == nil {
 		lanvoy = []string{}
 	}
+	resolvers, lanvoyResolvers := s.Resolvers, s.LanvoyResolvers
+	if resolvers == nil {
+		resolvers = []string{}
+	}
+	if lanvoyResolvers == nil {
+		lanvoyResolvers = []string{}
+	}
 	return &Settings{
 		TimeDaemon: SettingsTimeDaemon(s.TimeDaemon), TimeServers: servers, LanvoyTimeServers: lanvoy,
 		Console: s.ConsoleText(), ConsoleOn: s.Console.On(), ConsoleByLanvoy: s.Console.Lanvoy, ConsoleBoot: s.Console.Boot,
+		Resolvers: resolvers, LanvoyResolvers: lanvoyResolvers,
 	}
 }
 
@@ -69,4 +77,21 @@ func (s *Server) PreviewConsole(ctx context.Context, req PreviewConsoleRequestOb
 		return nil, err
 	}
 	return PreviewConsole201JSONResponse{p}, nil
+}
+
+// PreviewResolvers previews giving machines their subnet's DNS servers, or
+// giving them back their own.
+func (s *Server) PreviewResolvers(ctx context.Context, req PreviewResolversRequestObject) (PreviewResolversResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send whether the machines take their subnet's DNS servers, and the machines"))
+	}
+	params, err := s.Machines.ResolversParametersFor(ctx, req.Body.Machines, req.Body.On)
+	if err != nil {
+		return nil, previewError(err)
+	}
+	p, err := s.preview(ctx, machines.ResolversKind, params)
+	if err != nil {
+		return nil, err
+	}
+	return PreviewResolvers201JSONResponse{p}, nil
 }

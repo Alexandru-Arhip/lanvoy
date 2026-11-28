@@ -4,15 +4,16 @@
 #
 #   sudo -n sh -s -- MODE ARGUMENTS
 #
-# Lanvoy keeps the interfaces it sets up in interfaces.json, writes them with
-# netplan or ifupdown2, and applies new settings under a timer that restores
-# the previous ones unless Lanvoy confirms them in time. Each argument shown
-# in capitals after "apply" is base64, or "-" for none.
+# Lanvoy keeps the interfaces it sets up in interfaces.json, and the DNS
+# servers it sets in resolvers.json; it writes them with netplan or
+# ifupdown2, and applies new settings under a timer that restores the
+# previous ones unless Lanvoy confirms them in time. Each argument shown in
+# capitals after the mode is base64, or "-" for none.
 #
-#   state [CARD...]   the tool, Lanvoy's interfaces, whether a change waits
-#                     for its timer, the bridges' ports, the guests on them,
-#                     and how netplan sets up each CARD
-#   apply SECONDS TOOL CONFIG JSON CREATED REMOVED TAKEN GIVEN
+#   state [CARD...]   the tool, Lanvoy's interfaces and DNS servers, whether a
+#                     change waits for its timer, the bridges' ports, the
+#                     guests on them, and how netplan sets up each CARD
+#   apply SECONDS TOOL CONFIG JSON CREATED REMOVED TAKEN GIVEN RESOLVERS
 #                     check and write the new settings, arm the timer, and
 #                     apply them in the background: CONFIG is netplan's file
 #                     of Lanvoy's, or ifupdown2's whole file; CREATED and
@@ -20,6 +21,10 @@
 #                     away, TAKEN and GIVEN the cards it takes and gives back
 #   confirm           keep the new settings
 #   restore           restore the previous settings now
+#   resolvconf SERVERS RESOLVERS
+#                     write the nameserver lines of /etc/resolv.conf, as
+#                     Proxmox's own screen does, keeping the machine's own
+#                     the first time; none gives those back
 
 set -u
 dir=/var/lib/lanvoy/network
@@ -55,13 +60,15 @@ state)
 	[ -d "$previous" ] && echo pending=yes
 	[ -f "$dir/reverted" ] && printf 'reverted=%s\n' "$(cat "$dir/reverted")"
 	[ -f "$dir/interfaces.json" ] && printf 'lanvoy=%s\n' "$(base64 -w0 "$dir/interfaces.json")"
+	[ -f "$dir/resolvers.json" ] && printf 'resolvers=%s\n' "$(base64 -w0 "$dir/resolvers.json")"
 	[ "$tool" = ifupdown2 ] && printf 'file=%s\n' "$(base64 -w0 "$interfaces")"
 	if [ "$tool" = netplan ]; then
 		for card in "$@"; do
-			printf 'card=%s|%s|%s|%s\n' "$card" \
+			printf 'card=%s|%s|%s|%s|%s\n' "$card" \
 				"$(netplan get "ethernets.$card.dhcp4" 2>/dev/null)" \
 				"$(netplan get "ethernets.$card.dhcp6" 2>/dev/null)" \
-				"$(netplan get "ethernets.$card.addresses" 2>/dev/null | tr -d '\n')"
+				"$(netplan get "ethernets.$card.addresses" 2>/dev/null | tr -d '\n')" \
+				"$(netplan get "ethernets.$card.nameservers.addresses" 2>/dev/null | tr -d '\n')"
 		done
 	fi
 	for bridge in /sys/class/net/*/brif; do
@@ -90,6 +97,7 @@ apply)
 	removed=$(decode "$6")
 	taken=$(decode "$7")
 	given=$(decode "$8")
+	resolvers=$(decode "$9")
 	if [ -d "$previous" ]; then
 		echo "an earlier network change waits for its timer" >&2
 		exit 3
@@ -108,6 +116,7 @@ apply)
 		;;
 	esac
 	[ ! -f "$dir/interfaces.json" ] || cp -p "$dir/interfaces.json" "$previous.new/interfaces.json"
+	[ ! -f "$dir/resolvers.json" ] || cp -p "$dir/resolvers.json" "$previous.new/resolvers.json"
 	printf '%s\n' "$created" >"$previous.new/created"
 	printf '%s\n' "$taken" >"$previous.new/taken"
 
@@ -150,6 +159,12 @@ apply)
 	else
 		rm -f "$dir/interfaces.json"
 	fi
+	if [ -n "$resolvers" ]; then
+		printf '%s\n' "$resolvers" >"$dir/resolvers.json.new"
+		mv "$dir/resolvers.json.new" "$dir/resolvers.json"
+	else
+		rm -f "$dir/resolvers.json"
+	fi
 	mv "$previous.new" "$previous"
 	rm -f "$dir/reverted"
 
@@ -171,6 +186,7 @@ netplan) if [ -f "$previous/90-lanvoy.yaml" ]; then cp -p "$previous/90-lanvoy.y
 ifupdown2) cp -p "$previous/interfaces" /etc/network/interfaces ;;
 esac
 if [ -f "$previous/interfaces.json" ]; then cp -p "$previous/interfaces.json" "$dir/interfaces.json"; else rm -f "$dir/interfaces.json"; fi
+if [ -f "$previous/resolvers.json" ]; then cp -p "$previous/resolvers.json" "$dir/resolvers.json"; else rm -f "$dir/resolvers.json"; fi
 case $tool in
 netplan) netplan apply ;;
 ifupdown2) ifreload -a ;;
@@ -236,6 +252,39 @@ restore)
 		sh "$dir/restore.sh"
 	fi
 	echo restored=yes
+	;;
+resolvconf)
+	servers=$(decode "$1")
+	resolvers=$(decode "$2")
+	resolv=/etc/resolv.conf
+	before=$dir/resolv.conf.before
+	if [ -L "$resolv" ]; then
+		echo "/etc/resolv.conf is a link, which another tool keeps" >&2
+		exit 4
+	fi
+	set -e
+	mkdir -p "$dir"
+	if [ -n "$servers" ]; then
+		[ -f "$before" ] || grep '^nameserver' "$resolv" >"$before" || true
+		lines=$(for server in $servers; do printf 'nameserver %s\n' "$server"; done)
+	elif [ -f "$before" ]; then
+		lines=$(cat "$before")
+	else
+		echo resolvconf=yes
+		exit 0
+	fi
+	{
+		grep -v '^nameserver' "$resolv" || true
+		printf '%s\n' "$lines"
+	} >"$resolv.lanvoy"
+	chmod 644 "$resolv.lanvoy"
+	mv "$resolv.lanvoy" "$resolv"
+	if [ -n "$servers" ]; then
+		printf '%s\n' "$resolvers" >"$dir/resolvers.json"
+	else
+		rm -f "$dir/resolvers.json" "$before"
+	fi
+	echo resolvconf=yes
 	;;
 *)
 	echo "netconf.sh: no such mode: $mode" >&2

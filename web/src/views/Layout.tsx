@@ -32,7 +32,7 @@ export function Layout() {
           <Link to="/plan">Address plan</Link>
           <Link to="/machine-updates">Machine updates</Link>
           <Link to="/packages">Packages</Link>
-          <Link to="/settings">Time servers and console</Link>
+          <Link to="/settings">Time servers, console and DNS servers</Link>
           <Link to="/local-users">Local users</Link>
           <Link to="/people">People</Link>
           <Link to="/profile">Your SSH keys</Link>

@@ -433,6 +433,9 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 	if script == readNetworkShell {
 		return p.networkOutput(), nil
 	}
+	if script == readResolversShell {
+		return p.resolversOutput(), nil
+	}
 	if rest, ok := strings.CutPrefix(script, "sudo -n sh -s -- "); ok && string(stdin) == updatesScript {
 		if !privileged {
 			return nil, errors.New("exit status 1: sudo: a password is required")
@@ -503,6 +506,7 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 		}
 		out = append(out, "updates_read=yes\n"...)
 		out = append(out, p.networkOutput()...)
+		out = append(out, p.resolversOutput()...)
 		// As the read script prints them: every product, empty when absent.
 		for _, product := range products {
 			version := ""

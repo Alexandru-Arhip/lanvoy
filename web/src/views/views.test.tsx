@@ -655,6 +655,8 @@ describe("scopes", () => {
             consoleOn: true,
             consoleByLanvoy: true,
             consoleBoot: "grub",
+            resolvers: ["192.168.150.1", "9.9.9.9"],
+            lanvoyResolvers: ["192.168.150.1", "9.9.9.9"],
           },
           packages: {
             chosen: [
@@ -1006,6 +1008,8 @@ describe("time servers and console", () => {
         consoleOn: true,
         consoleByLanvoy: false,
         consoleBoot: "grub",
+        resolvers: ["192.168.150.1"],
+        lanvoyResolvers: [],
       },
     },
     { id: 4, hostName: "lab-2", state: "adopted" },
@@ -1074,6 +1078,34 @@ describe("time servers and console", () => {
         on: true,
         machines: [4],
       });
+    });
+  });
+
+  test("the machines chosen take their subnet's DNS servers, or their own back", async () => {
+    const requests = renderApp("/settings", [
+      session,
+      { method: "GET", path: "/machines", status: 200, body: machines },
+      {
+        method: "POST",
+        path: "/resolvers",
+        status: 201,
+        body: { ...report, change: 23 },
+      },
+      { method: "GET", path: "/changes/23", status: 200, body: report },
+    ]);
+    expect((await screen.findByTestId("resolvers-lab-1")).textContent).toBe(
+      "192.168.150.1",
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "lab-1" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Preview giving them their subnet's DNS servers",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/resolvers")?.body,
+      ).toEqual({ on: true, machines: [3] });
     });
   });
 });
@@ -1580,5 +1612,102 @@ describe("machine networks", () => {
       "Lanvoy changes networks set up with netplan or ifupdown2; this machine uses NetworkManager.",
     );
     expect(screen.queryByRole("button", { name: "Add a bond" })).toBeNull();
+  });
+
+  test("its DNS servers show how they stand to its subnet's", async () => {
+    renderApp("/machines/3", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/3",
+        status: 200,
+        body: {
+          ...machine,
+          settings: {
+            timeDaemon: "timesyncd",
+            timeServers: [],
+            lanvoyTimeServers: [],
+            console: "off",
+            consoleOn: false,
+            consoleByLanvoy: false,
+            consoleBoot: "grub",
+            resolvers: ["192.168.150.1", "9.9.9.9"],
+            lanvoyResolvers: ["192.168.150.1", "9.9.9.9"],
+          },
+        },
+      },
+      {
+        method: "GET",
+        path: "/plan",
+        status: 200,
+        body: {
+          ...plan,
+          subnets: [
+            {
+              ...subnet(8, "192.168.150.0/24"),
+              dnsServers: ["192.168.150.1"],
+              domain: "lab",
+            },
+          ],
+        },
+      },
+    ]);
+    expect((await screen.findByTestId("resolvers")).textContent).toBe(
+      "192.168.150.1, 9.9.9.9, set by Lanvoy; the plan gives 192.168.150.0/24 192.168.150.1",
+    );
+  });
+});
+
+describe("DNS domains", () => {
+  test("a subnet's DNS domain is entered and shown", async () => {
+    const requests = renderApp("/plan", [
+      session,
+      {
+        method: "GET",
+        path: "/plan",
+        status: 200,
+        body: {
+          vlans: [],
+          subnets: [
+            {
+              id: 4,
+              network: "192.168.150.0/24",
+              gateway: "192.168.150.1",
+              dnsServers: ["192.168.150.1"],
+              domain: "lab",
+              purpose: "",
+              reserved: [],
+              assignments: [],
+              nextFree: "192.168.150.2",
+              scanning: false,
+              unknown: [],
+            },
+          ],
+          suggestions: [],
+        },
+      },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      { method: "POST", path: "/plan/subnets", status: 201, body: { id: 5 } },
+    ]);
+    expect(
+      (await screen.findByTestId("subnet-192.168.150.0/24")).textContent,
+    ).toContain("gateway 192.168.150.1; DNS 192.168.150.1; domain lab");
+    fireEvent.change(screen.getByRole("textbox", { name: "Range" }), {
+      target: { value: "10.20.0.0/24" },
+    });
+    // The subnet's edit form has the field too; only the new subnet's is sent.
+    for (const field of screen.getAllByRole("textbox", {
+      name: "DNS domain",
+    })) {
+      fireEvent.change(field, { target: { value: "data.lab" } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Add the subnet" }));
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (r) => r.path === "/api/v1/plan/subnets" && r.method === "POST",
+        )?.body,
+      ).toMatchObject({ network: "10.20.0.0/24", domain: "data.lab" });
+    });
   });
 });

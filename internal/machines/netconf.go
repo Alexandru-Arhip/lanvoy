@@ -145,6 +145,8 @@ type netState struct {
 	Pending  bool
 	Reverted bool
 	Lanvoy   []NetInterface
+	// Resolvers are the DNS servers Lanvoy set; nil when it set none.
+	Resolvers *Resolvers
 	// File is ifupdown2's /etc/network/interfaces.
 	File string
 	// Cards are how netplan sets up the cards asked about.
@@ -158,8 +160,9 @@ type netState struct {
 // netplanCard is how netplan sets up a card, across its files.
 type netplanCard struct {
 	DHCP4, DHCP6 bool
-	// Static is whether a file gives it addresses.
-	Static bool
+	// Static is whether a file gives it addresses; Nameservers whether one
+	// gives it DNS servers.
+	Static, Nameservers bool
 }
 
 func netconfCommand(mode string, args ...string) string {
@@ -211,9 +214,19 @@ func (s *Service) netStateOf(ctx context.Context, m Machine, cards []string) (ne
 			}
 			st.File = string(text)
 		case "card":
-			parts := strings.SplitN(value, "|", 4)
-			if len(parts) == 4 {
-				st.Cards[parts[0]] = netplanCard{DHCP4: parts[1] == "true", DHCP6: parts[2] == "true", Static: parts[3] != "" && parts[3] != "null"}
+			parts := strings.SplitN(value, "|", 5)
+			for len(parts) < 5 {
+				parts = append(parts, "")
+			}
+			set := func(v string) bool { return v != "" && v != "null" }
+			st.Cards[parts[0]] = netplanCard{DHCP4: parts[1] == "true", DHCP6: parts[2] == "true", Static: set(parts[3]), Nameservers: set(parts[4])}
+		case "resolvers":
+			text, err := base64.StdEncoding.DecodeString(value)
+			if err == nil {
+				err = json.Unmarshal(text, &st.Resolvers)
+			}
+			if err != nil {
+				return netState{}, fmt.Errorf("read the DNS servers Lanvoy keeps on %s: %w", m.HostName, err)
 			}
 		case "port":
 			bridge, port, _ := strings.Cut(value, "|")
@@ -680,9 +693,27 @@ func (a *networkChange) Steps(ctx context.Context) ([]changes.Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	step := &networkStep{s: a.s, m: m, p: a.p, tool: st.Tool}
+	steps := []changes.Step{&networkStep{s: a.s, m: m, p: a.p, tool: st.Tool}}
+	// The addresses the change gives need the machine's name in the DNS of
+	// each subnet with a domain.
+	set, _ := changedInterfaces(a.p.Before, a.p.After)
+	var given []netip.Addr
+	for _, i := range set {
+		if prefix, err := netip.ParsePrefix(i.Address); err == nil {
+			given = append(given, prefix.Addr())
+		}
+	}
+	if len(given) > 0 {
+		dns, err := a.s.dnsStepFor(ctx, m, m.HostName, given)
+		if err != nil {
+			return nil, err
+		}
+		if dns != nil {
+			steps = append(steps, dns)
+		}
+	}
 	if sameInterfaces(st.Lanvoy, a.p.After) && !st.Pending {
-		return []changes.Step{step}, nil
+		return steps, nil
 	}
 	if err := changeableTool(m, st); err != nil {
 		return nil, err
@@ -697,20 +728,21 @@ func (a *networkChange) Steps(ctx context.Context) ([]changes.Step, error) {
 	if err := checkOnMachine(m, st, live, a.p.Before, a.p.After); err != nil {
 		return nil, err
 	}
-	set, _ := changedInterfaces(a.p.Before, a.p.After)
-	for _, i := range set {
-		if i.Address == "" {
-			continue
-		}
+	for _, address := range given {
 		if a.s.addresses == nil {
 			return nil, errors.New("the address plan is not set up")
 		}
-		prefix, _ := netip.ParsePrefix(i.Address)
-		if err := a.s.addresses.Usable(ctx, prefix.Addr(), m.ID, i.Name); err != nil {
+		iface := ""
+		for _, i := range set {
+			if p, err := netip.ParsePrefix(i.Address); err == nil && p.Addr() == address {
+				iface = i.Name
+			}
+		}
+		if err := a.s.addresses.Usable(ctx, address, m.ID, iface); err != nil {
 			return nil, err
 		}
 	}
-	return []changes.Step{step}, nil
+	return steps, nil
 }
 
 // checkOnMachine checks a change against the machine: what the new
@@ -933,11 +965,21 @@ func (st *networkStep) Do(ctx context.Context) error {
 	if !sameInterfaces(state.Lanvoy, st.p.Before) {
 		return fmt.Errorf("the interfaces Lanvoy set up on %s changed since the preview; preview the change again", st.m.HostName)
 	}
-	config, err := renderNetwork(state.Tool, state.File, st.p.Before, st.p.After)
+	set, removed := changedInterfaces(st.p.Before, st.p.After)
+	// The DNS servers Lanvoy set stay, on the card that gets the addresses
+	// back when the bond or bridge holding them goes.
+	resolvers := state.Resolvers
+	if resolvers != nil && slices.Contains(removed, resolvers.Interface) {
+		if gone, _ := findInterface(st.p.Before, resolvers.Interface); gone.Moved != nil {
+			moved := *resolvers
+			moved.Interface = gone.Moved.Card
+			resolvers = &moved
+		}
+	}
+	config, err := renderNetwork(state.Tool, state.File, st.p.Before, st.p.After, resolvers)
 	if err != nil {
 		return err
 	}
-	set, removed := changedInterfaces(st.p.Before, st.p.After)
 
 	// The plan's assignments follow the addresses before the machine takes
 	// them; a restore undoes them.
@@ -987,15 +1029,7 @@ func (st *networkStep) Do(ctx context.Context) error {
 			given = append(given, c)
 		}
 	}
-	lanvoy := ""
-	if len(st.p.After) > 0 {
-		text, _ := json.Marshal(st.p.After)
-		lanvoy = string(text)
-	}
-	seconds := max(int(st.s.netTimer/time.Second), 1)
-	command := netconfCommand("apply", strconv.Itoa(seconds), state.Tool, encoded(config), encoded(lanvoy),
-		encoded(strings.Join(created, " ")), encoded(strings.Join(removed, " ")),
-		encoded(strings.Join(taken, " ")), encoded(strings.Join(given, " ")))
+	command := st.s.applyCommand(state.Tool, config, st.p.After, resolvers, created, removed, taken, given)
 	start := time.Now()
 	if out, err := st.s.runAsLanvoy(ctx, st.m, command, []byte(netconfScript)); err != nil {
 		writes.rollBack(ctx)
@@ -1018,11 +1052,31 @@ func (st *networkStep) Do(ctx context.Context) error {
 	return nil
 }
 
-// await waits for Lanvoy to reach the machine on its new settings and find
-// them as written, then confirms them. Short of that before the timer, it
-// restores the previous settings, or finds that the machine did.
+// await waits for Lanvoy to reach the machine on its new interfaces and find
+// them as written, then confirms them and records the network.
 func (st *networkStep) await(ctx context.Context, start time.Time) error {
-	s := st.s
+	var live *Network
+	return st.s.confirmUnderTimer(ctx, st.m, start, func(ctx context.Context) (string, error) {
+		var err error
+		if live, err = st.s.readNetworkNow(ctx, st.m); err != nil {
+			return "", err
+		}
+		return writtenDifference(live, st.p.Before, st.p.After), nil
+	}, func(ctx context.Context) error {
+		if _, err := st.s.db.Exec(ctx, "UPDATE live.machines SET network = $2 WHERE id = $1", st.m.ID, live); err != nil {
+			return err
+		}
+		st.s.notify(st.m.ID)
+		return nil
+	})
+}
+
+// confirmUnderTimer waits for Lanvoy to reach m on the network settings it
+// applied at start and find them as written, as written says, then confirms
+// them and runs confirmed. Short of that before the timer, it restores the
+// previous settings, or finds that the machine did.
+func (s *Service) confirmUnderTimer(ctx context.Context, m Machine, start time.Time,
+	written func(context.Context) (string, error), confirmed func(context.Context) error) error {
 	deadline := start.Add(s.netTimer - s.netMargin)
 	reached, lastDifference := false, ""
 	wait := s.netSettle
@@ -1035,34 +1089,29 @@ func (st *networkStep) await(ctx context.Context, start time.Time) error {
 			break
 		}
 		tryCtx, cancel := context.WithTimeout(ctx, s.netTry)
-		live, err := s.readNetworkNow(tryCtx, st.m)
+		difference, err := written(tryCtx)
 		cancel()
 		if err != nil {
 			reached = false
 			continue
 		}
-		reached = true
-		lastDifference = writtenDifference(live, st.p.Before, st.p.After)
+		reached, lastDifference = true, difference
 		if lastDifference != "" {
 			continue
 		}
 		confirmCtx, cancel := context.WithTimeout(ctx, s.netTry)
-		_, err = s.runAsLanvoy(confirmCtx, st.m, netconfCommand("confirm"), []byte(netconfScript))
+		_, err = s.runAsLanvoy(confirmCtx, m, netconfCommand("confirm"), []byte(netconfScript))
 		cancel()
 		if err != nil {
 			continue
 		}
-		if _, err := s.db.Exec(ctx, "UPDATE live.machines SET network = $2 WHERE id = $1", st.m.ID, live); err != nil {
-			return err
-		}
-		s.notify(st.m.ID)
-		return nil
+		return confirmed(ctx)
 	}
 	if reached {
-		if _, err := s.runAsLanvoy(ctx, st.m, netconfCommand("restore"), []byte(netconfScript)); err != nil {
-			return fmt.Errorf("%s did not take its new network settings as written: %s; restoring the previous ones failed, and its timer restores them: %w", st.m.HostName, lastDifference, err)
+		if _, err := s.runAsLanvoy(ctx, m, netconfCommand("restore"), []byte(netconfScript)); err != nil {
+			return fmt.Errorf("%s did not take its new network settings as written: %s; restoring the previous ones failed, and its timer restores them: %w", m.HostName, lastDifference, err)
 		}
-		return fmt.Errorf("%s did not take its new network settings as written: %s; Lanvoy restored the previous ones", st.m.HostName, lastDifference)
+		return fmt.Errorf("%s did not take its new network settings as written: %s; Lanvoy restored the previous ones", m.HostName, lastDifference)
 	}
 	// Cut off: the machine restores its previous settings when its timer
 	// ends.
@@ -1072,17 +1121,36 @@ func (st *networkStep) await(ctx context.Context, start time.Time) error {
 			return err
 		}
 		tryCtx, cancel := context.WithTimeout(ctx, s.netTry)
-		state, err := s.netStateOf(tryCtx, st.m, nil)
+		state, err := s.netStateOf(tryCtx, m, nil)
 		cancel()
 		if err != nil {
 			continue
 		}
 		if state.Pending {
-			_, _ = s.runAsLanvoy(ctx, st.m, netconfCommand("restore"), []byte(netconfScript))
+			_, _ = s.runAsLanvoy(ctx, m, netconfCommand("restore"), []byte(netconfScript))
 		}
-		return fmt.Errorf("Lanvoy could not reach %s on its new network settings within %s, so the machine restored its previous ones on its own", st.m.HostName, durationWords(s.netTimer)) //nolint:staticcheck // Lanvoy is a name.
+		return fmt.Errorf("Lanvoy could not reach %s on its new network settings within %s, so the machine restored its previous ones on its own", m.HostName, durationWords(s.netTimer)) //nolint:staticcheck // Lanvoy is a name.
 	}
-	return fmt.Errorf("%s answers neither on its new network settings nor on its previous ones, which it should have restored %s after the change; it needs its console", st.m.HostName, durationWords(s.netTimer))
+	return fmt.Errorf("%s answers neither on its new network settings nor on its previous ones, which it should have restored %s after the change; it needs its console", m.HostName, durationWords(s.netTimer))
+}
+
+// applyCommand writes netconf.sh's apply: the tool's new settings, the
+// interfaces and DNS servers Lanvoy keeps after, and what the change creates,
+// removes, takes and gives back.
+func (s *Service) applyCommand(tool, config string, lanvoy []NetInterface, resolvers *Resolvers, created, removed, taken, given []string) string {
+	interfaces, servers := "", ""
+	if len(lanvoy) > 0 {
+		text, _ := json.Marshal(lanvoy)
+		interfaces = string(text)
+	}
+	if resolvers != nil {
+		text, _ := json.Marshal(resolvers)
+		servers = string(text)
+	}
+	seconds := max(int(s.netTimer/time.Second), 1)
+	return netconfCommand("apply", strconv.Itoa(seconds), tool, encoded(config), encoded(interfaces),
+		encoded(strings.Join(created, " ")), encoded(strings.Join(removed, " ")),
+		encoded(strings.Join(taken, " ")), encoded(strings.Join(given, " ")), encoded(servers))
 }
 
 func durationWords(d time.Duration) string {
@@ -1188,22 +1256,42 @@ func (st *networkStep) Check(ctx context.Context) error {
 }
 
 // renderNetwork writes what the tool needs for Lanvoy's interfaces: netplan's
-// file of Lanvoy's own, or ifupdown2's whole file.
-func renderNetwork(tool, file string, before, after []NetInterface) (string, error) {
+// file of Lanvoy's own, with the DNS servers Lanvoy set, or ifupdown2's whole
+// file, whose DNS servers are /etc/resolv.conf's.
+func renderNetwork(tool, file string, before, after []NetInterface, resolvers *Resolvers) (string, error) {
 	switch tool {
 	case "netplan":
-		return renderNetplan(after), nil
+		return renderNetplan(after, resolvers), nil
 	case "ifupdown2":
 		return renderIfupdown2(file, before, after), nil
 	}
 	return "", fmt.Errorf("Lanvoy writes no network settings with %s", tool) //nolint:staticcheck // Lanvoy is a name.
 }
 
+// lines are netplan's settings that give an interface the DNS servers
+// Lanvoy set, and stop DHCP giving it others.
+func (r *Resolvers) lines() string {
+	var b strings.Builder
+	if r.DHCP4 {
+		b.WriteString("      dhcp4-overrides:\n        use-dns: false\n")
+	}
+	if r.DHCP6 {
+		b.WriteString("      dhcp6-overrides:\n        use-dns: false\n")
+	}
+	quoted := make([]string, len(r.Servers))
+	for k, s := range r.Servers {
+		quoted[k] = strconv.Quote(s)
+	}
+	fmt.Fprintf(&b, "      nameservers:\n        addresses: [%s]\n", strings.Join(quoted, ", "))
+	return b.String()
+}
+
 // renderNetplan writes netplan's file of Lanvoy's interfaces: the cards
 // they take, a moved card's addresses switched off on it, then the bonds,
-// bridges and VLAN interfaces. None leaves no file.
-func renderNetplan(after []NetInterface) string {
-	if len(after) == 0 {
+// bridges and VLAN interfaces, and the DNS servers Lanvoy set on the
+// interface holding the machine's address. Nothing leaves no file.
+func renderNetplan(after []NetInterface, resolvers *Resolvers) string {
+	if len(after) == 0 && resolvers == nil {
 		return ""
 	}
 	var b strings.Builder
@@ -1222,13 +1310,31 @@ func renderNetplan(after []NetInterface) string {
 			cards = append(cards, i.Parent)
 		}
 	}
+	// The DNS servers go on a card of their own when no interface of
+	// Lanvoy's holds the address.
+	onCard := ""
+	if resolvers != nil {
+		if _, own := findInterface(after, resolvers.Interface); !own {
+			onCard = resolvers.Interface
+			if !slices.Contains(cards, onCard) {
+				cards = append(cards, onCard)
+			}
+		}
+	}
 	if len(cards) > 0 {
 		b.WriteString("  ethernets:\n")
 		for _, c := range cards {
+			var lines string
 			if moved[c] {
-				fmt.Fprintf(&b, "    %s:\n      dhcp4: false\n      dhcp6: false\n", c)
-			} else {
+				lines = "      dhcp4: false\n      dhcp6: false\n"
+			}
+			if c == onCard {
+				lines += resolvers.lines()
+			}
+			if lines == "" {
 				fmt.Fprintf(&b, "    %s: {}\n", c)
+			} else {
+				fmt.Fprintf(&b, "    %s:\n%s", c, lines)
 			}
 		}
 	}
@@ -1266,6 +1372,9 @@ func renderNetplan(after []NetInterface) string {
 			}
 			if i.Address != "" {
 				fmt.Fprintf(&b, "      addresses: [%q]\n", i.Address)
+			}
+			if resolvers != nil && resolvers.Interface == i.Name {
+				b.WriteString(resolvers.lines())
 			}
 			switch kind {
 			case "bond":

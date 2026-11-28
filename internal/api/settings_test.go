@@ -18,6 +18,7 @@ func TestSettingsChangesRefuseWhatTheyCannotTake(t *testing.T) {
 		{"too many time servers", "/time-servers", fmt.Sprintf(`{"servers": ["1", "2", "3", "4", "5", "6", "7", "8", "9"], "machines": [%d]}`, lab1), "at most 8"},
 		{"time servers on no machine", "/time-servers", `{"servers": ["ntp1"], "machines": []}`, "at least one machine"},
 		{"the console of no machine", "/console", `{"on": true, "machines": []}`, "at least one machine"},
+		{"DNS servers on no machine", "/resolvers", `{"on": true, "machines": []}`, "at least one machine"},
 		{"a package name with a space", "/packages/install", fmt.Sprintf(`{"packages": ["a b"], "machines": [%d]}`, lab1), "not a package name"},
 		{"no package", "/packages/remove", fmt.Sprintf(`{"packages": [], "machines": [%d]}`, lab1), "name at least one package"},
 		{"packages on no machine", "/packages/install", `{"packages": ["htop"], "machines": []}`, "at least one machine"},
