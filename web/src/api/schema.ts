@@ -795,6 +795,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The versions the catalog offers, their support and their images on the Lanvoy machine */
+        get: operations["getCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/{release}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The release's id, such as debian-13. */
+                release: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download a release's image ahead of time, and check it
+         * @description The download runs in the background, one at a time; the catalog shows its progress.
+         */
+        post: operations["downloadImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/proxy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview setting the company's HTTPS proxy, through which Lanvoy downloads the catalog's images
+         * @description Only admins may; an empty proxy downloads directly.
+         */
+        post: operations["previewCatalogProxy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flags": {
         parameters: {
             query?: never;
@@ -1802,6 +1862,40 @@ export interface components {
             servers: string[];
             machines: number[];
         };
+        CatalogListing: {
+            releases: components["schemas"]["CatalogRelease"][];
+            /** @description The company's HTTPS proxy; empty when Lanvoy downloads directly. */
+            proxy: string;
+        };
+        CatalogRelease: {
+            /** @example debian-13 */
+            id: string;
+            /** @example Debian 13 */
+            name: string;
+            /**
+             * Format: date
+             * @description When its publisher's support ends.
+             */
+            until: string;
+            /** @description Its support has not ended. */
+            offered: boolean;
+            /** @description Its image on the Lanvoy machine: not downloaded, downloading, checked or refused. */
+            state: string;
+            file: string;
+            /** Format: int64 */
+            size: number;
+            /**
+             * Format: date-time
+             * @description When the image was downloaded and checked.
+             */
+            checkedAt?: string;
+            /** @description Why the image was refused. */
+            reason: string;
+        };
+        ProxyRequest: {
+            /** @example http://proxy.example.com:3128 */
+            proxy: string;
+        };
         ResolversRequest: {
             /** @description Give each machine its subnet's DNS servers from the plan, or give it back its own. */
             on: boolean;
@@ -2110,7 +2204,7 @@ export interface components {
         /** @description Something changed; fetch it again. */
         Event: {
             /** @enum {string} */
-            kind: "machine" | "change" | "backup" | "flag" | "update" | "plan";
+            kind: "machine" | "change" | "backup" | "flag" | "update" | "plan" | "catalog";
             /** Format: int64 */
             id: number;
         };
@@ -3203,6 +3297,71 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogListing"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    downloadImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The release's id, such as debian-13. */
+                release: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Downloading. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewCatalogProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["Unprocessable"];
         };
     };

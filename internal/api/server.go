@@ -18,6 +18,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
 	"github.com/Alexandru-Arhip/lanvoy/internal/backups"
+	"github.com/Alexandru-Arhip/lanvoy/internal/catalog"
 	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
@@ -60,8 +61,10 @@ type Options struct {
 	// Terminal opens terminals on machines.
 	Terminal *terminal.Service
 	// Plan keeps the address plan.
-	Plan   *plan.Service
-	Events *events.Broker
+	Plan *plan.Service
+	// Catalog keeps the catalog's images.
+	Catalog *catalog.Store
+	Events  *events.Broker
 
 	// Background bounds the changes the API starts: they run past the
 	// request that started them, until Lanvoy stops.

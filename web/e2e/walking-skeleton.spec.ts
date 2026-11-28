@@ -381,6 +381,24 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .click();
   await startAndSucceed(page);
 
+  // The catalog lists each version until its support ends; an admin sets
+  // the company's proxy for its downloads, then takes it away.
+  const catalog = page.getByRole("link", { name: "Catalog", exact: true });
+  await catalog.click();
+  await expect(page.getByTestId("release-debian-13")).toContainText(
+    "Debian 132028-08-09",
+  );
+  await page.getByLabel(/HTTPS proxy/).fill("http://proxy.example.com:3128");
+  await page.getByRole("button", { name: "Preview setting the proxy" }).click();
+  await startAndSucceed(page);
+  await catalog.click();
+  await expect(page.getByTestId("proxy")).toHaveText(
+    "Lanvoy downloads through http://proxy.example.com:3128.",
+  );
+  await page.getByLabel(/HTTPS proxy/).fill("");
+  await page.getByRole("button", { name: "Preview setting the proxy" }).click();
+  await startAndSucceed(page);
+
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.
   await page.getByRole("link", { name: "People" }).click();

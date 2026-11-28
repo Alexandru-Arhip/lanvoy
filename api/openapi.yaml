@@ -947,6 +947,62 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /catalog:
+    get:
+      operationId: getCatalog
+      summary: The versions the catalog offers, their support and their images on the Lanvoy machine
+      responses:
+        "200":
+          description: The catalog.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogListing"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /catalog/{release}/download:
+    parameters:
+      - name: release
+        in: path
+        required: true
+        description: The release's id, such as debian-13.
+        schema:
+          type: string
+    post:
+      operationId: downloadImage
+      summary: Download a release's image ahead of time, and check it
+      description: The download runs in the background, one at a time; the catalog shows its progress.
+      responses:
+        "202":
+          description: Downloading.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /catalog/proxy:
+    post:
+      operationId: previewCatalogProxy
+      summary: Preview setting the company's HTTPS proxy, through which Lanvoy downloads the catalog's images
+      description: Only admins may; an empty proxy downloads directly.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProxyRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /flags:
     get:
       operationId: listFlags
@@ -2480,6 +2536,57 @@ components:
           items:
             type: integer
             format: int64
+    CatalogListing:
+      type: object
+      required: [releases, proxy]
+      properties:
+        releases:
+          type: array
+          items:
+            $ref: "#/components/schemas/CatalogRelease"
+        proxy:
+          description: The company's HTTPS proxy; empty when Lanvoy downloads directly.
+          type: string
+    CatalogRelease:
+      type: object
+      required: [id, name, until, offered, state, file, size, reason]
+      properties:
+        id:
+          type: string
+          example: debian-13
+        name:
+          type: string
+          example: Debian 13
+        until:
+          description: When its publisher's support ends.
+          type: string
+          format: date
+        offered:
+          description: Its support has not ended.
+          type: boolean
+        state:
+          description: "Its image on the Lanvoy machine: not downloaded, downloading, checked or refused."
+          type: string
+        file:
+          type: string
+        size:
+          type: integer
+          format: int64
+        checkedAt:
+          description: When the image was downloaded and checked.
+          type: string
+          format: date-time
+        reason:
+          description: Why the image was refused.
+          type: string
+    ProxyRequest:
+      type: object
+      additionalProperties: false
+      required: [proxy]
+      properties:
+        proxy:
+          type: string
+          example: http://proxy.example.com:3128
     ResolversRequest:
       type: object
       additionalProperties: false
@@ -3068,7 +3175,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [machine, change, backup, flag, update, plan]
+          enum: [machine, change, backup, flag, update, plan, catalog]
         id:
           type: integer
           format: int64

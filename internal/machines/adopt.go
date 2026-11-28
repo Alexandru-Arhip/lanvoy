@@ -69,7 +69,7 @@ func (a *adopt) Steps(ctx context.Context) ([]changes.Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	r, err := offered(facts, a.s.now())
+	r, err := offeredIn(a.s.releases, facts, a.s.now())
 	if err != nil {
 		return nil, fmt.Errorf("%s cannot be adopted: %w", m.HostName, err)
 	}

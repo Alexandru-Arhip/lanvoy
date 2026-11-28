@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/catalog"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
@@ -67,6 +68,8 @@ type Service struct {
 	netTimer, netSettle, netMargin, netGrace, netPoll, netTry time.Duration
 	// addresses are the plan's, for network changes; nil until set.
 	addresses Addresses
+	// releases are the catalog's; tests change them.
+	releases []catalog.Release
 	// dns checks the records machines need and gives their subnet's DNS
 	// servers; nil until set.
 	dns DNSChecks
@@ -110,6 +113,7 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 		db: db, box: box, dialer: dialer, now: time.Now,
 		readInterval: ReadInterval, readTimeout: ReadTimeout,
 		restartTimeout: restartTimeout, restartPoll: 5 * time.Second,
+		releases: catalog.Releases,
 		netTimer: RevertAfter, netSettle: 5 * time.Second, netMargin: 10 * time.Second,
 		netGrace: time.Minute, netPoll: 3 * time.Second, netTry: 15 * time.Second,
 	}
