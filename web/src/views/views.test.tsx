@@ -1355,3 +1355,230 @@ describe("unknown addresses", () => {
     });
   });
 });
+
+describe("machine networks", () => {
+  const card = (name: string, extra: object = {}) => ({
+    name,
+    kind: "ethernet",
+    mac: "52:54:00:4c:41:01",
+    up: true,
+    carrier: true,
+    master: "",
+    parent: "",
+    vlanId: 0,
+    addresses: [],
+    switch: "",
+    ...extra,
+  });
+  const machine = {
+    id: 3,
+    systemUuid: "8d81009b-2d94-4d01-bfd9-f92ebd3808c6",
+    address: "192.168.150.11",
+    state: "adopted",
+    connectedAt: "2026-11-26T10:00:00Z",
+    readAt: "2026-11-26T10:05:00Z",
+    hostName: "lab-1",
+    distribution: "debian",
+    version: "13",
+    kernel: "6.12.118",
+    startedAt: "2026-11-26T09:00:00Z",
+    timeZone: "Etc/UTC",
+    products: [],
+    approvalForEveryChange: false,
+    localUsers: [],
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+    network: {
+      tool: "netplan",
+      interfaces: [
+        card("enp1s0", { addresses: ["192.168.150.11/24"] }),
+        card("enp6s0", { master: "bond0" }),
+        card("enp7s0", { master: "bond0" }),
+        card("enp8s0"),
+        card("bond0", { kind: "bond", master: "br0" }),
+        card("br0", { kind: "bridge" }),
+        card("br0.20", {
+          kind: "vlan",
+          parent: "br0",
+          vlanId: 20,
+          addresses: ["10.20.0.5/24"],
+        }),
+      ],
+      routes: [],
+      neighbors: [],
+      lanvoy: [
+        {
+          kind: "bond",
+          name: "bond0",
+          cards: ["enp6s0", "enp7s0"],
+          mode: "active-backup",
+          port: "",
+          parent: "",
+          vlan: 0,
+          address: "",
+          movedFrom: "",
+        },
+        {
+          kind: "bridge",
+          name: "br0",
+          cards: [],
+          mode: "",
+          port: "bond0",
+          parent: "",
+          vlan: 0,
+          address: "",
+          movedFrom: "",
+        },
+        {
+          kind: "vlan",
+          name: "br0.20",
+          cards: [],
+          mode: "",
+          port: "",
+          parent: "br0",
+          vlan: 20,
+          address: "10.20.0.5/24",
+          movedFrom: "",
+        },
+      ],
+    },
+  };
+  const subnet = (id: number, network: string, vlan?: object) => ({
+    id,
+    network,
+    vlan,
+    gateway: "",
+    dnsServers: [],
+    purpose: "",
+    reserved: [],
+    assignments: [],
+    nextFree: "",
+    scanning: false,
+    unknown: [],
+  });
+  const plan = {
+    vlans: [{ id: 1, vlanId: 20, name: "lab data" }],
+    subnets: [
+      subnet(7, "10.20.0.0/24", { id: 1, vlanId: 20, name: "lab data" }),
+      subnet(8, "192.168.150.0/24"),
+    ],
+    suggestions: [],
+  };
+
+  test("an interface Lanvoy set up goes with those built on it", async () => {
+    const requests = renderApp("/machines/3", [
+      session,
+      { method: "GET", path: "/machines/3", status: 200, body: machine },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      {
+        method: "POST",
+        path: "/machines/3/network/remove",
+        status: 201,
+        body: { ...report, change: 21 },
+      },
+      { method: "GET", path: "/changes/21", status: 200, body: report },
+    ]);
+    expect(
+      (await screen.findByTestId("lanvoy-interfaces")).textContent,
+    ).toContain("br0.20: VLAN 20 on br0, 10.20.0.5/24");
+    fireEvent.click(screen.getByRole("button", { name: "Remove bond0" }));
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/machines/3/network/remove")
+          ?.body,
+      ).toEqual({ names: ["br0.20", "br0", "bond0"] });
+    });
+  });
+
+  test("a bond and a VLAN interface on it are previewed together", async () => {
+    const requests = renderApp("/machines/3", [
+      session,
+      { method: "GET", path: "/machines/3", status: 200, body: machine },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      {
+        method: "POST",
+        path: "/machines/3/network",
+        status: 201,
+        body: { ...report, change: 22 },
+      },
+      { method: "GET", path: "/changes/22", status: 200, body: report },
+    ]);
+    fireEvent.click(await screen.findByRole("button", { name: "Add a bond" }));
+    expect(
+      screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Name of interface 1",
+      }).value,
+    ).toBe("bond1");
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Card enp8s0 in interface 1" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add a VLAN interface" }),
+    );
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Parent of interface 2" }),
+      { target: { value: "bond1" } },
+    );
+    fireEvent.change(
+      screen.getByRole("spinbutton", { name: "VLAN of interface 2" }),
+      { target: { value: "20" } },
+    );
+    expect(
+      screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Name of interface 2",
+      }).value,
+    ).toBe("bond1.20");
+    const address = screen.getByRole("combobox", {
+      name: "Address of interface 2",
+    });
+    expect(address.textContent).toBe("nonethe next free one of 10.20.0.0/24");
+    fireEvent.change(address, { target: { value: "7" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview setting them up" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/machines/3/network")?.body,
+      ).toEqual({
+        interfaces: [
+          {
+            kind: "bond",
+            name: "bond1",
+            cards: ["enp8s0"],
+            mode: "active-backup",
+          },
+          {
+            kind: "vlan",
+            name: "bond1.20",
+            parent: "bond1",
+            vlan: 20,
+            subnet: 7,
+          },
+        ],
+      });
+    });
+  });
+
+  test("a machine NetworkManager sets up is offered no network changes", async () => {
+    renderApp("/machines/3", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/3",
+        status: 200,
+        body: {
+          ...machine,
+          network: { ...machine.network, tool: "NetworkManager", lanvoy: [] },
+        },
+      },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+    ]);
+    expect(
+      (await screen.findByTestId("network-changes")).textContent,
+    ).toContain(
+      "Lanvoy changes networks set up with netplan or ifupdown2; this machine uses NetworkManager.",
+    );
+    expect(screen.queryByRole("button", { name: "Add a bond" })).toBeNull();
+  });
+});

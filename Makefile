@@ -141,9 +141,9 @@ lab-image: image ## Boot the image in the lab, set it up through its serial cons
 	lab/lab.sh image-down
 
 shell-lint:
-	$(TOOLS) shfmt -d lab packaging image repository
+	$(TOOLS) shfmt -d lab packaging image repository internal/machines/netconf.sh
 	docker run --rm --volume "$(CURDIR):/mnt:ro" --workdir /mnt $(SHELLCHECK) \
-		lab/lab.sh lab/proxmox.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
+		lab/lab.sh lab/proxmox.sh lab/proxmox-network.sh internal/machines/netconf.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
 
 # A signing key for development builds of the repository, made in the tools'
 # container.

@@ -20,8 +20,8 @@ async function freshCode(): Promise<string> {
   return code(secret, lastStep);
 }
 
-/** Changes the lab machine's time zone by hand, over SSH, as someone outside Lanvoy. */
-function byHand(zone: string) {
+/** Runs a command on the lab machine over SSH, as someone outside Lanvoy. */
+function onLab1(command: string) {
   execFileSync("ssh", [
     "-i",
     labKey,
@@ -34,8 +34,13 @@ function byHand(zone: string) {
     "-o",
     "LogLevel=ERROR",
     `debian@${lab1}`,
-    `sudo timedatectl set-timezone ${zone}`,
+    command,
   ]);
+}
+
+/** Changes the lab machine's time zone by hand. */
+function byHand(zone: string) {
+  onLab1(`sudo timedatectl set-timezone ${zone}`);
 }
 
 /** Approves the change on screen as its own requester, with a reason. */
@@ -303,6 +308,22 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     page.getByText("address 192.168.150.11: none → lab-1 eth0"),
   ).toBeVisible();
 
+  // An address lab-1 talks to outside the plan shows among the subnet's
+  // unknown addresses until it is assigned to the device it is.
+  onLab1("ping -c 1 -W 2 192.168.150.12");
+  await page.getByRole("link", { name: "Address plan" }).click();
+  await expect(labSubnet.getByTestId("unknown")).toContainText(
+    "192.168.150.12",
+    { timeout: 60_000 },
+  );
+  await labSubnet
+    .getByRole("button", { name: "Assign 192.168.150.12" })
+    .click();
+  await labSubnet.getByRole("textbox", { name: "Device" }).fill("lab-2");
+  await labSubnet.getByRole("button", { name: "Assign the address" }).click();
+  await expect(labSubnet).toContainText("192.168.150.12: device lab-2");
+  await expect(labSubnet.getByTestId("unknown")).toHaveCount(0);
+
   // lab-1's page shows its network as read, its card named enp1s0; the plan's
   // eth0 is a disagreement until the plan is fixed.
   await page.getByRole("link", { name: "Machines" }).click();
@@ -313,6 +334,26 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   );
   await expect(page.getByTestId("routes")).toContainText(
     "default via 192.168.150.1 on enp1s0",
+  );
+
+  // A bridge over lab-1's first data card, applied under the timer and
+  // confirmed, then removed.
+  await page.getByRole("button", { name: "Add a bridge" }).click();
+  await page.getByLabel("Port of interface 1").selectOption("enp6s0");
+  await page.getByRole("button", { name: "Preview setting them up" }).click();
+  await expect(page.getByText(/reverts on its own/)).toBeVisible();
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(page.getByTestId("lanvoy-interfaces")).toContainText(
+    "br0: bridge over enp6s0",
+  );
+  await page.getByRole("button", { name: "Remove br0" }).click();
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(page.getByTestId("network-changes")).toContainText(
+    "Lanvoy set up no bond, bridge or VLAN interface here.",
   );
 
   // People: Grace creates Ada, who sets her account up from a setup link in

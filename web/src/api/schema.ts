@@ -373,6 +373,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview setting up bonds, bridges and VLAN interfaces on a machine
+         * @description An interface of a name Lanvoy set up already is changed. The machine applies the settings under a timer and restores its previous ones unless Lanvoy reaches it on the new ones in time.
+         */
+        post: operations["previewNetworkChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/network/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview removing bonds, bridges and VLAN interfaces Lanvoy set up
+         * @description Refused while anything uses them, such as a guest on a bridge.
+         */
+        post: operations["previewNetworkRemoval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/time-servers": {
         parameters: {
             query?: never;
@@ -1599,6 +1643,50 @@ export interface components {
             interfaces: components["schemas"]["NetworkInterface"][];
             routes: components["schemas"]["NetworkRoute"][];
             neighbors: components["schemas"]["NetworkNeighbor"][];
+            /** @description The bonds, bridges and VLAN interfaces Lanvoy set up, which it changes and removes. */
+            lanvoy?: components["schemas"]["LanvoyInterface"][];
+        };
+        LanvoyInterface: {
+            /** @description bond, bridge or vlan. */
+            kind: string;
+            name: string;
+            /** @description A bond's; in active-backup, the first is the primary. */
+            cards: string[];
+            /** @description A bond's: active-backup or 802.3ad. */
+            mode: string;
+            /** @description A bridge's: a card, a bond, or none. */
+            port: string;
+            parent: string;
+            vlan: number;
+            /** @description The address the plan gave it, with its prefix length. */
+            address: string;
+            /** @description The card whose addresses it took. */
+            movedFrom: string;
+        };
+        NetworkChangeRequest: {
+            interfaces: components["schemas"]["InterfaceRequest"][];
+        };
+        InterfaceRequest: {
+            /** @description bond, bridge or vlan. */
+            kind: string;
+            /** @example bond0 */
+            name: string;
+            cards?: string[];
+            /** @description A bond's: active-backup, the default, or 802.3ad. */
+            mode?: string;
+            port?: string;
+            parent?: string;
+            vlan?: number;
+            /**
+             * Format: int64
+             * @description The plan subnet its address comes from; none gives it no address.
+             */
+            subnet?: number;
+            /** @description An address of that subnet; Lanvoy offers the next free one otherwise. */
+            address?: string;
+        };
+        NetworkRemovalRequest: {
+            names: string[];
         };
         NetworkInterface: {
             name: string;
@@ -1767,6 +1855,8 @@ export interface components {
             stops: string[];
             destroys: string[];
             undoable: boolean;
+            /** @description The step changes a machine's network, which restores its previous settings on its own if Lanvoy cannot reach it on the new ones in time. */
+            reverts: boolean;
         };
         Preview: {
             /** Format: int64 */
@@ -1945,6 +2035,8 @@ export interface components {
             stops: string[];
             destroys: string[];
             undoable: boolean;
+            /** @description The step changes a machine's network, which restores its previous settings on its own if Lanvoy cannot reach it on the new ones in time. */
+            reverts: boolean;
             /** @enum {string} */
             result: "not run" | "running" | "already done" | "succeeded" | "failed" | "interrupted";
             reason: string;
@@ -2526,6 +2618,50 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RenameRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewNetworkChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkChangeRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewNetworkRemoval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkRemovalRequest"];
             };
         };
         responses: {

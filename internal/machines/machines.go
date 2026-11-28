@@ -60,6 +60,13 @@ type Service struct {
 	// answers; tests shorten them.
 	restartTimeout time.Duration
 	restartPoll    time.Duration
+	// The network timer, how long Lanvoy waits before reaching the machine
+	// on new settings, how early it confirms them before the timer ends,
+	// how long past the timer it looks whether the machine came back, how
+	// often it tries, and how long each try may take; tests shorten them.
+	netTimer, netSettle, netMargin, netGrace, netPoll, netTry time.Duration
+	// addresses are the plan's, for network changes; nil until set.
+	addresses Addresses
 
 	notified func(machineID int64)
 	// round runs after each round of reads.
@@ -100,6 +107,8 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 		db: db, box: box, dialer: dialer, now: time.Now,
 		readInterval: ReadInterval, readTimeout: ReadTimeout,
 		restartTimeout: restartTimeout, restartPoll: 5 * time.Second,
+		netTimer: RevertAfter, netSettle: 5 * time.Second, netMargin: 10 * time.Second,
+		netGrace: time.Minute, netPoll: 3 * time.Second, netTry: 15 * time.Second,
 	}
 }
 
@@ -121,6 +130,9 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		PackagesKind:    s.packagesAction,
 		UpdatesKind:     s.updatesAction,
 		RestartKind:     s.restartAction,
+
+		ConfigureNetworkKind: s.configureNetworkAction,
+		RemoveNetworkKind:    s.removeNetworkAction,
 	}
 }
 

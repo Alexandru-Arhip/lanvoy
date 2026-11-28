@@ -136,3 +136,17 @@ func TestAReadRecordsTheAddressesItSees(t *testing.T) {
 		t.Errorf("the read saw %q, want the gateway as a neighbor and lab-1's own address", seen)
 	}
 }
+
+func TestARouteThroughAGatewayIsReadEvenWhenIfupdown2MarksItTheKernels(t *testing.T) {
+	t.Parallel()
+	n, err := parseNetwork(map[string]string{
+		"ip_link":  `[{"ifname": "vmbr0", "flags": ["UP", "LOWER_UP"], "link_type": "ether", "linkinfo": {"info_kind": "bridge"}}]`,
+		"ip_route": `[{"dst": "default", "gateway": "192.168.150.1", "dev": "vmbr0", "protocol": "kernel"}, {"dst": "192.168.150.0/24", "dev": "vmbr0", "protocol": "kernel"}]`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(n.Routes) != 1 || n.Routes[0].text() != "default via 192.168.150.1 on vmbr0" {
+		t.Errorf("the routes are %+v, want the default one alone", n.Routes)
+	}
+}

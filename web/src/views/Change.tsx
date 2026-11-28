@@ -131,6 +131,11 @@ export function Change() {
                   ...s.stops.map((x) => `stops ${x}`),
                   ...s.destroys.map((x) => `destroys ${x}`),
                   s.undoable ? "can be undone" : "cannot be undone",
+                  ...(s.reverts
+                    ? [
+                        "reverts on its own if Lanvoy cannot reach the machine on its new settings in time",
+                      ]
+                    : []),
                 ].join("; ")}
               </td>
               <td>
