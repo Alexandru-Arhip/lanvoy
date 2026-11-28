@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
 	"github.com/Alexandru-Arhip/lanvoy/internal/api"
 	"github.com/Alexandru-Arhip/lanvoy/internal/backups"
+	"github.com/Alexandru-Arhip/lanvoy/internal/catalog"
 	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
@@ -98,6 +100,9 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	mach.UseAddresses(addresses)
 	mach.UseDNS(addresses)
 	fl.OnChange(func() { broker.Publish(events.Event{Kind: events.Flag}) })
+	images := catalog.New(pool, imagesDirectory(getenv))
+	images.UseFlags(fl)
+	images.OnChange(func() { broker.Publish(events.Event{Kind: events.Catalog}) })
 	backup := backups.New(pool, box, fl, backups.Options{Dump: pgDump(url), Settings: settingsFile, Version: version})
 	backup.OnChange(func() { broker.Publish(events.Event{Kind: events.Backup}) })
 	upd := updates.New(pool, backup, fl, updates.Options{Helper: updateSocket, Marker: updateMarker, Outcomes: updateOutcomes})
@@ -109,6 +114,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	maps.Copy(kinds, acc.Kinds())
 	maps.Copy(kinds, term.Kinds())
 	maps.Copy(kinds, addresses.Kinds())
+	maps.Copy(kinds, images.Kinds())
 	engine := changes.New(pool, acc, kinds)
 	upd.UseEngine(engine)
 	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })
@@ -130,7 +136,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	defer stop()
 	apiServer := api.New(api.Options{
 		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term, Plan: addresses,
-		Engine: engine, Events: broker, Background: background,
+		Catalog: images, Engine: engine, Events: broker, Background: background,
 	})
 	routes := http.NewServeMux()
 	routes.Handle(api.BasePath+"/", apiServer.Handler())
@@ -149,6 +155,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	wg.Go(func() { upd.Run(background) })
 	wg.Go(func() { addresses.RunScans(background) })
 	wg.Go(func() { addresses.RunDNSChecks(background) })
+	wg.Go(func() { images.Run(background) })
 
 	served := make(chan error, 1)
 	go func() { served <- server.ServeTLS(listener, "", "") }()
@@ -176,6 +183,15 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 
 // pgDump dumps the record with pg_dump, in its archive format, as the
 // core's role, which reads every table.
+// imagesDirectory is where the catalog's images stay: in the folder systemd
+// gives the service on the Lanvoy machine, or under .dev when developing.
+func imagesDirectory(getenv func(string) string) string {
+	if dir := getenv(stateDirectoryVariable); dir != "" {
+		return filepath.Join(dir, "images")
+	}
+	return filepath.Join(".dev", "images")
+}
+
 func pgDump(url string) backups.Dumper {
 	return func(ctx context.Context, w io.Writer) error {
 		cmd := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--dbname="+url) //nolint:gosec // The operator's own database setting.

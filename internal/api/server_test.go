@@ -19,6 +19,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
 	"github.com/Alexandru-Arhip/lanvoy/internal/backups"
+	"github.com/Alexandru-Arhip/lanvoy/internal/catalog"
 	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
@@ -121,8 +122,11 @@ func newFixture(t *testing.T) *fixture {
 	addresses := plan.New(db.Core)
 	mach.UseAddresses(addresses)
 	mach.UseDNS(addresses)
+	images := catalog.New(db.Core, t.TempDir())
+	images.UseFlags(fl)
 	maps.Copy(kinds, term.Kinds())
 	maps.Copy(kinds, addresses.Kinds())
+	maps.Copy(kinds, images.Kinds())
 	kinds[slowKind] = slowAction(release)
 	engine := changes.New(db.Core, acc, kinds)
 	upd.UseEngine(engine)
@@ -132,7 +136,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{clock: c, release: release, stop: stop, db: db, secret: secret}
 	f.server = New(Options{
 		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term, Plan: addresses,
-		Engine: engine, Events: broker, Background: background,
+		Catalog: images, Engine: engine, Events: broker, Background: background,
 	})
 	f.https = httptest.NewTLSServer(f.server.Handler())
 	t.Cleanup(func() {

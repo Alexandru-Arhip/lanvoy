@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oapi-codegen/runtime"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 // Defines values for AccountRole.
@@ -145,6 +146,7 @@ func (e EntryKind) Valid() bool {
 // Defines values for EventKind.
 const (
 	EventKindBackup  EventKind = "backup"
+	EventKindCatalog EventKind = "catalog"
 	EventKindChange  EventKind = "change"
 	EventKindFlag    EventKind = "flag"
 	EventKindMachine EventKind = "machine"
@@ -156,6 +158,8 @@ const (
 func (e EventKind) Valid() bool {
 	switch e {
 	case EventKindBackup:
+		return true
+	case EventKindCatalog:
 		return true
 	case EventKindChange:
 		return true
@@ -614,6 +618,39 @@ type Backup struct {
 type Backups struct {
 	Backups     []Backup     `json:"backups"`
 	Destination *Destination `json:"destination,omitempty"`
+}
+
+// CatalogListing defines model for CatalogListing.
+type CatalogListing struct {
+	// Proxy The company's HTTPS proxy; empty when Lanvoy downloads directly.
+	Proxy    string           `json:"proxy"`
+	Releases []CatalogRelease `json:"releases"`
+}
+
+// CatalogRelease defines model for CatalogRelease.
+type CatalogRelease struct {
+	// CheckedAt When the image was downloaded and checked.
+	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+	File      string     `json:"file"`
+
+	// Id Example: debian-13
+	Id string `json:"id"`
+
+	// Name Example: Debian 13
+	Name string `json:"name"`
+
+	// Offered Its support has not ended.
+	Offered bool `json:"offered"`
+
+	// Reason Why the image was refused.
+	Reason string `json:"reason"`
+	Size   int64  `json:"size"`
+
+	// State Its image on the Lanvoy machine: not downloaded, downloading, checked or refused.
+	State string `json:"state"`
+
+	// Until When its publisher's support ends.
+	Until openapi_types.Date `json:"until"`
 }
 
 // Certificate defines model for Certificate.
@@ -1187,6 +1224,12 @@ type Product struct {
 	Version string `json:"version"`
 }
 
+// ProxyRequest defines model for ProxyRequest.
+type ProxyRequest struct {
+	// Proxy Example: http://proxy.example.com:3128
+	Proxy string `json:"proxy"`
+}
+
 // RangeSuggestion defines model for RangeSuggestion.
 type RangeSuggestion struct {
 	// Gateway A gateway guessed from a default route; empty when none.
@@ -1548,6 +1591,9 @@ type ListHistoryParams struct {
 // PreviewBackupDestinationJSONRequestBody defines body for PreviewBackupDestination for application/json ContentType.
 type PreviewBackupDestinationJSONRequestBody = NewDestination
 
+// PreviewCatalogProxyJSONRequestBody defines body for PreviewCatalogProxy for application/json ContentType.
+type PreviewCatalogProxyJSONRequestBody = ProxyRequest
+
 // PreviewCertificateJSONRequestBody defines body for PreviewCertificate for application/json ContentType.
 type PreviewCertificateJSONRequestBody = NewCertificate
 
@@ -1676,6 +1722,15 @@ type ServerInterface interface {
 	// PreviewBackupDestination Preview setting where backups go
 	// (POST /backups/destination)
 	PreviewBackupDestination(w http.ResponseWriter, r *http.Request)
+	// GetCatalog The versions the catalog offers, their support and their images on the Lanvoy machine
+	// (GET /catalog)
+	GetCatalog(w http.ResponseWriter, r *http.Request)
+	// PreviewCatalogProxy Preview setting the company's HTTPS proxy, through which Lanvoy downloads the catalog's images
+	// (POST /catalog/proxy)
+	PreviewCatalogProxy(w http.ResponseWriter, r *http.Request)
+	// DownloadImage Download a release's image ahead of time, and check it
+	// (POST /catalog/{release}/download)
+	DownloadImage(w http.ResponseWriter, r *http.Request, release string)
 	// GetCertificate The certificate Lanvoy serves
 	// (GET /certificate)
 	GetCertificate(w http.ResponseWriter, r *http.Request)
@@ -1930,6 +1985,60 @@ func (siw *ServerInterfaceWrapper) PreviewBackupDestination(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewBackupDestination(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCatalog operation middleware
+func (siw *ServerInterfaceWrapper) GetCatalog(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCatalog(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewCatalogProxy operation middleware
+func (siw *ServerInterfaceWrapper) PreviewCatalogProxy(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewCatalogProxy(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadImage operation middleware
+func (siw *ServerInterfaceWrapper) DownloadImage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "release" -------------
+	var release string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "release", r.PathValue("release"), &release, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "release", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadImage(w, r, release)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3571,6 +3680,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/plan/subnets/{subnet}/scanning", wrapper.SetScanning)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/plan/subnets/{subnet}/scan", wrapper.PreviewScan)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/plan/suggestions/dismiss", wrapper.DismissSuggestion)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/catalog", wrapper.GetCatalog)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/catalog/{release}/download", wrapper.DownloadImage)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/catalog/proxy", wrapper.PreviewCatalogProxy)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
@@ -3787,6 +3899,177 @@ func (response PreviewBackupDestination403JSONResponse) VisitPreviewBackupDestin
 type PreviewBackupDestination422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewBackupDestination422JSONResponse) VisitPreviewBackupDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogRequestObject struct {
+}
+
+type GetCatalogResponseObject interface {
+	VisitGetCatalogResponse(w http.ResponseWriter) error
+}
+
+type GetCatalog200JSONResponse CatalogListing
+
+func (response GetCatalog200JSONResponse) VisitGetCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalog401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetCatalog401JSONResponse) VisitGetCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCatalogProxyRequestObject struct {
+	Body *PreviewCatalogProxyJSONRequestBody
+}
+
+type PreviewCatalogProxyResponseObject interface {
+	VisitPreviewCatalogProxyResponse(w http.ResponseWriter) error
+}
+
+type PreviewCatalogProxy201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewCatalogProxy201JSONResponse) VisitPreviewCatalogProxyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCatalogProxy400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewCatalogProxy400JSONResponse) VisitPreviewCatalogProxyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCatalogProxy401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewCatalogProxy401JSONResponse) VisitPreviewCatalogProxyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCatalogProxy403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewCatalogProxy403JSONResponse) VisitPreviewCatalogProxyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCatalogProxy422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewCatalogProxy422JSONResponse) VisitPreviewCatalogProxyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadImageRequestObject struct {
+	Release string `json:"release"`
+}
+
+type DownloadImageResponseObject interface {
+	VisitDownloadImageResponse(w http.ResponseWriter) error
+}
+
+type DownloadImage202Response struct {
+}
+
+func (response DownloadImage202Response) VisitDownloadImageResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type DownloadImage401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DownloadImage401JSONResponse) VisitDownloadImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadImage404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DownloadImage404JSONResponse) VisitDownloadImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadImage422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response DownloadImage422JSONResponse) VisitDownloadImageResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -8303,6 +8586,15 @@ type StrictServerInterface interface {
 	// PreviewBackupDestination Preview setting where backups go
 	// (POST /backups/destination)
 	PreviewBackupDestination(ctx context.Context, request PreviewBackupDestinationRequestObject) (PreviewBackupDestinationResponseObject, error)
+	// GetCatalog The versions the catalog offers, their support and their images on the Lanvoy machine
+	// (GET /catalog)
+	GetCatalog(ctx context.Context, request GetCatalogRequestObject) (GetCatalogResponseObject, error)
+	// PreviewCatalogProxy Preview setting the company's HTTPS proxy, through which Lanvoy downloads the catalog's images
+	// (POST /catalog/proxy)
+	PreviewCatalogProxy(ctx context.Context, request PreviewCatalogProxyRequestObject) (PreviewCatalogProxyResponseObject, error)
+	// DownloadImage Download a release's image ahead of time, and check it
+	// (POST /catalog/{release}/download)
+	DownloadImage(ctx context.Context, request DownloadImageRequestObject) (DownloadImageResponseObject, error)
 	// GetCertificate The certificate Lanvoy serves
 	// (GET /certificate)
 	GetCertificate(ctx context.Context, request GetCertificateRequestObject) (GetCertificateResponseObject, error)
@@ -8629,6 +8921,87 @@ func (sh *strictHandler) PreviewBackupDestination(w http.ResponseWriter, r *http
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewBackupDestinationResponseObject); ok {
 		if err := validResponse.VisitPreviewBackupDestinationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCatalog operation middleware
+func (sh *strictHandler) GetCatalog(w http.ResponseWriter, r *http.Request) {
+	var request GetCatalogRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetCatalog(ctx, request.(GetCatalogRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCatalog")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCatalogResponseObject); ok {
+		if err := validResponse.VisitGetCatalogResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewCatalogProxy operation middleware
+func (sh *strictHandler) PreviewCatalogProxy(w http.ResponseWriter, r *http.Request) {
+	var request PreviewCatalogProxyRequestObject
+
+	var body PreviewCatalogProxyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewCatalogProxy(ctx, request.(PreviewCatalogProxyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewCatalogProxy")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewCatalogProxyResponseObject); ok {
+		if err := validResponse.VisitPreviewCatalogProxyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadImage operation middleware
+func (sh *strictHandler) DownloadImage(w http.ResponseWriter, r *http.Request, release string) {
+	var request DownloadImageRequestObject
+
+	request.Release = release
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DownloadImage(ctx, request.(DownloadImageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadImage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadImageResponseObject); ok {
+		if err := validResponse.VisitDownloadImageResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

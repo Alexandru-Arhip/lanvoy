@@ -18,19 +18,22 @@ The catalog follows a rule, not a list of version numbers. A version is offered 
 | Ubuntu LTS                        | Its standard support lasts, not the paid extended support                  |
 | Proxmox VE, Proxmox Backup Server | It is the current major version or the previous one, until its end of life |
 
-- When a version's support ends, Lanvoy stops offering new installations of it. Machines already on it are flagged and still operated, until a Lanvoy update drops the version, announced in advance; after that they are observed.
-- Support dates ship with Lanvoy and are updated through its own packages.
+- When a version's support ends, Lanvoy stops offering new installations and adoptions of it. Machines already on it are still operated, until a Lanvoy update drops the version, announced in advance; after that they are observed, which their history shows.
+- A machine raises a flag for attention 90 days before the support of its system, or of a product it runs, ends, so the reinstallation can be planned, and one to act on once it has ended.
+- Support dates ship with Lanvoy, in one table with each version's image source and key, and are updated through its own packages.
 - Until major upgrades arrive, a machine on an ending version is reinstalled through Lanvoy or upgraded by hand, and the record catches the change.
 
 ## Sources
 
 - Images come only from their publishers' own servers, through the company's proxy if there is one. Lanvoy's own stick and wipe images ship in its signed packages.
-- Each image is checked against its publisher's signature before use. The publishers' keys ship with Lanvoy and are updated through its signed packages.
-- Lanvoy keeps downloaded images on the Lanvoy machine, since it serves them for installs over Redfish and on USB sticks. Machines still take their packages from the official repositories, as the [operating systems feature](operating-systems.md) defines them: Proxmox's enterprise and no-subscription repositories both count, whichever the machine has configured.
+- Each version's image is its publisher's own installer, in its newest point release, installed unattended: Debian's netinst image, with a preseed file; Ubuntu's live server image, with autoinstall; the Proxmox VE and Proxmox Backup Server installers, with their answer files. Cloud images would be faster, but Proxmox publishes none, and the installer is the path each publisher supports.
+- Each image is checked against its publisher's signature: the signature on Debian's list of SHA-512 checksums and Ubuntu's list of SHA-256 checksums, then the image's checksum; the signature Proxmox puts on each image itself. The publishers' keys ship with Lanvoy, each pinned to the fingerprint its publisher names, and are updated through its signed packages. Lanvoy checks the image when it downloads it, and again before each use, since it keeps the signed checksums and signatures beside it.
+- Lanvoy keeps one image of each version on the Lanvoy machine, in `/var/lib/lanvoy/images`, since it serves them for installs over Redfish and on USB sticks: a newer point release replaces the older once checked, and a download keeps its name only once checked. Machines still take their packages from the official repositories, as the [operating systems feature](operating-systems.md) defines them: Proxmox's enterprise and no-subscription repositories both count, whichever the machine has configured.
+- The company's HTTPS proxy is set by an admin on the Catalog page, as a change, which enters the history; Lanvoy keeps no proxy credentials.
 
 ## Actions
 
-The catalog has no actions of its own: installing and creating choose from it. Lanvoy downloads an image the first time it is needed, or ahead of time when an engineer asks, and removes the images of versions it no longer offers.
+The catalog has no actions of its own: installing and creating choose from it. Lanvoy downloads an image the first time it is needed, or ahead of time when an engineer asks on the Catalog page, which shows each version, the end of its support and its image: not downloaded, downloading, checked or refused. One download runs at a time; downloading changes no machine, so it is no change. Every day, Lanvoy removes the images of versions it no longer offers.
 
 ## What it needs
 
@@ -39,5 +42,6 @@ The catalog has no actions of its own: installing and creating choose from it. L
 
 ## Failures
 
-- An image whose signature does not match is refused and flagged, and nothing is installed from it.
+- An image whose signature does not match is refused and flagged, and nothing is installed from it; one altered on the Lanvoy machine is removed.
 - An image that cannot be downloaded stops the change before anything is installed.
+- A download the Lanvoy machine has no room for is refused, saying how much it needs; Lanvoy keeps 1 GiB spare.

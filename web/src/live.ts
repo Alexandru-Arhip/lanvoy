@@ -10,7 +10,9 @@ const stale: Record<Schemas["Event"]["kind"], string[]> = {
   update: ["/updates", "/history"],
   flag: ["/flags"],
   plan: ["/plan", "/history"],
+  catalog: ["/catalog"],
   change: [
+    "/catalog",
     "/changes/{change}",
     "/history",
     "/machines",

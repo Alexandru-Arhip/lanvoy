@@ -1711,3 +1711,93 @@ describe("DNS domains", () => {
     });
   });
 });
+
+describe("the catalog", () => {
+  const release = (id: string, name: string, extra: object = {}) => ({
+    id,
+    name,
+    until: "2028-08-09",
+    offered: true,
+    state: "not downloaded",
+    file: "",
+    size: 0,
+    reason: "",
+    ...extra,
+  });
+  const catalog = {
+    proxy: "",
+    releases: [
+      release("debian-13", "Debian 13", {
+        state: "checked",
+        file: "debian-13.8.0-amd64-netinst.iso",
+        size: 786432000,
+        checkedAt: "2026-11-28T10:00:00Z",
+      }),
+      release("ubuntu-22.04", "Ubuntu 22.04 LTS", {
+        until: "2027-06-01",
+        state: "refused",
+        reason: "its checksum is 00, and SHA256SUMS signs 11",
+      }),
+      release("proxmox-ve-9", "Proxmox VE 9"),
+    ],
+  };
+
+  test("each version shows its support and its image, and one downloads on request", async () => {
+    const requests = renderApp("/catalog", [
+      session,
+      { method: "GET", path: "/catalog", status: 200, body: catalog },
+      {
+        method: "POST",
+        path: "/catalog/proxmox-ve-9/download",
+        status: 202,
+      },
+    ]);
+    expect((await screen.findByTestId("release-debian-13")).textContent).toBe(
+      "Debian 132028-08-09checked: debian-13.8.0-amd64-netinst.iso, 750 MiBDownload Debian 13 now",
+    );
+    expect(screen.getByTestId("release-ubuntu-22.04").textContent).toContain(
+      "refused: its checksum is 00, and SHA256SUMS signs 11",
+    );
+    expect(screen.getByTestId("proxy").textContent).toBe(
+      "Lanvoy downloads directly from the publishers.",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Download Proxmox VE 9 now" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) => r.path === "/api/v1/catalog/proxmox-ve-9/download",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test("an admin previews the company's proxy", async () => {
+    const requests = renderApp("/catalog", [
+      session,
+      { method: "GET", path: "/catalog", status: 200, body: catalog },
+      {
+        method: "POST",
+        path: "/catalog/proxy",
+        status: 201,
+        body: { ...report, change: 24 },
+      },
+      { method: "GET", path: "/changes/24", status: 200, body: report },
+    ]);
+    fireEvent.change(
+      await screen.findByRole("textbox", {
+        name: "The company's HTTPS proxy, empty for none",
+      }),
+      { target: { value: "http://proxy.example.com:3128" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview setting the proxy" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/catalog/proxy")?.body,
+      ).toEqual({ proxy: "http://proxy.example.com:3128" });
+    });
+  });
+});

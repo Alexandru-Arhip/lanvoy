@@ -217,6 +217,7 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 	}
 	if err == nil && readErr == nil {
 		_ = s.flagPlan(ctx, m, facts.Network)
+		_ = s.checkSupport(ctx, m, facts)
 	}
 	return err
 }
