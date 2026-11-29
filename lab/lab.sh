@@ -179,9 +179,18 @@ create_metal() {
 	local name mac address domain=lanvoy-$METAL_MACHINE
 	read -r name mac address < <(hosts | grep -E "^$METAL_MACHINE ")
 	virsh -q vol-create-as "$POOL" "$domain.qcow2" "$DISK_SIZE" --format qcow2 >/dev/null
-	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" "$LAB/metal.xml" >"$WORK/metal.xml"
+	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" -e "s|{{serial}}|$(serial_port "$METAL_MACHINE")|g" \
+		"$LAB/metal.xml" >"$WORK/metal.xml"
 	virsh -q define "$WORK/metal.xml" >/dev/null
 	say "created $domain, blank and powered off"
+}
+
+# serial_port prints the TCP port, on this computer alone, where a machine's
+# serial port listens: 90 followed by the last number of its address.
+serial_port() {
+	local name mac address
+	read -r name mac address < <(hosts | grep -E "^$1 ")
+	printf '90%s\n' "${address##*.}"
 }
 
 # bmc_address prints where a machine's management interface listens.
@@ -304,7 +313,7 @@ ipmi_up() {
 	serial=$(tr '[:lower:]' '[:upper:]' <<<"${uuid//-/}")
 	read -r -a data <<<"$(fru "OpenIPMI" "ipmi_sim" "$serial")"
 	port=$(ipmi_port "$machine")
-	sed -e "s|{{address}}|$GATEWAY|" -e "s|{{port}}|$port|" \
+	sed -e "s|{{address}}|$GATEWAY|" -e "s|{{port}}|$port|" -e "s|{{serial}}|$(serial_port "$machine")|" \
 		-e "s|{{domain}}|lanvoy-$machine|" -e "s|{{guid}}|$(guid "$uuid")|" \
 		-e "s|{{password}}|$(tr -d '\n' <"$BMC_PASSWORD")|" "$LAB/ipmi/lan.conf" >"$dir/lan.conf"
 	sed -e "s|{{fru_size}}|${#data[@]}|" -e "s|{{fru}}|${data[*]}|" "$LAB/ipmi/lab.emu" >"$dir/lab.emu"

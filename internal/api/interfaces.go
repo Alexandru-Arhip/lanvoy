@@ -76,7 +76,12 @@ func managementInterface(i *machines.ManagementInterface) *ManagementInterface {
 		n := int(i.CipherSuite)
 		suite = &n
 	}
+	var console *ConsoleAccess
+	if i.Console != nil {
+		console = &ConsoleAccess{Address: i.Console.Address, Note: i.Console.Note}
+	}
 	return &ManagementInterface{
+		Console:  console,
 		Protocol: ManagementInterfaceProtocol(i.Protocol), Address: i.Address, Certificate: i.Certificate, CipherSuite: suite,
 		Uuid: i.UUID, SerialNumber: i.SerialNumber, ConnectedAt: i.ConnectedAt, ReadAt: optionalTime(i.ReadAt),
 		Power: i.State.Power, Health: string(i.State.Health),

@@ -22,40 +22,17 @@ const firstSlot = 3
 var ErrNoFreeSlot = errors.New("the IPMI interface has no free user slot; remove an account on it first")
 
 // SetAccount gives the account named username password, as administrator
-// on the channel Lanvoy reaches the interface on, with IPMI messaging
-// allowed: in its slot where it exists, otherwise in the first empty slot.
+// on the channel Lanvoy reaches the interface on, with IPMI messaging and
+// serial-over-LAN allowed: in its slot where it exists, otherwise in the
+// first empty slot.
 func (c *Client) SetAccount(ctx context.Context, username, password string) error {
-	info, err := c.c.GetChannelInfo(ctx, types.ChannelNumberSelf)
+	channel, err := c.channel(ctx)
 	if err != nil {
-		return c.failed("read the channel", err)
+		return err
 	}
-	channel := info.ActualChannelNumber
-	access, err := c.c.GetUserAccess(ctx, channel, 1)
+	slot, empty, err := c.slots(ctx, channel, username)
 	if err != nil {
-		return c.failed("read the user slots", err)
-	}
-	slot, empty := uint8(0), uint8(0)
-	for id := uint8(firstSlot); id <= access.MaxUsersIDCount && id != 0; id++ {
-		if id <= access.FixedNameUseIDsCount {
-			continue
-		}
-		r, err := c.c.GetUsername(ctx, id)
-		var answer *types.ResponseError
-		switch {
-		case errors.As(err, &answer) && answer.CompletionCode() == types.CodeRequestDataFieldInvalid:
-			// What interfaces answer for a slot nobody holds.
-			r = &app.GetUsernameResponse{}
-		case err != nil:
-			// A slot the interface will not describe is no slot to fill.
-			continue
-		}
-		if r.Username == username {
-			slot = id
-			break
-		}
-		if r.Username == "" && empty == 0 {
-			empty = id
-		}
+		return err
 	}
 	if slot == 0 {
 		if empty == 0 {
@@ -78,5 +55,47 @@ func (c *Client) SetAccount(ctx context.Context, username, password string) erro
 	if err := c.c.EnableUser(ctx, slot); err != nil {
 		return c.failed("enable "+username, err)
 	}
+	err = c.c.Exchange(ctx, &app.SetUserPayloadAccessRequest{
+		ChannelNumber: channel, UserID: slot, Operation: app.SetUserPayloadAccessOperationEnable, PayloadTypeSOL: true,
+	}, &app.SetUserPayloadAccessResponse{})
+	var answer *types.ResponseError
+	if errors.As(err, &answer) && answer.CompletionCode() == types.CodeInvalidCommand {
+		// An interface without the command keeps no access per account.
+		return nil
+	}
+	if err != nil {
+		return c.failed("let "+username+" use serial-over-LAN", err)
+	}
 	return nil
+}
+
+// slots finds the slot of the account named username on channel, and the
+// first empty slot from firstSlot; zero for none.
+func (c *Client) slots(ctx context.Context, channel uint8, username string) (slot, empty uint8, err error) {
+	access, err := c.c.GetUserAccess(ctx, channel, 1)
+	if err != nil {
+		return 0, 0, c.failed("read the user slots", err)
+	}
+	for id := uint8(firstSlot); id <= access.MaxUsersIDCount && id != 0; id++ {
+		if id <= access.FixedNameUseIDsCount {
+			continue
+		}
+		r, err := c.c.GetUsername(ctx, id)
+		var answer *types.ResponseError
+		switch {
+		case errors.As(err, &answer) && answer.CompletionCode() == types.CodeRequestDataFieldInvalid:
+			// What interfaces answer for a slot nobody holds.
+			r = &app.GetUsernameResponse{}
+		case err != nil:
+			// A slot the interface will not describe is no slot to fill.
+			continue
+		}
+		if r.Username == username {
+			return id, empty, nil
+		}
+		if r.Username == "" && empty == 0 {
+			empty = id
+		}
+	}
+	return 0, empty, nil
 }

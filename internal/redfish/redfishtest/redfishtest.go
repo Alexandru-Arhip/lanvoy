@@ -43,6 +43,10 @@ type System struct {
 	NoInventory bool
 	// Slots: accounts live in fixed slots, which only PATCH fills.
 	Slots bool
+	// SerialOverIPMI: the manager's serial console is reached over IPMI,
+	// which listens on IPMIPort; zero for IPMI over the network off.
+	SerialOverIPMI bool
+	IPMIPort       int
 	// Fail answers the paths it holds with their status.
 	Fail map[string]int
 }
@@ -304,11 +308,18 @@ func (f *Interface) resource(path string) (any, bool) {
 		}
 		return map[string]any{"PowerSupplies": supplies}, true
 	case manager:
-		m := map[string]any{"ManagerType": "BMC"}
+		types := []string{"SSH"}
+		if f.system.SerialOverIPMI {
+			types = append(types, "IPMI")
+		}
+		m := map[string]any{"ManagerType": "BMC", "NetworkProtocol": link(manager + "/NetworkProtocol"),
+			"SerialConsole": map[string]any{"ServiceEnabled": true, "ConnectTypesSupported": types}}
 		if f.system.NoInventory {
 			m["FirmwareVersion"] = f.firmware("Management interface")
 		}
 		return m, true
+	case manager + "/NetworkProtocol":
+		return map[string]any{"IPMI": map[string]any{"ProtocolEnabled": f.system.IPMIPort != 0, "Port": f.system.IPMIPort}}, true
 	case "/redfish/v1/UpdateService":
 		return map[string]any{"FirmwareInventory": link(firmw)}, true
 	case firmw:

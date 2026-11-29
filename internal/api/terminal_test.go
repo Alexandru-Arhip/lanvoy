@@ -111,6 +111,60 @@ func TestATerminalSaysWhyItCannotOpenBeforeTheUpgrade(t *testing.T) {
 	}
 }
 
+func TestAConsoleSaysWhyItCannotOpenBeforeTheUpgrade(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	lab1 := f.adoptedMachine(t, "lab-1")
+	check := func() TerminalCheck {
+		t.Helper()
+		resp, body := f.do(t, http.MethodGet, fmt.Sprintf("/machines/%d/console/check", lab1), "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("check: %d %s", resp.StatusCode, body)
+		}
+		return decode[TerminalCheck](t, body)
+	}
+	if c := check(); c.State != NotAllowed || c.Reason != "no console may open there: lab-1 has no management interface; connect one first" {
+		t.Errorf("without an interface: %+v", c)
+	}
+	if _, err := f.db.Superuser.Exec(t.Context(), `
+		INSERT INTO live.machine_interfaces (machine_id, protocol, address, certificate, username, password, system_path, cipher_suite,
+		                                     uuid, serial_number, connected_at, console_note)
+		VALUES ($1, 'ipmi', '10.0.10.22', '', 'lanvoy', '\x00', '', 3, gen_random_uuid()::text, 'S1', now(),
+		        'serial-over-LAN is off on the interface')`, lab1); err != nil {
+		t.Fatal(err)
+	}
+	if c := check(); c.State != NotAllowed || !strings.Contains(c.Reason, "lab-1 has no console: serial-over-LAN is off on the interface") {
+		t.Errorf("serial-over-LAN off: %+v", c)
+	}
+	resp, body := f.do(t, http.MethodGet, fmt.Sprintf("/machines/%d/console", lab1), "", upgrade...)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "serial-over-LAN is off") {
+		t.Errorf("the socket answers %d %s, want 403 with the reason", resp.StatusCode, body)
+	}
+
+	// Offered, covered without an account, on a machine that asks approval
+	// for every change: a grant first.
+	for _, sql := range []string{
+		"UPDATE live.machine_interfaces SET console_note = '', console_address = '10.0.10.22' WHERE machine_id = $2 AND $1::bigint IS NOT NULL",
+		"INSERT INTO accounts.scopes (person_id, machine_id, level, given_at) VALUES ($1, $2, 'whole', now())",
+		"UPDATE live.machines SET approval_for_every_change = true WHERE id = $2 AND $1::bigint IS NOT NULL",
+	} {
+		if _, err := f.db.Superuser.Exec(t.Context(), sql, f.grace, lab1); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	if c := check(); c.State != NeedsGrant || c.Reason != "every change on this machine needs approval: ask for a console first" {
+		t.Errorf("on a marked machine: %+v", c)
+	}
+	resp, body = f.do(t, http.MethodPost, fmt.Sprintf("/machines/%d/console/grant", lab1), "")
+	if resp.StatusCode != http.StatusCreated || !strings.Contains(body, "Let Grace Example open lab-1's console once within 15 minutes") {
+		t.Errorf("previewing a grant: %d %s", resp.StatusCode, body)
+	}
+	_, body = f.do(t, http.MethodGet, fmt.Sprintf("/machines/%d", lab1), "")
+	if c := decode[Machine](t, body).ManagementInterface.Console; c == nil || c.Address != "10.0.10.22" || c.Note != "" {
+		t.Errorf("the machine's console: %+v", c)
+	}
+}
+
 func TestATerminalNeedsASession(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

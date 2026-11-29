@@ -104,6 +104,7 @@ const (
 	EntryKindApproval                 EntryKind = "approval"
 	EntryKindBackup                   EntryKind = "backup"
 	EntryKindChange                   EntryKind = "change"
+	EntryKindConsoleSession           EntryKind = "console session"
 	EntryKindMachineInterfaceLost     EntryKind = "machine interface lost"
 	EntryKindMachineInterfaceRegained EntryKind = "machine interface regained"
 	EntryKindMachineLost              EntryKind = "machine lost"
@@ -136,6 +137,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindBackup:
 		return true
 	case EntryKindChange:
+		return true
+	case EntryKindConsoleSession:
 		return true
 	case EntryKindMachineInterfaceLost:
 		return true
@@ -788,6 +791,15 @@ type ConnectRequest struct {
 	Credentials string `json:"credentials"`
 }
 
+// ConsoleAccess What the last full read found of the machine's text console; absent until read.
+type ConsoleAccess struct {
+	// Address Where the machine's serial-over-LAN answers; empty when the console is not offered.
+	Address string `json:"address"`
+
+	// Note Why the console is not offered; empty when it is.
+	Note string `json:"note"`
+}
+
 // ConsoleRequest defines model for ConsoleRequest.
 type ConsoleRequest struct {
 	Machines []int64 `json:"machines"`
@@ -1129,7 +1141,10 @@ type ManagementInterface struct {
 	// CipherSuite The cipher suite an IPMI interface signs and encrypts with, 17 or 3.
 	CipherSuite *int      `json:"cipherSuite,omitempty"`
 	ConnectedAt time.Time `json:"connectedAt"`
-	Hardware    *Hardware `json:"hardware,omitempty"`
+
+	// Console What the last full read found of the machine's text console; absent until read.
+	Console  *ConsoleAccess `json:"console,omitempty"`
+	Hardware *Hardware      `json:"hardware,omitempty"`
 
 	// HardwareError Why the last full read failed, if it did.
 	HardwareError  string     `json:"hardwareError"`
@@ -2037,6 +2052,12 @@ type ServerInterface interface {
 	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
 	// (POST /machines/{machine}/approval)
 	PreviewApprovalForEveryChange(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// CheckConsole Whether one may open the machine's console now
+	// (GET /machines/{machine}/console/check)
+	CheckConsole(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewConsoleGrant Preview a grant to open the console of a machine where every change needs approval, once
+	// (POST /machines/{machine}/console/grant)
+	PreviewConsoleGrant(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// PreviewRename Preview renaming a machine
 	// (POST /machines/{machine}/name)
 	PreviewRename(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -2836,6 +2857,58 @@ func (siw *ServerInterfaceWrapper) PreviewApprovalForEveryChange(w http.Response
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewApprovalForEveryChange(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckConsole operation middleware
+func (siw *ServerInterfaceWrapper) CheckConsole(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckConsole(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewConsoleGrant operation middleware
+func (siw *ServerInterfaceWrapper) PreviewConsoleGrant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewConsoleGrant(w, r, machine)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3951,6 +4024,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/approval", wrapper.PreviewApprovalForEveryChange)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/terminal/check", wrapper.CheckTerminal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/terminal/grant", wrapper.PreviewTerminalGrant)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/console/check", wrapper.CheckConsole)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/console/grant", wrapper.PreviewConsoleGrant)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/time-zone", wrapper.PreviewTimeZone)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/local-users", wrapper.ListLocalUsers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/local-users", wrapper.PreviewCreateLocalUser)
@@ -5837,6 +5912,120 @@ func (response PreviewApprovalForEveryChange404JSONResponse) VisitPreviewApprova
 type PreviewApprovalForEveryChange422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewApprovalForEveryChange422JSONResponse) VisitPreviewApprovalForEveryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckConsoleRequestObject struct {
+	Machine MachineID `json:"machine"`
+}
+
+type CheckConsoleResponseObject interface {
+	VisitCheckConsoleResponse(w http.ResponseWriter) error
+}
+
+type CheckConsole200JSONResponse TerminalCheck
+
+func (response CheckConsole200JSONResponse) VisitCheckConsoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckConsole401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CheckConsole401JSONResponse) VisitCheckConsoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckConsole404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CheckConsole404JSONResponse) VisitCheckConsoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConsoleGrantRequestObject struct {
+	Machine MachineID `json:"machine"`
+}
+
+type PreviewConsoleGrantResponseObject interface {
+	VisitPreviewConsoleGrantResponse(w http.ResponseWriter) error
+}
+
+type PreviewConsoleGrant201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewConsoleGrant201JSONResponse) VisitPreviewConsoleGrantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConsoleGrant401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewConsoleGrant401JSONResponse) VisitPreviewConsoleGrantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConsoleGrant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewConsoleGrant404JSONResponse) VisitPreviewConsoleGrantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConsoleGrant422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewConsoleGrant422JSONResponse) VisitPreviewConsoleGrantResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -9257,6 +9446,12 @@ type StrictServerInterface interface {
 	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
 	// (POST /machines/{machine}/approval)
 	PreviewApprovalForEveryChange(ctx context.Context, request PreviewApprovalForEveryChangeRequestObject) (PreviewApprovalForEveryChangeResponseObject, error)
+	// CheckConsole Whether one may open the machine's console now
+	// (GET /machines/{machine}/console/check)
+	CheckConsole(ctx context.Context, request CheckConsoleRequestObject) (CheckConsoleResponseObject, error)
+	// PreviewConsoleGrant Preview a grant to open the console of a machine where every change needs approval, once
+	// (POST /machines/{machine}/console/grant)
+	PreviewConsoleGrant(ctx context.Context, request PreviewConsoleGrantRequestObject) (PreviewConsoleGrantResponseObject, error)
 	// PreviewRename Preview renaming a machine
 	// (POST /machines/{machine}/name)
 	PreviewRename(ctx context.Context, request PreviewRenameRequestObject) (PreviewRenameResponseObject, error)
@@ -10314,6 +10509,58 @@ func (sh *strictHandler) PreviewApprovalForEveryChange(w http.ResponseWriter, r 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewApprovalForEveryChangeResponseObject); ok {
 		if err := validResponse.VisitPreviewApprovalForEveryChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckConsole operation middleware
+func (sh *strictHandler) CheckConsole(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request CheckConsoleRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckConsole(ctx, request.(CheckConsoleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckConsole")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckConsoleResponseObject); ok {
+		if err := validResponse.VisitCheckConsoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewConsoleGrant operation middleware
+func (sh *strictHandler) PreviewConsoleGrant(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewConsoleGrantRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewConsoleGrant(ctx, request.(PreviewConsoleGrantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewConsoleGrant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewConsoleGrantResponseObject); ok {
+		if err := validResponse.VisitPreviewConsoleGrantResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

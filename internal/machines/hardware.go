@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/ipmi"
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
 )
@@ -177,6 +178,7 @@ func (s *Service) readHardware(ctx context.Context, id int64) error {
 	if err != nil || m.Management == nil {
 		return err
 	}
+	var console ConsoleAccess
 	read := func() (management.Hardware, management.State, error) {
 		ctx, cancel := context.WithTimeout(ctx, hardwareTimeout)
 		defer cancel()
@@ -188,6 +190,9 @@ func (s *Service) readHardware(ctx context.Context, id int64) error {
 		hw, state, err := client.Hardware(ctx)
 		if err == nil && hw.UUID != m.Management.UUID {
 			err = fmt.Errorf("another system answers at %s: system UUID %s", m.Management.Address, hw.UUID)
+		}
+		if err == nil {
+			console = consoleAccess(client.Console(ctx))
 		}
 		return hw, state, err
 	}
@@ -220,15 +225,30 @@ func (s *Service) readHardware(ctx context.Context, id int64) error {
 			}
 		}
 		_, err := tx.Exec(ctx, `
-			UPDATE live.machine_interfaces SET hardware = $3, hardware_read_at = $4, hardware_error = '', health = $5
+			UPDATE live.machine_interfaces SET hardware = $3, hardware_read_at = $4, hardware_error = '', health = $5,
+			                                   console_note = $6, console_address = $7
 			WHERE machine_id = $1 AND protocol = $2`,
-			id, m.Management.Protocol, hw, s.now(), string(state.Health))
+			id, m.Management.Protocol, hw, s.now(), string(state.Health), console.Note, console.Address)
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	return s.flagHardware(ctx, id)
+}
+
+// consoleAccess is what a full read found of the console: where its
+// serial-over-LAN answers, or why it is not offered.
+func consoleAccess(address string, err error) ConsoleAccess {
+	switch {
+	case err == nil:
+		return ConsoleAccess{Address: address}
+	case errors.Is(err, redfish.ErrNoConsole):
+		return ConsoleAccess{Note: strings.TrimPrefix(err.Error(), redfish.ErrNoConsole.Error()+": ")}
+	case errors.Is(err, ipmi.ErrConsoleOff):
+		return ConsoleAccess{Note: err.Error()}
+	}
+	return ConsoleAccess{Note: "Lanvoy could not read whether the interface offers serial-over-LAN: " + err.Error()}
 }
 
 // hardwareDifferences lists what changed in the hardware and firmware from

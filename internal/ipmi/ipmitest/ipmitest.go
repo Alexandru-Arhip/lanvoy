@@ -12,6 +12,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bougou/go-ipmi/pkg/bmc"
 	"github.com/bougou/go-ipmi/pkg/clock"
@@ -62,12 +63,28 @@ type Interface struct {
 	// blankSlots answers for a slot nobody holds with a blank name, as
 	// many interfaces do, in place of an error.
 	blankSlots bool
+	// serial is the system's serial port, as serial-over-LAN last attached
+	// to it.
+	serial *mock.FakeConsoleConn
 }
 
 // New starts an interface, powered off, with one administrator, username,
 // in slot 2, of 10 slots, offering suites, or 3 and 17 when none are given.
 // The system answers the power button.
 func New(t testing.TB, username, password string, suites ...uint8) *Interface {
+	t.Helper()
+	return start(t, username, password, 0, suites)
+}
+
+// NewEndingSilentSessions starts an interface as New does, which ends a
+// session that stays silent for timeout, as interfaces do after about a
+// minute.
+func NewEndingSilentSessions(t testing.TB, username, password string, timeout time.Duration) *Interface {
+	t.Helper()
+	return start(t, username, password, timeout, nil)
+}
+
+func start(t testing.TB, username, password string, timeout time.Duration, suites []uint8) *Interface {
 	t.Helper()
 	if len(suites) == 0 {
 		suites = []uint8{3, 17}
@@ -81,6 +98,10 @@ func New(t testing.TB, username, password string, suites ...uint8) *Interface {
 	f.b = bmc.New(bmc.DeviceInfo{DeviceID: 0x20, FirmwareMajor: 2, FirmwareMinor: 0x10, IPMIVersion: 0x20, ManufacturerID: 0x0157},
 		[16]byte{0xb0, 0xb1}, f, bmc.WithClock(clock.Real), bmc.WithCipherSuites(ids))
 	f.b.Users = bmc.NewUserStore(bmc.WithMaxUsers(10))
+	if timeout > 0 {
+		f.b.Sessions = bmc.NewSessionStoreWithOptions(clock.Real, bmc.WithInactivityTimeout(timeout))
+		f.b.Sessions.SetOnRemove(f.b.SOL.DeactivateBySession)
+	}
 	admin, err := f.b.Users.Add(2, username)
 	if err != nil {
 		t.Fatal(err)
@@ -302,6 +323,95 @@ func (f *Interface) TakeSlots() {
 	}
 }
 
+// Print writes text to the system's serial port, as the system would, for
+// serial-over-LAN to carry; false while no console is attached.
+func (f *Interface) Print(text string) bool {
+	f.mu.Lock()
+	serial := f.serial
+	f.mu.Unlock()
+	if serial == nil || serial.IsClosed() {
+		return false
+	}
+	serial.FeedRX([]byte(text))
+	return true
+}
+
+// Typed is what was typed at the console attached last.
+func (f *Interface) Typed() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.serial == nil {
+		return ""
+	}
+	return f.serial.TXString()
+}
+
+// Attached reports whether a console is attached to the serial port.
+func (f *Interface) Attached() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.serial != nil && !f.serial.IsClosed()
+}
+
+// SwitchConsoleOff switches serial-over-LAN off, as an administrator of the
+// interface would.
+func (f *Interface) SwitchConsoleOff() {
+	if code := f.b.SOL.Config().SetParam(1, []byte{0}); code != types.CodeOK {
+		f.t.Fatalf("switch serial-over-LAN off: %#x", code)
+	}
+}
+
+// ForbidConsole takes serial-over-LAN away from the account named username.
+func (f *Interface) ForbidConsole(username string) {
+	if err := f.b.Users.Update(f.slot(username), func(u *bmc.User) error {
+		u.SetPayloadAccess(1, false, 0x02, 0)
+		return nil
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// ConsoleAllowed reports whether the account named username may use
+// serial-over-LAN.
+func (f *Interface) ConsoleAllowed(username string) bool {
+	u, err := f.b.Users.GetByName(username)
+	return err == nil && u.PayloadAccessFor(1).SOLEnabled()
+}
+
+// AddAccount adds an administrator, as a Redfish interface that shares its
+// accounts with IPMI has the accounts made over Redfish.
+func (f *Interface) AddAccount(username, password string) {
+	_, empty := f.slots(username)
+	u, err := f.b.Users.Add(empty, username)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	u.SetPassword([]byte(password))
+	u.Enabled = true
+	u.ChannelAccess[1] = bmc.UserChannelAccess{MaxPrivilege: bmc.PrivilegeLevelAdministrator, Enabled: true}
+}
+
+func (f *Interface) slot(username string) uint8 {
+	slot, _ := f.slots(username)
+	if slot == 0 {
+		f.t.Fatalf("no account named %s", username)
+	}
+	return slot
+}
+
+func (f *Interface) slots(username string) (slot, empty uint8) {
+	for id := uint8(3); id <= f.b.Users.MaxUserCount(); id++ {
+		u, err := f.b.Users.Get(id)
+		switch {
+		case err == nil && u.Name == username:
+			slot = id
+		case err != nil && empty == 0:
+			empty = id
+		}
+	}
+	return slot, empty
+}
+
 // NamesEmptySlots has the interface answer for a slot nobody holds with a
 // blank name, as many interfaces do, in place of the error the reference BMC
 // gives.
@@ -371,8 +481,18 @@ func (f *Interface) Storage() hal.StorageHAL { return f.store }
 func (f *Interface) Network() hal.NetworkHAL { return nil }
 func (f *Interface) GPIO() hal.GPIOHAL       { return nil }
 func (f *Interface) I2C() hal.I2CHAL         { return nil }
-func (f *Interface) Console() hal.ConsoleHAL { return nil }
-func (f *Interface) Close() error            { return nil }
+
+// Console is the system's serial port, which serial-over-LAN attaches to,
+// anew at each activation.
+func (f *Interface) Console() hal.ConsoleHAL {
+	return &mock.Console{OpenHook: func(context.Context) (hal.ConsoleConn, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.serial = &mock.FakeConsoleConn{}
+		return f.serial, nil
+	}}
+}
+func (f *Interface) Close() error { return nil }
 
 // control records a power command; the caller holds mu.
 func (f *Interface) control(name string) { f.controls = append(f.controls, name) }

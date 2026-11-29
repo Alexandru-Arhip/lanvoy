@@ -29,14 +29,15 @@ Lanvoy holds the keys to every machine, cluster and management interface it mana
 
 ## Terminal sessions
 
-The terminal in the browser is the one way to change the infrastructure through Lanvoy without a preview or checks.
+The terminal and a machine's text console, in the browser, are the ways to change the infrastructure through Lanvoy without a preview or checks. Each opens as a session under these rules.
 
-- A terminal opens only on a machine that the engineer's scopes cover at the whole or guests level.
-- On a cluster or machine where every change needs approval, opening a terminal needs approval too: an approved grant opens one terminal within 15 minutes.
+- A terminal or a console opens only on a machine that the engineer's scopes cover at the whole or guests level.
+- On a cluster or machine where every change needs approval, opening one needs approval too: an approved grant opens one terminal, or one console, within 15 minutes; the grant says which.
 - The terminal signs in through Lanvoy's own SSH certificate authority, whose key is encrypted with the data key. Each session gets a throwaway key and a certificate valid for a minute, naming the engineer and the session and allowing a terminal alone. The machines trust the authority only for the accounts Lanvoy keeps, each certificate only for its own account, so the machine's own logs show who signed in.
-- Disabling a person closes their open terminals at once; losing a scope closes theirs on that machine.
-- The history keeps who opened a terminal, on which machine, when and for how long. What is typed is not recorded.
-- A change detected during a session, or right after it closes, is recorded as an outside change made during that engineer's terminal session, since Lanvoy cannot prove the session made it.
+- The console reaches the machine through its management interface, with Lanvoy's own account there, so the interface's own log shows Lanvoy, and Lanvoy's history shows the engineer. It reaches the machine below its operating system: whoever opens it can restart the machine into its boot loader, past the accounts Lanvoy keeps.
+- Disabling a person closes their open terminals and consoles at once; losing a scope closes theirs on that machine.
+- The history keeps who opened a terminal or a console, on which machine, when and for how long. What is typed is not recorded.
+- A change detected during a session, or right after it closes, is recorded as an outside change made during that engineer's session, since Lanvoy cannot prove the session made it.
 
 ## The Lanvoy machine
 

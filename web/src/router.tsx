@@ -166,6 +166,16 @@ export const terminalRoute = createRoute({
   component: lazyRouteComponent(() => import("./views/Terminal"), "Terminal"),
 });
 
+export const consoleRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/machines/$machine/console",
+  params: {
+    parse: (p) => ({ machine: id.parse(p.machine) }),
+    stringify: (p) => ({ machine: id.stringify(p.machine) }),
+  },
+  component: lazyRouteComponent(() => import("./views/Terminal"), "Console"),
+});
+
 export const changeRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/changes/$change",
@@ -226,6 +236,7 @@ export const routeTree = rootRoute.addChildren([
     peopleRoute,
     profileRoute,
     terminalRoute,
+    consoleRoute,
     changeRoute,
     historyRoute,
   ]),

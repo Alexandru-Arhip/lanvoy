@@ -56,12 +56,51 @@ func (c *fakeConn) Shell(context.Context, int, int) (sshconn.Shell, error) {
 }
 func (c *fakeConn) Close() error { return nil }
 
+// fakeConsole echoes what is typed, until closed.
+type fakeConsole struct {
+	*io.PipeReader
+	w    *io.PipeWriter
+	done chan struct{}
+	once sync.Once
+}
+
+func newFakeConsole() *fakeConsole {
+	r, w := io.Pipe()
+	return &fakeConsole{PipeReader: r, w: w, done: make(chan struct{})}
+}
+
+func (k *fakeConsole) Write(p []byte) (int, error) { return k.w.Write(p) }
+func (k *fakeConsole) Done() <-chan struct{}       { return k.done }
+func (k *fakeConsole) Close() error {
+	k.once.Do(func() { close(k.done) })
+	_ = k.w.Close()
+	return k.PipeReader.Close()
+}
+
 // fakeMachines keeps one machine, and the certificates people signed in
-// with.
+// with, and the consoles opened; noConsole is why it offers none.
 type fakeMachines struct {
-	machine machines.Machine
-	signed  []*ssh.Certificate
-	shells  []*fakeShell
+	machine   machines.Machine
+	signed    []*ssh.Certificate
+	shells    []*fakeShell
+	consoles  []*fakeConsole
+	noConsole error
+}
+
+func (m *fakeMachines) ConsoleOffered(ctx context.Context, id int64) (machines.Machine, error) {
+	if m.noConsole != nil {
+		return machines.Machine{}, m.noConsole
+	}
+	return m.Machine(ctx, id)
+}
+
+func (m *fakeMachines) OpenConsole(ctx context.Context, id int64) (machines.TextConsole, error) {
+	if _, err := m.ConsoleOffered(ctx, id); err != nil {
+		return nil, err
+	}
+	k := newFakeConsole()
+	m.consoles = append(m.consoles, k)
+	return k, nil
 }
 
 func (m *fakeMachines) Machine(_ context.Context, id int64) (machines.Machine, error) {

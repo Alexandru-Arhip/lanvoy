@@ -460,6 +460,53 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     "IPMI does not report them.",
   );
 
+  // lab-metal's console, through serial-over-LAN: Grace opens it from its
+  // page in a second tab, powers lab-metal on from the first, sees its
+  // firmware start the UEFI shell, since its disk is empty, and types at the
+  // shell's prompt. The session enters lab-metal's history.
+  await expect(
+    page.getByRole("link", { name: "Open the console" }),
+  ).toBeVisible({ timeout: 60_000 });
+  const consoleTab = await page.context().newPage();
+  await consoleTab.goto(
+    new URL(
+      (await page
+        .getByRole("link", { name: "Open the console" })
+        .getAttribute("href")) ?? "",
+      page.url(),
+    ).toString(),
+  );
+  const screen = consoleTab.getByTestId("terminal");
+  await expect(consoleTab.getByTestId("terminal-state")).toHaveText(
+    "The console is open.",
+    { timeout: 30_000 },
+  );
+  await page.getByRole("button", { name: "Preview powering on" }).click();
+  await expect(page.getByText("This change needs no approval.")).toBeVisible({
+    timeout: 30_000,
+  });
+  await startAndSucceed(page);
+  await expect(screen).toContainText("Shell>", { timeout: 120_000 });
+  // ipmi_sim drops the first packet typed; an empty line goes first.
+  await screen.click();
+  await consoleTab.keyboard.press("Enter");
+  // The empty line may not show, so nothing tells it has passed.
+  await consoleTab.waitForTimeout(2_000);
+  await consoleTab.keyboard.type("ver\n");
+  await expect(screen).toContainText("EDK II", { timeout: 30_000 });
+  await consoleTab.close();
+  await toMetal();
+  await page.getByRole("button", { name: "Preview forcing off" }).click();
+  await expect(page.getByText(/unsaved data may be lost/)).toBeVisible({
+    timeout: 30_000,
+  });
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await toMetal();
+  await expect(page.getByText("console session").first()).toBeVisible({
+    timeout: 30_000,
+  });
+
   await connectInterface("redfish", labMetalInterface);
   await expect(
     page.getByText(

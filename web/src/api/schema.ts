@@ -290,6 +290,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/console": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The machine's text console, as a WebSocket
+         * @description Upgrades to a WebSocket carrying the machine's serial console,
+         *     through serial-over-LAN on its management interface, signed in with
+         *     Lanvoy's own account there: binary messages carry what is typed and
+         *     what the console shows; a serial console has no size, so a text
+         *     message resizes nothing. It opens on a machine one's whole or guests
+         *     scope covers, observed or not, whose interface answers and offers
+         *     serial-over-LAN, one console per machine; on a machine where every
+         *     change needs approval, it spends an approved console grant. From the
+         *     same origin only.
+         */
+        get: operations["console"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/console/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether one may open the machine's console now
+         * @description A browser's WebSocket cannot read why an upgrade was refused; the page asks here first.
+         */
+        get: operations["checkConsole"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/console/grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview a grant to open the console of a machine where every change needs approval, once */
+        post: operations["previewConsoleGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}/time-zone": {
         parameters: {
             query?: never;
@@ -2121,6 +2192,14 @@ export interface components {
             hardwareReadAt?: string;
             /** @description Why the last full read failed, if it did. */
             hardwareError: string;
+            console?: components["schemas"]["ConsoleAccess"];
+        };
+        /** @description What the last full read found of the machine's text console; absent until read. */
+        ConsoleAccess: {
+            /** @description Where the machine's serial-over-LAN answers; empty when the console is not offered. */
+            address: string;
+            /** @description Why the console is not offered; empty when it is. */
+            note: string;
         };
         Hardware: {
             manufacturer: string;
@@ -2383,7 +2462,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "plan edit";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "plan edit";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -2828,6 +2907,76 @@ export interface operations {
         };
     };
     previewTerminalGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    console: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description The machine needs a grant first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checkConsole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the console opens, needs a grant first, or may not open, and why. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalCheck"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewConsoleGrant: {
         parameters: {
             query?: never;
             header?: never;

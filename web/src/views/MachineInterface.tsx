@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 
 import { $api, message, type Schemas } from "../api/client";
 import { powerText, when } from "../format";
@@ -90,6 +90,20 @@ export function MachineInterface({
           <tr>
             <th>Read</th>
             <td>{when(mi.readAt)}</td>
+          </tr>
+          <tr>
+            <th>Console</th>
+            <td data-testid="console">
+              {!mi.console ? (
+                "Lanvoy has not read yet whether the interface offers serial-over-LAN."
+              ) : mi.console.note ? (
+                `Not offered: ${mi.console.note}.`
+              ) : (
+                <Link to="/machines/$machine/console" params={{ machine }}>
+                  Open the console
+                </Link>
+              )}
+            </td>
           </tr>
         </tbody>
       </table>
