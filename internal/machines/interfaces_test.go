@@ -8,27 +8,28 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish/redfishtest"
 )
 
 // server is a machine's hardware as its interface reports it.
-func server(uuid, serial string) redfish.Hardware {
-	return redfish.Hardware{
-		Identity: redfish.Identity{
+func server(uuid, serial string) management.Hardware {
+	return management.Hardware{
+		Identity: management.Identity{
 			UUID: uuid, SerialNumber: serial, Manufacturer: "Dell Inc.", Model: "PowerEdge R650", Name: "System",
 		},
-		Processors: []redfish.Processor{{Name: "CPU.Socket.1", Model: "Intel Xeon Gold 6338", Cores: 32, Threads: 64, Health: redfish.OK}},
+		Processors: []management.Processor{{Name: "CPU.Socket.1", Model: "Intel Xeon Gold 6338", Cores: 32, Threads: 64, Health: management.OK}},
 		MemoryGiB:  64,
-		Memory:     []redfish.Module{{Name: "DIMM.A1", CapacityMiB: 65536, Type: "DDR4", Health: redfish.OK}},
-		Disks:      []redfish.Disk{{Name: "Disk 0", Model: "MZ7L3480", SerialNumber: "S6KMNA0", CapacityBytes: 480103981056, Media: "SSD", Health: redfish.OK}},
-		NetworkCards: []redfish.NetworkCard{
-			{Name: "NIC.Integrated.1-1", MAC: "b4:96:91:aa:bb:01", SpeedMbps: 25000, Link: "LinkUp", Health: redfish.OK},
+		Memory:     []management.Module{{Name: "DIMM.A1", CapacityMiB: 65536, Type: "DDR4", Health: management.OK}},
+		Disks:      []management.Disk{{Name: "Disk 0", Model: "MZ7L3480", SerialNumber: "S6KMNA0", CapacityBytes: 480103981056, Media: "SSD", Health: management.OK}},
+		NetworkCards: []management.NetworkCard{
+			{Name: "NIC.Integrated.1-1", MAC: "b4:96:91:aa:bb:01", SpeedMbps: 25000, Link: "LinkUp", Health: management.OK},
 		},
-		Firmware: []redfish.Firmware{{Name: "BIOS", Version: "1.10.2"}, {Name: "iDRAC", Version: "7.00.30.00"}},
-		Sensors: []redfish.Sensor{
-			{Kind: redfish.Temperature, Name: "Inlet Temp", Reading: "21 °C", Health: redfish.OK},
-			{Kind: redfish.Fan, Name: "Fan 1", Reading: "8400 RPM", Health: redfish.OK},
+		Firmware: []management.Firmware{{Name: "BIOS", Version: "1.10.2"}, {Name: "iDRAC", Version: "7.00.30.00"}},
+		Sensors: []management.Sensor{
+			{Kind: management.Temperature, Name: "Inlet Temp", Reading: "21 °C", Health: management.OK},
+			{Kind: management.Fan, Name: "Fan 1", Reading: "8400 RPM", Health: management.OK},
 		},
 	}
 }
@@ -101,7 +102,7 @@ func (f *fixture) previewAndRun(t *testing.T, kind string, parameters any) (chan
 // interfaceMachine returns the machine whose interface i is.
 func (f *fixture) interfaceMachine(t *testing.T, i *redfishtest.Interface) Machine {
 	t.Helper()
-	mi, err := f.machines.interfaceAt(t.Context(), i.Address())
+	mi, err := f.machines.interfaceAt(t.Context(), i.Address(), Redfish)
 	if err != nil || mi == nil {
 		t.Fatalf("the interface at %s: %v", i.Address(), err)
 	}
@@ -343,7 +344,7 @@ func TestReadsRecordThePowerTheHardwareAndWhatChangedOutsideLanvoy(t *testing.T)
 	f.observe(t)
 
 	m := f.interfaceMachine(t, i)
-	if m.Management.State.Power != redfish.PowerOff || m.Management.Hardware == nil || m.Management.Hardware.Disks[0].Name != "Disk 0" {
+	if m.Management.State.Power != management.PowerOff || m.Management.Hardware == nil || m.Management.Hardware.Disks[0].Name != "Disk 0" {
 		t.Fatalf("first read: %+v", m.Management)
 	}
 	if got := f.outside(t, m.ID); len(got) != 0 {
@@ -351,8 +352,8 @@ func TestReadsRecordThePowerTheHardwareAndWhatChangedOutsideLanvoy(t *testing.T)
 	}
 
 	i.Update(func(s *redfishtest.System) {
-		s.Power = redfish.PowerOn
-		s.Hardware.Disks = append(s.Hardware.Disks, redfish.Disk{Name: "Disk 1", CapacityBytes: 960197124096, Health: redfish.OK})
+		s.Power = management.PowerOn
+		s.Hardware.Disks = append(s.Hardware.Disks, management.Disk{Name: "Disk 1", CapacityBytes: 960197124096, Health: management.OK})
 		s.Hardware.Firmware[0].Version = "1.12.0"
 	})
 	f.observe(t)
@@ -378,9 +379,9 @@ func TestUnhealthyPartsAreFlaggedAtOnce(t *testing.T) {
 	f.observe(t)
 
 	i.Update(func(s *redfishtest.System) {
-		s.Health = redfish.Critical
-		s.Hardware.Sensors[1].Health = redfish.Critical
-		s.Hardware.Disks[0].Health = redfish.Warning
+		s.Health = management.Critical
+		s.Hardware.Sensors[1].Health = management.Critical
+		s.Hardware.Disks[0].Health = management.Warning
 	})
 	f.observe(t)
 	level, message := f.flag(t, hardwareFlag(m.ID))
@@ -389,8 +390,8 @@ func TestUnhealthyPartsAreFlaggedAtOnce(t *testing.T) {
 	}
 
 	i.Update(func(s *redfishtest.System) {
-		s.Health = redfish.Warning
-		s.Hardware.Sensors[1].Health = redfish.OK
+		s.Health = management.Warning
+		s.Hardware.Sensors[1].Health = management.OK
 	})
 	f.observe(t)
 	if level, message := f.flag(t, hardwareFlag(m.ID)); level != flags.Attention || !strings.Contains(message, "disk Disk 0 (warning).") {
@@ -398,7 +399,7 @@ func TestUnhealthyPartsAreFlaggedAtOnce(t *testing.T) {
 	}
 
 	i.Update(func(s *redfishtest.System) {
-		s.Hardware.Disks[0].Health = redfish.OK
+		s.Hardware.Disks[0].Health = management.OK
 	})
 	f.clock.Advance(HardwareInterval)
 	f.observe(t)
@@ -406,7 +407,7 @@ func TestUnhealthyPartsAreFlaggedAtOnce(t *testing.T) {
 		t.Fatalf("a system in trouble in no part Lanvoy reads: %s %q", level, message)
 	}
 
-	i.Update(func(s *redfishtest.System) { s.Health = redfish.OK })
+	i.Update(func(s *redfishtest.System) { s.Health = management.OK })
 	f.observe(t)
 	if level, _ := f.flag(t, hardwareFlag(m.ID)); level != "" {
 		t.Error("a healthy machine stays flagged")
@@ -475,7 +476,7 @@ func TestPowerOnNeedsNoApprovalAndForcingOffDoes(t *testing.T) {
 	if got := f.outside(t, m.ID); len(got) != 0 {
 		t.Errorf("Lanvoy's own power changes recorded as outside changes: %q", got)
 	}
-	if m = f.interfaceMachine(t, i); m.Management.State.Power != redfish.PowerOff {
+	if m = f.interfaceMachine(t, i); m.Management.State.Power != management.PowerOff {
 		t.Errorf("power: %q", m.Management.State.Power)
 	}
 }
@@ -498,7 +499,7 @@ func TestAShutdownThatNobodyAnswersFailsWithoutForcingOff(t *testing.T) {
 	f := interfaceFixture(t)
 	i := newInterface(t, newHandle(), "B51QN12")
 	m := f.connectInterface(t, i)
-	i.Update(func(s *redfishtest.System) { s.Power, s.Listens = redfish.PowerOn, false })
+	i.Update(func(s *redfishtest.System) { s.Power, s.Listens = management.PowerOn, false })
 	_, report := f.previewAndRun(t, ShutDownKind, PowerParameters{Machines: []int64{m.ID}})
 	if report.State != changes.Failed || !strings.Contains(report.Steps[0].Reason, "Lanvoy never forces it off on its own") {
 		t.Fatalf("report: %+v", report.Steps)

@@ -91,6 +91,9 @@ type Service struct {
 	// the reads; hardwareTried, when each was last tried.
 	hardwareBusy  sync.Map
 	hardwareTried sync.Map
+	// sensorDefinitions holds, per machine, the sensors its IPMI interface
+	// defined at the last full read, which each round reads.
+	sensorDefinitions sync.Map
 	// flags raises what a machine owes; nil leaves it unflagged.
 	flags *flags.Service
 	// terminalAuthority returns the public key of the authority adopted

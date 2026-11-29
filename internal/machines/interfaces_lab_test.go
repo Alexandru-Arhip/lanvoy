@@ -15,6 +15,9 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/ipmi"
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
 )
 
@@ -78,7 +81,7 @@ func TestLabTheBlankMachineThroughItsInterface(t *testing.T) {
 	})
 
 	labConnectInterface(t, svc, engine, grace, labMetalInterface)
-	mi, err := svc.interfaceAt(ctx, labMetalInterface)
+	mi, err := svc.interfaceAt(ctx, labMetalInterface, Redfish)
 	if err != nil || mi == nil {
 		t.Fatalf("the interface: %v", err)
 	}
@@ -100,7 +103,7 @@ func TestLabTheBlankMachineThroughItsInterface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := lanvoy.SignsIn(ctx, mi.SystemPath); !ok || err != nil {
+	if ok, err := lanvoy.SignsIn(ctx); !ok || err != nil {
 		t.Fatalf("Lanvoy's own account: %v, %v", ok, err)
 	}
 	lanvoy.Close()
@@ -117,7 +120,7 @@ func TestLabTheBlankMachineThroughItsInterface(t *testing.T) {
 	svc.pendingWork.Wait()
 	m, _ = svc.Machine(ctx, m.ID)
 	hw := m.Management.Hardware
-	if m.Management.State.Power != redfish.PowerOff || hw == nil {
+	if m.Management.State.Power != management.PowerOff || hw == nil {
 		t.Fatalf("read: %+v", m.Management)
 	}
 	t.Logf("hardware: %+v", *hw)
@@ -126,7 +129,7 @@ func TestLabTheBlankMachineThroughItsInterface(t *testing.T) {
 		len(hw.NetworkCards) != 1 || hw.NetworkCards[0].MAC != "52:54:00:4c:41:06" || hw.UUID != uuid || hw.SerialNumber != serial {
 		t.Errorf("lab-metal's hardware: %+v", *hw)
 	}
-	if !slices.Contains(hw.Firmware, redfish.Firmware{Name: "BIOS", Version: "1.0.0"}) {
+	if !slices.Contains(hw.Firmware, management.Firmware{Name: "BIOS", Version: "1.0.0"}) {
 		t.Errorf("firmware: %+v", hw.Firmware)
 	}
 
@@ -156,6 +159,146 @@ func TestLabTheBlankMachineThroughItsInterface(t *testing.T) {
 	}
 	if got := labOutsideChanges(t, svc, m.ID); !slices.Equal(got, []string{"power: off -> on"}) {
 		t.Errorf("outside changes: %q", got)
+	}
+}
+
+// labMetalIPMI is lab-metal's IPMI interface, ipmi_sim, which lab.sh starts
+// at UDP port 62 followed by the last number of the machine's address.
+const labMetalIPMI = "192.168.150.1:6216"
+
+// labIPMISensor sets the value a sensor of lab-metal's IPMI interface reads
+// next; ipmi_sim reads its file every second.
+func labIPMISensor(t *testing.T, name, value string) {
+	t.Helper()
+	path := filepath.Join("..", "..", ".dev", "ipmi", "lab-metal", "sensors", name)
+	if err := os.WriteFile(path, []byte(value+"\n"), 0o644); err != nil { //nolint:gosec // ipmi_sim reads it in its container.
+		t.Fatalf("set the sensor %s; run make lab-up first: %v", name, err)
+	}
+	time.Sleep(2 * time.Second)
+}
+
+func TestLabTheBlankMachineOverIPMI(t *testing.T) {
+	svc, engine, grace, _ := labFixture(t)
+	marks := flags.New(svc.db)
+	svc.UseFlags(marks)
+	ctx := t.Context()
+	uuid := domain(t, "domuuid", "lanvoy-lab-metal")
+	if state := domain(t, "domstate", "lanvoy-lab-metal"); state != "shut off" {
+		t.Fatalf("lab-metal is %s; make lab-up leaves it shut off", state)
+	}
+	t.Cleanup(func() {
+		labIPMISensor(t, "cpu-temp", "45")
+		if domain(t, "domstate", "lanvoy-lab-metal") != "shut off" {
+			virsh(t, "destroy", "lanvoy-lab-metal")
+		}
+	})
+
+	handle, err := svc.GiveCredentials(ctx, labInterfaceCredentials(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	labRun(t, engine, grace, func() (changes.Preview, error) {
+		p, err := engine.Preview(ctx, grace, ConnectInterfaceKind, ConnectInterfaceParameters{Protocol: IPMI, Address: labMetalIPMI, Credentials: handle})
+		for _, s := range p.Steps {
+			t.Logf("preview: %d. %s", s.Position, s.Name)
+		}
+		return p, err
+	})
+	mi, err := svc.interfaceAt(ctx, labMetalIPMI, IPMI)
+	if err != nil || mi == nil {
+		t.Fatalf("the interface: %v", err)
+	}
+	m, err := svc.Machine(ctx, mi.MachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ipmi_sim speaks cipher suite 3, not 17.
+	serial := strings.ToUpper(strings.ReplaceAll(uuid, "-", ""))
+	if m.SystemUUID != uuid || m.HostName != serial || m.OSReached || m.State != Observed || mi.CipherSuite != 3 {
+		t.Fatalf("lab-metal: %+v, interface %+v", m, mi)
+	}
+	var kept int
+	if err := svc.db.QueryRow(ctx, "SELECT count(*) FROM engine.given_credentials").Scan(&kept); err != nil || kept != 0 {
+		t.Errorf("given credentials kept: %d, %v", kept, err)
+	}
+	lanvoy, err := svc.dialInterface(ctx, mi)
+	if err != nil {
+		t.Fatalf("Lanvoy's own account: %v", err)
+	}
+	lanvoy.Close()
+	given := labInterfaceCredentials(t)
+	admin, err := ipmi.Dial(ctx, labMetalIPMI, given.Username, given.Password)
+	if err != nil {
+		t.Fatalf("the given account no longer signs in: %v", err)
+	}
+	admin.Close()
+
+	if err := svc.ObserveOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc.pendingWork.Wait()
+	m, _ = svc.Machine(ctx, m.ID)
+	hw := m.Management.Hardware
+	if m.Management.State.Power != management.PowerOff || m.Management.State.Health != management.OK || hw == nil {
+		t.Fatalf("read: %+v", m.Management)
+	}
+	t.Logf("hardware: %+v", *hw)
+	sensors := map[string]string{}
+	for _, s := range hw.Sensors {
+		sensors[s.Name] = s.Reading
+	}
+	if hw.UUID != uuid || hw.SerialNumber != serial || hw.Manufacturer != "OpenIPMI" || hw.Model != "ipmi_sim" ||
+		len(hw.Firmware) != 1 || hw.Firmware[0].Name != "Management interface" ||
+		sensors["CPU Temp"] != "45 °C" || sensors["FAN1"] != "6000 RPM" || sensors["PSU1"] != "present" {
+		t.Errorf("lab-metal over IPMI: %+v", *hw)
+	}
+
+	labRun(t, engine, grace, func() (changes.Preview, error) {
+		return engine.Preview(ctx, grace, PowerOnKind, PowerParameters{Machines: []int64{m.ID}})
+	})
+	if state := domain(t, "domstate", "lanvoy-lab-metal"); state != "running" {
+		t.Fatalf("after powering on, lab-metal is %s", state)
+	}
+
+	// The processor overheats, as far as ipmi_sim says.
+	labIPMISensor(t, "cpu-temp", "95")
+	if err := svc.ObserveOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	flag := func() (flags.Level, string) {
+		list, err := marks.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range list {
+			if f.Subject == hardwareFlag(m.ID) {
+				return f.Level, f.Message
+			}
+		}
+		return "", ""
+	}
+	if level, message := flag(); level != flags.ActNow || !strings.Contains(message, "temperature CPU Temp (critical)") {
+		t.Errorf("flag: %s %q", level, message)
+	}
+	labIPMISensor(t, "cpu-temp", "45")
+	if err := svc.ObserveOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if level, _ := flag(); level != "" {
+		t.Errorf("the flag stays once the temperature is back: %s", level)
+	}
+
+	labRun(t, engine, grace, func() (changes.Preview, error) {
+		return engine.Preview(ctx, grace, ForceOffKind, PowerParameters{Machines: []int64{m.ID}})
+	})
+	if state := domain(t, "domstate", "lanvoy-lab-metal"); state != "shut off" {
+		t.Fatalf("after forcing off, lab-metal is %s", state)
+	}
+	if err := svc.ObserveOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := labOutsideChanges(t, svc, m.ID); len(got) != 0 {
+		t.Errorf("Lanvoy's own power changes recorded as outside changes: %q", got)
 	}
 }
 
@@ -250,7 +393,7 @@ func TestLabAnInterfaceJoinsTheMachineManagedOverSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, _ := svc.Machine(ctx, m.ID)
-	if after.BootID == boot || !after.Reachable || after.Management.State.Power != redfish.PowerOn {
+	if after.BootID == boot || !after.Reachable || after.Management.State.Power != management.PowerOn {
 		t.Errorf("after the restart: boot %s (was %s), reachable %v, power %s", after.BootID, boot, after.Reachable, after.Management.State.Power)
 	}
 	if got := labOutsideChanges(t, svc, m.ID); len(got) != 0 {

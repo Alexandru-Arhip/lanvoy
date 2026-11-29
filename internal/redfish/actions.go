@@ -2,19 +2,11 @@ package redfish
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/http"
 	"slices"
 	"strings"
-)
-
-// The power states Redfish reports.
-const (
-	PowerOn  = "On"
-	PowerOff = "Off"
 )
 
 // The resets Lanvoy asks for.
@@ -109,45 +101,4 @@ func (c *Client) SetAccount(ctx context.Context, username, password, role string
 		}
 	}
 	return errors.New("the management interface has no free account slot; remove an account on it first")
-}
-
-// passwordLength fits IPMI 2.0, which allows 20 bytes, so the same account
-// serves both protocols, as most interfaces share their accounts between
-// them.
-const passwordLength = 20
-
-// NewPassword returns a random password for Lanvoy's own account, which the
-// usual rules of management interfaces accept: 20 characters, with
-// capitals, small letters, digits and a punctuation mark they all allow.
-func NewPassword() string {
-	sets := []string{
-		"ABCDEFGHJKLMNPQRSTUVWXYZ",
-		"abcdefghijkmnopqrstuvwxyz",
-		"23456789",
-		"-_.",
-	}
-	all := strings.Join(sets, "")
-	b := make([]byte, passwordLength)
-	for i := range b {
-		set := all
-		if i < len(sets) {
-			set = sets[i]
-		}
-		b[i] = set[pick(len(set))]
-	}
-	// The characters of each kind land anywhere.
-	for i := len(b) - 1; i > 0; i-- {
-		j := pick(i + 1)
-		b[i], b[j] = b[j], b[i]
-	}
-	return string(b)
-}
-
-// pick returns a random number below n.
-func pick(n int) int {
-	v, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
-	if err != nil {
-		panic(err) // crypto/rand never fails.
-	}
-	return int(v.Int64())
 }

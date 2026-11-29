@@ -10,6 +10,7 @@ import { code, step } from "./totp";
 const lab1 = "192.168.150.11";
 const labKey = "../.dev/lab_ed25519";
 const labMetalInterface = "192.168.150.1:8016";
+const labMetalIPMI = "192.168.150.1:6216";
 const labInterfacePassword = "../.dev/lab_bmc_password";
 const secret = process.env.LANVOY_E2E_SECRET ?? "";
 let lastStep = Number(process.env.LANVOY_E2E_LAST_STEP ?? "0");
@@ -402,28 +403,26 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await page.getByRole("button", { name: "Preview setting the proxy" }).click();
   await startAndSucceed(page);
 
-  // lab-metal's management interface: an access change, approved, after
-  // which the given credentials are forgotten. Its page shows the power, the
-  // hardware, the firmware and the identity, and Lanvoy powers it on, then
-  // forces it off.
-  await page
-    .getByRole("link", { name: "Connect a management interface" })
-    .click();
-  await page.getByLabel(/Interface address/).fill(labMetalInterface);
-  await page.getByLabel("User name on the interface").fill("admin");
-  await page
-    .getByLabel("Password on the interface")
-    .fill(readFileSync(labInterfacePassword, "utf8").trim());
-  await page
-    .getByRole("button", { name: "Preview connecting the interface" })
-    .click();
-  await expect(
-    page.getByText(
-      /known through the Redfish interface at 192\.168\.150\.1:8016/,
-    ),
-  ).toBeVisible({ timeout: 30_000 });
-  await approveOwn(page);
-  await startAndSucceed(page);
+  // lab-metal's management interfaces, each connected by an access change,
+  // approved, after which the given credentials are forgotten. Over IPMI
+  // first: its page shows the power, the cipher suite and the sensors. Then
+  // over Redfish, which takes the place of IPMI: its page shows the power,
+  // the hardware, the firmware and the identity, and Lanvoy powers it on,
+  // then forces it off.
+  const connectInterface = async (protocol: string, address: string) => {
+    await page
+      .getByRole("link", { name: "Connect a management interface" })
+      .click();
+    await page.getByLabel("Protocol").selectOption(protocol);
+    await page.getByLabel(/Interface address/).fill(address);
+    await page.getByLabel("User name on the interface").fill("admin");
+    await page
+      .getByLabel("Password on the interface")
+      .fill(readFileSync(labInterfacePassword, "utf8").trim());
+    await page
+      .getByRole("button", { name: "Preview connecting the interface" })
+      .click();
+  };
   const metalSerial = execFileSync("virsh", [
     "--connect",
     "qemu:///system",
@@ -438,8 +437,41 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     await page.getByRole("link", { name: "Machines" }).click();
     await page.getByRole("link", { name: metalSerial }).click();
   };
-  await toMetal();
   const power = page.getByTestId("power");
+
+  await connectInterface("ipmi", labMetalIPMI);
+  await expect(
+    page.getByText(
+      /known through the IPMI interface at 192\.168\.150\.1:6216, which signs and encrypts with cipher suite 3/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await toMetal();
+  await expect(page.getByTestId("interface")).toHaveText(
+    "IPMI at 192.168.150.1:6216",
+  );
+  await expect(power).toHaveText("off", { timeout: 60_000 });
+  await expect(page.getByTestId("sensors")).toContainText(
+    "temperature CPU Temp45 °COK",
+    { timeout: 60_000 },
+  );
+  await expect(page.getByTestId("parts")).toHaveText(
+    "IPMI does not report them.",
+  );
+
+  await connectInterface("redfish", labMetalInterface);
+  await expect(
+    page.getByText(
+      /Record the Redfish interface at 192\.168\.150\.1:8016, .*, in place of its IPMI interface at 192\.168\.150\.1:6216/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await toMetal();
+  await expect(page.getByTestId("interface")).toHaveText(
+    "Redfish at 192.168.150.1:8016",
+  );
   await expect(power).toHaveText("off", { timeout: 60_000 });
   await expect(page.getByTestId("model")).toHaveText("Sushy Emulator", {
     timeout: 60_000,

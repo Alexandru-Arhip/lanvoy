@@ -13,10 +13,12 @@ Installs, powers, watches and wipes physical machines.
 
 ## Connecting a management interface
 
-- Connecting is an access change. Lanvoy signs in over Redfish once with the account the engineer gives, creates its own account there, `lanvoy`, with the Administrator role, and then forgets the given credentials. Installing and wiping need virtual media and boot settings, which lesser roles often may not change.
-- Lanvoy's password on the interface is random: 20 characters, with capitals, small letters, digits and a punctuation mark, since IPMI allows 20 bytes and most interfaces share their accounts between the two protocols. It is encrypted like Lanvoy's SSH keys.
-- On an interface that keeps accounts in fixed slots, Lanvoy fills an empty one; where an account named `lanvoy` exists, Lanvoy sets its password. An interface that refuses, for lack of a free slot or by its own rules, fails the connection with the reason it gives.
-- Lanvoy trusts the one certificate the interface shows when it is connected, by its SHA-256 fingerprint, which the preview shows. An interface that later shows another counts as unreachable at once, and is flagged to act on, until an engineer connects it again, which is approved like the first time.
+- Connecting is an access change. Lanvoy signs in over Redfish or IPMI once with the account the engineer gives, creates its own account there, `lanvoy`, as administrator, and then forgets the given credentials. Installing and wiping need virtual media and boot settings, which lesser roles often may not change.
+- Lanvoy's password on the interface is random, with capitals, small letters, digits and a punctuation mark: 20 characters over Redfish; 16 over IPMI, which every IPMI interface keeps whole, while some cut a longer one to 16 without saying so. Either is too long to guess or crack. It is encrypted like Lanvoy's SSH keys.
+- On an interface that keeps accounts in fixed slots, as every IPMI interface does, Lanvoy fills an empty one, from slot 3 on IPMI, since slot 1 is the anonymous user and slot 2 usually the vendor's administrator; where an account named `lanvoy` exists, Lanvoy sets its password. An interface that refuses, for lack of a free slot or by its own rules, fails the connection with the reason it gives.
+- Over Redfish, Lanvoy trusts the one certificate the interface shows when it is connected, by its SHA-256 fingerprint, which the preview shows. An interface that later shows another counts as unreachable at once, and is flagged to act on, until an engineer connects it again, which is approved like the first time.
+- Over IPMI, which has no certificate, Lanvoy signs in with IPMI 2.0 and cipher suite 17, or 3 where the interface lacks it, which the preview shows: both sign and encrypt every message, and in signing in each side proves it knows the account's password. Every other suite, and IPMI 1.5, is refused: they check no password, or would send the password Lanvoy sets in the clear. Lanvoy checks every reply against the session's key, and a reply that fails is a failed read.
+- A machine has one management interface. Most interfaces that speak both protocols share their accounts, so a second connection would set the password the first keeps: connecting over Redfish takes the place of a machine's IPMI interface, and connecting over IPMI is refused on a machine connected over Redfish, which serves all IPMI does.
 - The interface must manage a single system and report its system UUID. The interface and the operating system Lanvoy reaches over SSH are one machine when their hardware identity matches, as [the model](../concepts/model.md#identity) says.
 - A machine known through its interface alone is observed: Lanvoy reads it and switches its power, and names it by the host name the interface reports, or else by its serial number.
 
@@ -42,18 +44,18 @@ Installing erases the chosen disk, so it counts as destroying data and needs app
 
 ## Actions
 
-| Action    | Steps                                                                                                     | Effects                                                                |
-| --------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Install   | Attach the image or start from the stick, write the unattended installation, boot, wait, sign in to check                                                                                     | On a disk that is not empty, destroys its data, which cannot be undone |
-| Power on  | Power on through the management interface; wait until the operating system answers over SSH where Lanvoy reaches one, and otherwise until the interface reports the power on                | None; shutting down undoes it                                          |
-| Shut down | Ask the operating system to shut down where Lanvoy acts on it, and otherwise press the power button through the management interface; confirm the power is off                              | Stops what runs on it                                                  |
-| Force off | Cut the power through the management interface; never a shutdown that escalates on its own                                                                                                   | Stops what runs on it; unsaved data may be lost                        |
-| Restart   | Restart cleanly through the operating system where Lanvoy acts on it, and otherwise through the management interface                                                                         | Stops what runs on it, briefly                                         |
-| Wipe      | Boot the wipe image, erase every disk, report the method used per disk                                                                                                                         | Destroys all data; cannot be undone                                    |
+| Action    | Steps                                                                                                                                                                        | Effects                                                                |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Install   | Attach the image or start from the stick, write the unattended installation, boot, wait, sign in to check                                                                    | On a disk that is not empty, destroys its data, which cannot be undone |
+| Power on  | Power on through the management interface; wait until the operating system answers over SSH where Lanvoy reaches one, and otherwise until the interface reports the power on | None; shutting down undoes it                                          |
+| Shut down | Ask the operating system to shut down where Lanvoy acts on it, and otherwise press the power button through the management interface; confirm the power is off               | Stops what runs on it                                                  |
+| Force off | Cut the power through the management interface; never a shutdown that escalates on its own                                                                                   | Stops what runs on it; unsaved data may be lost                        |
+| Restart   | Restart cleanly through the operating system where Lanvoy acts on it, and otherwise through the management interface                                                         | Stops what runs on it, briefly                                         |
+| Wipe      | Boot the wipe image, erase every disk, report the method used per disk                                                                                                       | Destroys all data; cannot be undone                                    |
 
 - Lanvoy acts on an operating system that is adopted or built and answers over SSH, as [the model](../concepts/model.md#observed-adopted-and-built) says. Shutting down and restarting go through it there, since whether a system heeds the power button depends on its own settings, while SSH tells plainly whether it accepted.
 - A machine may take 10 minutes to switch its power and come up, since a server's own checks at start can take several. A shutdown not finished by then fails: Lanvoy never forces the power off on its own.
-- Without an operating system to ask, Lanvoy can confirm only that the interface took a restart and reports the power on.
+- Without an operating system to ask, Lanvoy can confirm only that the interface took a restart and reports the power on. IPMI has no clean restart, only ones that cut the power, so over IPMI Lanvoy presses the power button, waits until the power is off, and powers the machine on; a machine that ignores the button is not restarted.
 - Each action works on any machine with a management interface that answers, an observed one included, and one change can take several machines, one step each.
 
 ## Console
@@ -71,11 +73,13 @@ The console in the first version is the text console, through serial-over-LAN, w
 
 - Power state.
 - Health from the sensors: temperatures, fans, power supplies, memory errors, disk state.
-- The hardware: processors, memory, disks, network cards. It becomes the live part of the machine's asset.
-- Firmware versions, from Redfish; IPMI often reports only the management interface's own.
-- The hardware identity: system UUID and serial number.
+- The hardware: processors, memory, disks, network cards, from Redfish; IPMI has no standard command for them. It becomes the live part of the machine's asset.
+- Firmware versions, from Redfish; IPMI reports only the management interface's own.
+- The hardware identity: system UUID and serial number; over IPMI, the system GUID and the serial number in the FRU data.
 
-Each round of reads, every 30 seconds, takes the power state and the whole system's health, which costs a request or two. The full read, of everything else, comes every hour, after each change of Lanvoy's, and when the system's health changes: it takes dozens of requests, and some interfaces slow down or fail under frequent polling, while the interface is the one way in when the system is down.
+Each round of reads, every 30 seconds, takes the power state and the whole system's health, which costs a request or two over Redfish. The full read, of everything else, comes every hour, after each change of Lanvoy's, and when the system's health changes: it takes dozens of requests, and some interfaces slow down or fail under frequent polling, while the interface is the one way in when the system is down.
+
+IPMI keeps no health of the whole system, so each round over IPMI reads every sensor, a request each, as monitoring tools commonly do, and a change of health needs no full read. A threshold sensor warns past a non-critical threshold and is critical past a critical or non-recoverable one; a discrete sensor is critical when a part failed, lost its input, met an uncorrectable error or tripped on heat, and warns when a failure is predicted or an error was corrected. A sensor that gives no reading, as many do not while the power is off, is left out.
 
 - Anything not healthy is flagged, in one flag per machine that lists each part: for attention when they warn, to act on when one is critical. A system that reports trouble in no part Lanvoy reads is flagged as a whole.
 - The power switched outside Lanvoy enters the history as an outside change, and so do processors, memory, disks and network cards added or removed, and firmware versions changed, from one full read to the next.
@@ -90,8 +94,7 @@ Each round of reads, every 30 seconds, takes the power state and the whole syste
 
 ## Failures
 
-- A management interface that cannot be reached, or that shows another certificate than the one Lanvoy trusts: actions through it do not start.
+- A management interface that cannot be reached, that shows another certificate than the one Lanvoy trusts, or whose replies fail the session's integrity check: actions through it do not start.
 - Virtual media missing or unlicensed: installing over Redfish is not offered, and the USB stick is.
 - An installation that does not finish in time, or a machine Lanvoy cannot sign in to afterwards: the step fails, with the console's last output in the report. Retrying starts the installation again on the same disk.
 - A disk that refuses its secure erase is overwritten instead, and the report says so. A disk that fails during a wipe stops the change, and the report names it as not wiped.
-

@@ -46,6 +46,7 @@ export function MachineInterface({
     },
   ];
   const hw = mi.hardware;
+  const ipmi = mi.protocol === "ipmi";
 
   return (
     <section data-testid="management-interface">
@@ -60,12 +61,24 @@ export function MachineInterface({
         <tbody>
           <tr>
             <th>Interface</th>
-            <td>Redfish at {mi.address}</td>
+            <td data-testid="interface">
+              {ipmi ? "IPMI" : "Redfish"} at {mi.address}
+            </td>
           </tr>
-          <tr>
-            <th>Certificate trusted</th>
-            <td>SHA-256 {mi.certificate}</td>
-          </tr>
+          {ipmi ? (
+            <tr>
+              <th>Protection</th>
+              <td>
+                Cipher suite {String(mi.cipherSuite)}, which signs and encrypts
+                every message
+              </td>
+            </tr>
+          ) : (
+            <tr>
+              <th>Certificate trusted</th>
+              <td>SHA-256 {mi.certificate}</td>
+            </tr>
+          )}
           <tr>
             <th>Power</th>
             <td data-testid="power">{powerText(mi)}</td>
@@ -134,52 +147,61 @@ export function MachineInterface({
                 <th>System UUID</th>
                 <td>{mi.uuid}</td>
               </tr>
-              <tr>
-                <th>Processors</th>
-                <td data-testid="processors">
-                  {hw.processors
-                    .map(
-                      (p) =>
-                        `${p.name}${p.model ? `: ${p.model}` : ""}, ${String(p.cores)} cores${health(p.health)}`,
-                    )
-                    .join("; ") || "none reported"}
-                </td>
-              </tr>
-              <tr>
-                <th>Memory</th>
-                <td data-testid="memory">
-                  {String(hw.memoryGiB)} GiB
-                  {hw.memory.length > 0 &&
-                    `: ${hw.memory
-                      .map(
-                        (m) =>
-                          `${m.name} ${String(m.capacityMiB / 1024)} GiB${m.type ? ` ${m.type}` : ""}${health(m.health)}`,
-                      )
-                      .join("; ")}`}
-                </td>
-              </tr>
-              <tr>
-                <th>Disks</th>
-                <td data-testid="disks">
-                  {hw.disks
-                    .map(
-                      (d) =>
-                        `${d.name}${d.model ? ` (${d.model})` : ""}, ${size(d.capacityBytes)}${health(d.health)}`,
-                    )
-                    .join("; ") || "none reported"}
-                </td>
-              </tr>
-              <tr>
-                <th>Network cards</th>
-                <td data-testid="network-cards">
-                  {hw.networkCards
-                    .map(
-                      (n) =>
-                        `${n.name}${n.mac && n.mac !== n.name.toLowerCase() ? ` ${n.mac}` : ""}${n.link ? `, ${n.link}` : ""}${health(n.health)}`,
-                    )
-                    .join("; ") || "none reported"}
-                </td>
-              </tr>
+              {ipmi ? (
+                <tr>
+                  <th>Processors, memory, disks and network cards</th>
+                  <td data-testid="parts">IPMI does not report them.</td>
+                </tr>
+              ) : (
+                <>
+                  <tr>
+                    <th>Processors</th>
+                    <td data-testid="processors">
+                      {hw.processors
+                        .map(
+                          (p) =>
+                            `${p.name}${p.model ? `: ${p.model}` : ""}, ${String(p.cores)} cores${health(p.health)}`,
+                        )
+                        .join("; ") || "none reported"}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>Memory</th>
+                    <td data-testid="memory">
+                      {String(hw.memoryGiB)} GiB
+                      {hw.memory.length > 0 &&
+                        `: ${hw.memory
+                          .map(
+                            (m) =>
+                              `${m.name} ${String(m.capacityMiB / 1024)} GiB${m.type ? ` ${m.type}` : ""}${health(m.health)}`,
+                          )
+                          .join("; ")}`}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>Disks</th>
+                    <td data-testid="disks">
+                      {hw.disks
+                        .map(
+                          (d) =>
+                            `${d.name}${d.model ? ` (${d.model})` : ""}, ${size(d.capacityBytes)}${health(d.health)}`,
+                        )
+                        .join("; ") || "none reported"}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>Network cards</th>
+                    <td data-testid="network-cards">
+                      {hw.networkCards
+                        .map(
+                          (n) =>
+                            `${n.name}${n.mac && n.mac !== n.name.toLowerCase() ? ` ${n.mac}` : ""}${n.link ? `, ${n.link}` : ""}${health(n.health)}`,
+                        )
+                        .join("; ") || "none reported"}
+                    </td>
+                  </tr>
+                </>
+              )}
             </tbody>
           </table>
           <h3>Firmware</h3>
@@ -191,6 +213,9 @@ export function MachineInterface({
             ))}
           </ul>
           <h3>Sensors</h3>
+          {ipmi && (
+            <p>Each round of reads, every 30 seconds, reads every sensor.</p>
+          )}
           <table data-testid="sensors">
             <thead>
               <tr>

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
-	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 )
 
 // PreviewConnectInterface previews connecting a machine's management
@@ -17,7 +17,8 @@ func (s *Server) PreviewConnectInterface(ctx context.Context, req PreviewConnect
 		return nil, fail(http.StatusBadRequest, errors.New("send the address and the credentials' handle"))
 	}
 	p, err := s.preview(ctx, machines.ConnectInterfaceKind, machines.ConnectInterfaceParameters{
-		Address: req.Body.Address, Credentials: req.Body.Credentials, RequestedBy: session(ctx).PersonID,
+		Protocol: string(req.Body.Protocol), Address: req.Body.Address, Credentials: req.Body.Credentials,
+		RequestedBy: session(ctx).PersonID,
 	})
 	if err != nil {
 		return nil, err
@@ -70,8 +71,13 @@ func managementInterface(i *machines.ManagementInterface) *ManagementInterface {
 	if i == nil {
 		return nil
 	}
+	var suite *int
+	if i.CipherSuite != 0 {
+		n := int(i.CipherSuite)
+		suite = &n
+	}
 	return &ManagementInterface{
-		Protocol: ManagementInterfaceProtocol(i.Protocol), Address: i.Address, Certificate: i.Certificate,
+		Protocol: ManagementInterfaceProtocol(i.Protocol), Address: i.Address, Certificate: i.Certificate, CipherSuite: suite,
 		Uuid: i.UUID, SerialNumber: i.SerialNumber, ConnectedAt: i.ConnectedAt, ReadAt: optionalTime(i.ReadAt),
 		Power: i.State.Power, Health: string(i.State.Health),
 		Reachable: i.Reachable, MissedReads: i.MissedReads, ReadError: i.ReadError,
@@ -79,7 +85,7 @@ func managementInterface(i *machines.ManagementInterface) *ManagementInterface {
 	}
 }
 
-func hardware(h *redfish.Hardware) *Hardware {
+func hardware(h *management.Hardware) *Hardware {
 	if h == nil {
 		return nil
 	}

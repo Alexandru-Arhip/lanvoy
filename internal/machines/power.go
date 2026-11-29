@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
-	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 )
 
 // The power actions of design/features/bare-metal.md. Restarting is
@@ -155,14 +155,14 @@ func (s *Service) power(ctx context.Context, m Machine) (string, error) {
 	return state.Power, err
 }
 
-// reset asks the machine's interface for a reset.
-func (s *Service) reset(ctx context.Context, m Machine, kind string) error {
+// switchPower asks the machine's interface to switch its power.
+func (s *Service) switchPower(ctx context.Context, m Machine, command powerCommand) error {
 	client, err := s.dialInterface(ctx, m.Management)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	return client.Reset(ctx, m.Management.SystemPath, kind)
+	return client.Switch(ctx, command)
 }
 
 // waitFor polls until done reports true, within the power timeout; on
@@ -227,15 +227,15 @@ func (st *powerOnStep) Effects() changes.Effects {
 
 func (st *powerOnStep) Done(ctx context.Context) (bool, error) {
 	power, err := st.s.power(ctx, st.m)
-	return power == redfish.PowerOn, err
+	return power == management.PowerOn, err
 }
 
 func (st *powerOnStep) Do(ctx context.Context) error {
-	if err := st.s.reset(ctx, st.m, redfish.On); err != nil {
+	if err := st.s.switchPower(ctx, st.m, powerUp); err != nil {
 		return err
 	}
 	if !st.m.OSReached {
-		return st.s.waitFor(ctx, st.s.powerIs(st.m, redfish.PowerOn), func() error {
+		return st.s.waitFor(ctx, st.s.powerIs(st.m, management.PowerOn), func() error {
 			return fmt.Errorf("%s's management interface did not report the power on within %s", st.m.HostName, st.s.powerTimeout)
 		})
 	}
@@ -293,7 +293,7 @@ func (st *shutDownStep) Effects() changes.Effects {
 
 func (st *shutDownStep) Done(ctx context.Context) (bool, error) {
 	power, err := st.s.power(ctx, st.m)
-	return power == redfish.PowerOff, err
+	return power == management.PowerOff, err
 }
 
 // poweroffScript has systemd shut the machine down once the command has
@@ -305,10 +305,10 @@ func (st *shutDownStep) Do(ctx context.Context) error {
 		if _, err := st.s.runAsLanvoy(ctx, st.m, poweroffScript, nil); err != nil {
 			return fmt.Errorf("ask %s's operating system to shut down: %w", st.m.HostName, err)
 		}
-	} else if err := st.s.reset(ctx, st.m, redfish.GracefulShutdown); err != nil {
+	} else if err := st.s.switchPower(ctx, st.m, powerButton); err != nil {
 		return err
 	}
-	return st.s.waitFor(ctx, st.s.powerIs(st.m, redfish.PowerOff), func() error {
+	return st.s.waitFor(ctx, st.s.powerIs(st.m, management.PowerOff), func() error {
 		return fmt.Errorf("%s still had power %s after it was asked to shut down; Lanvoy never forces it off on its own: force it off if it hangs",
 			st.m.HostName, st.s.powerTimeout)
 	})
@@ -334,14 +334,14 @@ func (st *forceOffStep) Effects() changes.Effects {
 
 func (st *forceOffStep) Done(ctx context.Context) (bool, error) {
 	power, err := st.s.power(ctx, st.m)
-	return power == redfish.PowerOff, err
+	return power == management.PowerOff, err
 }
 
 func (st *forceOffStep) Do(ctx context.Context) error {
-	if err := st.s.reset(ctx, st.m, redfish.ForceOff); err != nil {
+	if err := st.s.switchPower(ctx, st.m, forceOff); err != nil {
 		return err
 	}
-	return st.s.waitFor(ctx, st.s.powerIs(st.m, redfish.PowerOff), func() error {
+	return st.s.waitFor(ctx, st.s.powerIs(st.m, management.PowerOff), func() error {
 		return fmt.Errorf("%s's management interface did not report the power off within %s", st.m.HostName, st.s.powerTimeout)
 	})
 }
@@ -353,13 +353,19 @@ func (st *forceOffStep) Check(ctx context.Context) error {
 // interfaceRestartStep restarts a machine cleanly through its interface,
 // for a machine Lanvoy does not act on through its operating system. Without
 // an operating system to ask, Lanvoy can confirm only that the interface took
-// the restart and reports the power on.
+// the restart and reports the power on. IPMI has no clean restart, only ones
+// that cut the power, so over IPMI Lanvoy presses the power button, waits
+// until the power is off, and powers the machine on.
 type interfaceRestartStep struct {
 	s *Service
 	m Machine
 }
 
 func (st *interfaceRestartStep) Name() string {
+	if st.m.Management.Protocol == IPMI {
+		return fmt.Sprintf("Restart %s through its management interface: press its power button, wait until it reports the power off, "+
+			"then power it on and wait until it reports the power on", st.m.HostName)
+	}
 	return fmt.Sprintf("Restart %s cleanly through its management interface, and wait until it reports the power on", st.m.HostName)
 }
 
@@ -375,13 +381,26 @@ func (st *interfaceRestartStep) Do(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if power != redfish.PowerOn {
+	if power != management.PowerOn {
 		return fmt.Errorf("%s is not on; power it on in place of restarting it", st.m.HostName)
 	}
-	if err := st.s.reset(ctx, st.m, redfish.GracefulRestart); err != nil {
+	if st.m.Management.Protocol == IPMI {
+		if err := st.s.switchPower(ctx, st.m, powerButton); err != nil {
+			return err
+		}
+		if err := st.s.waitFor(ctx, st.s.powerIs(st.m, management.PowerOff), func() error {
+			return fmt.Errorf("%s still had power %s after its power button was pressed, so it was not restarted; "+
+				"Lanvoy never forces it off on its own: force it off and power it on if it hangs", st.m.HostName, st.s.powerTimeout)
+		}); err != nil {
+			return err
+		}
+		if err := st.s.switchPower(ctx, st.m, powerUp); err != nil {
+			return fmt.Errorf("power %s on again after it shut down: %w", st.m.HostName, err)
+		}
+	} else if err := st.s.switchPower(ctx, st.m, cleanRestart); err != nil {
 		return err
 	}
-	return st.s.waitFor(ctx, st.s.powerIs(st.m, redfish.PowerOn), func() error {
+	return st.s.waitFor(ctx, st.s.powerIs(st.m, management.PowerOn), func() error {
 		return fmt.Errorf("%s's management interface did not report the power on within %s of the restart", st.m.HostName, st.s.powerTimeout)
 	})
 }

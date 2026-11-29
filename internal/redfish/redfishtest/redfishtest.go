@@ -26,14 +26,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
 )
 
 // System is what the pretend interface's system is now.
 type System struct {
-	Hardware redfish.Hardware
+	Hardware management.Hardware
 	Power    string
-	Health   redfish.Health
+	Health   management.Health
 	// Listens: the operating system answers the power button, so a
 	// graceful shutdown or restart happens.
 	Listens bool
@@ -66,11 +67,11 @@ type Interface struct {
 // New starts a pretend interface whose system has hw, powered off and
 // healthy, with one account, username with password, and four empty slots.
 // It stops when the test ends.
-func New(t testing.TB, username, password string, hw redfish.Hardware) *Interface {
+func New(t testing.TB, username, password string, hw management.Hardware) *Interface {
 	t.Helper()
 	f := &Interface{
 		cert:     certificate(t),
-		system:   System{Hardware: hw, Power: redfish.PowerOff, Health: redfish.OK, Listens: true},
+		system:   System{Hardware: hw, Power: management.PowerOff, Health: management.OK, Listens: true},
 		accounts: []*account{{user: username, password: password, role: redfish.Administrator, enabled: true}, {}, {}, {}, {}},
 	}
 	f.srv = httptest.NewUnstartedServer(http.HandlerFunc(f.serve))
@@ -231,7 +232,7 @@ func links(prefix string, n int) map[string]any {
 	return map[string]any{"@odata.id": prefix, "Members": members, "Members@odata.count": n}
 }
 
-func status(h redfish.Health) map[string]any {
+func status(h management.Health) map[string]any {
 	return map[string]any{"State": "Enabled", "Health": string(h)}
 }
 
@@ -287,9 +288,9 @@ func (f *Interface) resource(path string) (any, bool) {
 		for _, s := range hw.Sensors {
 			reading, _ := strconv.ParseFloat(strings.Fields(s.Reading + " 0")[0], 64)
 			switch s.Kind {
-			case redfish.Temperature:
+			case management.Temperature:
 				temps = append(temps, map[string]any{"Name": s.Name, "ReadingCelsius": reading, "Status": status(s.Health)})
-			case redfish.Fan:
+			case management.Fan:
 				fans = append(fans, map[string]any{"Name": s.Name, "Reading": reading, "ReadingUnits": "RPM", "Status": status(s.Health)})
 			}
 		}
@@ -297,7 +298,7 @@ func (f *Interface) resource(path string) (any, bool) {
 	case chassis + "/Power":
 		var supplies []map[string]any
 		for _, s := range hw.Sensors {
-			if s.Kind == redfish.PowerSupply {
+			if s.Kind == management.PowerSupply {
 				supplies = append(supplies, map[string]any{"Name": s.Name, "Status": status(s.Health)})
 			}
 		}
@@ -392,12 +393,12 @@ func (f *Interface) post(w http.ResponseWriter, r *http.Request, path string) {
 		f.resets = append(f.resets, kind)
 		switch kind {
 		case redfish.On:
-			f.system.Power = redfish.PowerOn
+			f.system.Power = management.PowerOn
 		case redfish.ForceOff:
-			f.system.Power = redfish.PowerOff
+			f.system.Power = management.PowerOff
 		case redfish.GracefulShutdown:
 			if f.system.Listens {
-				f.system.Power = redfish.PowerOff
+				f.system.Power = management.PowerOff
 			}
 		case redfish.GracefulRestart:
 		default:
