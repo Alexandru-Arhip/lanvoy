@@ -4,11 +4,14 @@ package machines
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -300,6 +303,122 @@ func TestLabTheBlankMachineOverIPMI(t *testing.T) {
 	if got := labOutsideChanges(t, svc, m.ID); len(got) != 0 {
 		t.Errorf("Lanvoy's own power changes recorded as outside changes: %q", got)
 	}
+}
+
+// labReadUntil reads a console until what it read holds want, within
+// timeout, and returns what it read.
+func labReadUntil(t *testing.T, r io.Reader, want string, timeout time.Duration) string {
+	t.Helper()
+	var mu sync.Mutex
+	var got strings.Builder
+	var failed error
+	found := make(chan struct{})
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := r.Read(buf)
+			mu.Lock()
+			got.Write(buf[:n])
+			seen := strings.Contains(got.String(), want)
+			mu.Unlock()
+			if seen {
+				close(found)
+				return
+			}
+			if err != nil {
+				mu.Lock()
+				failed = err
+				mu.Unlock()
+				return
+			}
+		}
+	}()
+	select {
+	case <-found:
+	case <-time.After(timeout):
+		mu.Lock()
+		defer mu.Unlock()
+		t.Fatalf("the console never showed %q; it showed %q, and ended with %v", want, got.String(), failed)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return got.String()
+}
+
+func TestLabTheBlankMachinesConsole(t *testing.T) {
+	svc, engine, grace, _ := labFixture(t)
+	ctx := t.Context()
+	if state := domain(t, "domstate", "lanvoy-lab-metal"); state != "shut off" {
+		t.Fatalf("lab-metal is %s; make lab-up leaves it shut off", state)
+	}
+	t.Cleanup(func() {
+		if domain(t, "domstate", "lanvoy-lab-metal") != "shut off" {
+			virsh(t, "destroy", "lanvoy-lab-metal")
+		}
+	})
+	handle, err := svc.GiveCredentials(ctx, labInterfaceCredentials(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	labRun(t, engine, grace, func() (changes.Preview, error) {
+		return engine.Preview(ctx, grace, ConnectInterfaceKind, ConnectInterfaceParameters{Protocol: IPMI, Address: labMetalIPMI, Credentials: handle})
+	})
+	mi, err := svc.interfaceAt(ctx, labMetalIPMI, IPMI)
+	if err != nil || mi == nil {
+		t.Fatalf("the interface: %v", err)
+	}
+	if err := svc.ObserveOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc.pendingWork.Wait()
+	m, _ := svc.Machine(ctx, mi.MachineID)
+	if c := m.Management.Console; c == nil || c.Address != labMetalIPMI || c.Note != "" {
+		t.Fatalf("console: %+v", c)
+	}
+
+	console, err := svc.OpenConsole(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = console.Close() }()
+	// Someone else cannot open it meanwhile.
+	given := labInterfaceCredentials(t)
+	other, err := ipmi.Dial(ctx, labMetalIPMI, given.Username, given.Password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.OpenConsole(ctx); !errors.Is(err, ipmi.ErrConsoleHeld) {
+		t.Errorf("a second console: %v", err)
+	}
+	other.Close()
+
+	// lab-metal starts: its firmware, then the UEFI shell, since its disk is
+	// empty.
+	labRun(t, engine, grace, func() (changes.Preview, error) {
+		return engine.Preview(ctx, grace, PowerOnKind, PowerParameters{Machines: []int64{m.ID}})
+	})
+	// The firmware waits 15 seconds, while ipmi_sim attaches to the serial
+	// port, then starts: its boot manager finds the disk empty.
+	shown := labReadUntil(t, console, "Shell> ", 2*time.Minute)
+	t.Logf("the console showed: %q", shown[max(0, len(shown)-400):])
+	if !strings.Contains(shown, "BdsDxe: starting Boot0002 \"EFI Internal Shell\"") {
+		t.Errorf("the firmware's start: %q", shown)
+	}
+	// ipmi_sim drops the first packet typed; an empty line goes first.
+	if _, err := console.Write([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	if _, err := console.Write([]byte("ver\r")); err != nil {
+		t.Fatal(err)
+	}
+	reply := labReadUntil(t, console, "EDK II", 30*time.Second)
+	t.Logf("ver answered: %q", reply)
+
+	_ = console.Close()
+	labRun(t, engine, grace, func() (changes.Preview, error) {
+		return engine.Preview(ctx, grace, ForceOffKind, PowerParameters{Machines: []int64{m.ID}})
+	})
 }
 
 // labOutsideChanges lists the outside changes on a machine, as "fact:

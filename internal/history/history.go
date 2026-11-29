@@ -31,6 +31,7 @@ const (
 	AccountSetUp    = "account set up"
 	AccountCaughtUp = "account caught up"
 	TerminalSession = "terminal session"
+	ConsoleSession  = "console session"
 	PlanEdit        = "plan edit"
 )
 

@@ -55,6 +55,18 @@ type ManagementInterface struct {
 	Hardware       *management.Hardware
 	HardwareReadAt time.Time
 	HardwareError  string
+
+	// Console is what the last full read found of the console; nil until
+	// read.
+	Console *ConsoleAccess
+}
+
+// ConsoleAccess is where a machine's serial-over-LAN answers, or why its
+// console is not offered.
+type ConsoleAccess struct {
+	Address string
+	// Note says why the console is not offered; empty when it is.
+	Note string
 }
 
 // ConnectInterfaceParameters say which management interface to connect, over
@@ -84,13 +96,16 @@ func (s *Service) interfaceWhere(ctx context.Context, where string, args ...any)
 	var i ManagementInterface
 	var readAt, hardwareReadAt *time.Time
 	var suite *uint8
-	var power, health string
+	var power, health, consoleAddress string
+	var consoleNote *string
 	err := s.db.QueryRow(ctx, `
 		SELECT machine_id, protocol, address, certificate, system_path, cipher_suite, uuid, serial_number, connected_at,
-		       read_at, power, health, reachable, missed_reads, read_error, hardware, hardware_read_at, hardware_error
+		       read_at, power, health, reachable, missed_reads, read_error, hardware, hardware_read_at, hardware_error,
+		       console_note, console_address
 		FROM live.machine_interfaces WHERE `+where, args...).Scan(
 		&i.MachineID, &i.Protocol, &i.Address, &i.Certificate, &i.SystemPath, &suite, &i.UUID, &i.SerialNumber, &i.ConnectedAt,
-		&readAt, &power, &health, &i.Reachable, &i.MissedReads, &i.ReadError, &i.Hardware, &hardwareReadAt, &i.HardwareError)
+		&readAt, &power, &health, &i.Reachable, &i.MissedReads, &i.ReadError, &i.Hardware, &hardwareReadAt, &i.HardwareError,
+		&consoleNote, &consoleAddress)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -100,6 +115,9 @@ func (s *Service) interfaceWhere(ctx context.Context, where string, args ...any)
 	i.State = management.State{Power: power, Health: management.Health(health)}
 	if suite != nil {
 		i.CipherSuite = *suite
+	}
+	if consoleNote != nil {
+		i.Console = &ConsoleAccess{Address: consoleAddress, Note: *consoleNote}
 	}
 	if readAt != nil {
 		i.ReadAt = *readAt
@@ -139,9 +157,9 @@ func (s *Service) dialInterface(ctx context.Context, i *ManagementInterface) (ma
 		if err != nil {
 			return nil, err
 		}
-		return ipmiClient{c: c, s: s, machine: i.MachineID}, nil
+		return ipmiClient{c: c, s: s, machine: i.MachineID, address: i.Address}, nil
 	}
-	return redfishClient{c: redfish.New(i.Address, username, password, i.Certificate), path: i.SystemPath}, nil
+	return redfishClient{c: redfish.New(i.Address, username, password, i.Certificate), address: i.Address, path: i.SystemPath}, nil
 }
 
 func interfacePlace(machineID int64, protocol string) string {

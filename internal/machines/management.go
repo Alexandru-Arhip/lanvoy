@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/ipmi"
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
@@ -53,12 +55,16 @@ type managementClient interface {
 	Switch(ctx context.Context, command powerCommand) error
 	// SignsIn reports whether the account signs in.
 	SignsIn(ctx context.Context) (bool, error)
+	// Console reads where the system's serial-over-LAN answers, or why it
+	// is not offered.
+	Console(ctx context.Context) (string, error)
 	Close()
 }
 
 type redfishClient struct {
-	c    *redfish.Client
-	path string
+	c       *redfish.Client
+	address string
+	path    string
 }
 
 func (r redfishClient) State(ctx context.Context) (management.State, error) {
@@ -77,6 +83,20 @@ func (r redfishClient) Switch(ctx context.Context, command powerCommand) error {
 
 func (r redfishClient) SignsIn(ctx context.Context) (bool, error) { return r.c.SignsIn(ctx, r.path) }
 
+// Console: serial-over-LAN answers at the interface's own host, on the
+// port IPMI listens on there.
+func (r redfishClient) Console(ctx context.Context) (string, error) {
+	port, err := r.c.Console(ctx, r.path)
+	if err != nil {
+		return "", err
+	}
+	host := r.address
+	if h, _, err := net.SplitHostPort(r.address); err == nil {
+		host = h
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
 func (r redfishClient) Close() { r.c.Close() }
 
 // ipmiClient reads each round's sensors by the definitions the last full
@@ -86,6 +106,7 @@ type ipmiClient struct {
 	c       *ipmi.Client
 	s       *Service
 	machine int64
+	address string
 }
 
 func (i ipmiClient) State(ctx context.Context) (management.State, error) {
@@ -125,5 +146,10 @@ func (i ipmiClient) Switch(ctx context.Context, command powerCommand) error {
 
 // SignsIn: the session is signed in already.
 func (i ipmiClient) SignsIn(context.Context) (bool, error) { return true, nil }
+
+// Console: serial-over-LAN answers on the interface itself.
+func (i ipmiClient) Console(ctx context.Context) (string, error) {
+	return i.address, i.c.ConsoleState(ctx)
+}
 
 func (i ipmiClient) Close() { i.c.Close() }

@@ -164,6 +164,27 @@ func TestOnlyThePinnedCertificateIsTrusted(t *testing.T) {
 	}
 }
 
+func TestTheConsoleIsReachedOverIPMIOnThePortTheInterfaceNames(t *testing.T) {
+	ctx := context.Background()
+	f := redfishtest.New(t, "admin", "secret", server())
+	c := connect(t, f)
+	path, _, err := c.System(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Console(ctx, path); !errors.Is(err, redfish.ErrNoConsole) || !strings.Contains(err.Error(), "not reached over IPMI") {
+		t.Errorf("a console over SSH alone: %v", err)
+	}
+	f.Update(func(s *redfishtest.System) { s.SerialOverIPMI = true })
+	if _, err := c.Console(ctx, path); !errors.Is(err, redfish.ErrNoConsole) || !strings.Contains(err.Error(), "IPMI over the network is off") {
+		t.Errorf("IPMI off: %v", err)
+	}
+	f.Update(func(s *redfishtest.System) { s.IPMIPort = 6230 })
+	if port, err := c.Console(ctx, path); err != nil || port != 6230 {
+		t.Errorf("IPMI on: %d, %v", port, err)
+	}
+}
+
 func TestAWrongPasswordIsRefused(t *testing.T) {
 	ctx := context.Background()
 	f := redfishtest.New(t, "admin", "secret", server())

@@ -100,6 +100,7 @@ func (s *Server) Handler() http.Handler {
 	HandlerWithOptions(strict, StdHTTPServerOptions{BaseURL: BasePath, BaseRouter: mux, ErrorHandlerFunc: badRequest})
 	mux.HandleFunc("GET "+BasePath+"/events", s.events)
 	mux.HandleFunc("GET "+BasePath+"/machines/{machine}/terminal", s.terminalSocket)
+	mux.HandleFunc("GET "+BasePath+"/machines/{machine}/console", s.consoleSocket)
 	return guard(s.withSession(mux))
 }
 

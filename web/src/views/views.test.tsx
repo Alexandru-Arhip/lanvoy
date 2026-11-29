@@ -441,6 +441,10 @@ describe("a machine", () => {
       readError: "",
       hardwareReadAt: "2026-11-28T10:01:00Z",
       hardwareError: "",
+      console: {
+        address: "",
+        note: "the interface's serial console is not reached over IPMI",
+      },
       hardware: {
         manufacturer: "Dell Inc.",
         model: "PowerEdge R650",
@@ -495,6 +499,9 @@ describe("a machine", () => {
     );
     expect(screen.getByTestId("disks").textContent).toBe(
       "Disk 0 (MZ7L3480), 480 GB, warning",
+    );
+    expect(screen.getByTestId("console").textContent).toBe(
+      "Not offered: the interface's serial console is not reached over IPMI.",
     );
     expect(screen.getByTestId("firmware").textContent).toBe(
       "BIOS 1.10.2iDRAC 7.00.30.00",
@@ -639,6 +646,7 @@ describe("a machine", () => {
         address: "10.0.10.22",
         certificate: "",
         cipherSuite: 17,
+        console: { address: "10.0.10.22", note: "" },
         health: "Critical",
         hardware: {
           manufacturer: "Supermicro",
@@ -675,6 +683,11 @@ describe("a machine", () => {
     expect(screen.getByTestId("parts").textContent).toBe(
       "IPMI does not report them.",
     );
+    expect(
+      screen
+        .getByRole("link", { name: "Open the console" })
+        .getAttribute("href"),
+    ).toBe("/machines/5/console");
     expect(screen.queryByTestId("disks")).toBeNull();
     expect(screen.getByTestId("sensors").textContent).toContain(
       "temperature CPU Temp95 °CCritical",
@@ -1173,6 +1186,81 @@ describe("the terminal", () => {
     ]);
     expect((await screen.findByRole("alert")).textContent).toContain(
       "your scopes do not cover",
+    );
+    expect(screen.queryByTestId("terminal")).toBeNull();
+  });
+});
+
+describe("the console", () => {
+  test("a machine where every change needs approval asks for a console grant first", async () => {
+    const requests = renderApp("/machines/5/console", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/5",
+        status: 200,
+        body: { id: 5, hostName: "lab-metal" },
+      },
+      {
+        method: "GET",
+        path: "/machines/5/console/check",
+        status: 200,
+        body: {
+          state: "needs grant",
+          reason:
+            "every change on this machine needs approval: ask for a console first",
+        },
+      },
+      {
+        method: "POST",
+        path: "/machines/5/console/grant",
+        status: 201,
+        body: { ...report, change: 16 },
+      },
+      { method: "GET", path: "/changes/16", status: 200, body: report },
+    ]);
+    expect(
+      await screen.findByRole("heading", { name: "Console of lab-metal" }),
+    ).toBeDefined();
+    expect(screen.getByTestId("terminal-state").textContent).toContain(
+      "ask for a console first",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Ask for the console" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) =>
+            r.method === "POST" &&
+            r.path === "/api/v1/machines/5/console/grant",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test("a console someone holds says who", async () => {
+    renderApp("/machines/5/console", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/5",
+        status: 200,
+        body: { id: 5, hostName: "lab-metal" },
+      },
+      {
+        method: "GET",
+        path: "/machines/5/console/check",
+        status: 200,
+        body: {
+          state: "not allowed",
+          reason:
+            "no console may open there: Ada Example has had lab-metal's console open since 10:42 UTC",
+        },
+      },
+    ]);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Ada Example has had lab-metal's console open since 10:42 UTC",
     );
     expect(screen.queryByTestId("terminal")).toBeNull();
   });

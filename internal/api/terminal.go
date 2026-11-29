@@ -23,10 +23,20 @@ func terminalSize(text string, fallback, most int) int {
 	return min(n, most)
 }
 
-// terminalSocket upgrades to a WebSocket carrying a terminal on a machine,
-// once the person may open one there. It closes when either end does, when
-// the session ends, or when the person loses access.
+// terminalSocket upgrades to a WebSocket carrying a terminal on a machine.
 func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
+	s.sessionSocket(w, r, terminal.Terminal)
+}
+
+// consoleSocket upgrades to a WebSocket carrying a machine's text console.
+func (s *Server) consoleSocket(w http.ResponseWriter, r *http.Request) {
+	s.sessionSocket(w, r, terminal.Console)
+}
+
+// sessionSocket upgrades to a WebSocket carrying a terminal on a machine, or
+// its console, once the person may open one there. It closes when either end
+// does, when the session ends, or when the person loses access.
+func (s *Server) sessionSocket(w http.ResponseWriter, r *http.Request, kind string) {
 	who, _ := r.Context().Value(sessionKey).(access.Session)
 	token, _ := r.Context().Value(tokenKey).(string)
 	machine, err := strconv.ParseInt(r.PathValue("machine"), 10, 64)
@@ -34,8 +44,12 @@ func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such machine")
 		return
 	}
+	allowed := s.Terminal.Allowed
+	if kind == terminal.Console {
+		allowed = s.Terminal.AllowedConsole
+	}
 	// Checked before the upgrade, so the page can tell why.
-	if _, _, err := s.Terminal.Allowed(r.Context(), who.PersonID, machine); err != nil {
+	if _, _, err := allowed(r.Context(), who.PersonID, machine); err != nil {
 		switch {
 		case errors.Is(err, terminal.ErrNeedsGrant):
 			writeError(w, http.StatusConflict, err.Error())
@@ -58,21 +72,26 @@ func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 		stop()
 	}()
 
-	cols := terminalSize(r.URL.Query().Get("cols"), 80, 500)
-	rows := terminalSize(r.URL.Query().Get("rows"), 24, 200)
-	session, err := s.Terminal.Open(ctx, who.PersonID, machine, cols, rows)
+	var session *terminal.Session
+	if kind == terminal.Console {
+		session, err = s.Terminal.OpenConsole(ctx, who.PersonID, machine)
+	} else {
+		cols := terminalSize(r.URL.Query().Get("cols"), 80, 500)
+		rows := terminalSize(r.URL.Query().Get("rows"), 24, 200)
+		session, err = s.Terminal.Open(ctx, who.PersonID, machine, cols, rows)
+	}
 	if err != nil {
 		_ = conn.Close(websocket.StatusPolicyViolation, truncate(err.Error()))
 		return
 	}
 	defer session.Close()
 
-	// What the terminal shows goes to the page.
+	// What the session shows goes to the page.
 	go func() {
 		defer stop()
 		buf := make([]byte, 32*1024)
 		for {
-			n, err := session.Shell().Output().Read(buf)
+			n, err := session.Output().Read(buf)
 			if n > 0 {
 				writeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				werr := conn.Write(writeCtx, websocket.MessageBinary, buf[:n])
@@ -86,7 +105,7 @@ func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	// What is typed goes to the shell; a text message resizes it.
+	// What is typed goes to the session; a text message resizes a terminal.
 	go func() {
 		defer stop()
 		for {
@@ -97,11 +116,11 @@ func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 			if kind == websocket.MessageText {
 				var size struct{ Cols, Rows int }
 				if json.Unmarshal(data, &size) == nil && size.Cols > 0 && size.Rows > 0 {
-					_ = session.Shell().Resize(min(size.Cols, 500), min(size.Rows, 200))
+					_ = session.Resize(min(size.Cols, 500), min(size.Rows, 200))
 				}
 				continue
 			}
-			if _, err := session.Shell().Input().Write(data); err != nil {
+			if _, err := session.Input().Write(data); err != nil {
 				return
 			}
 		}
@@ -112,10 +131,10 @@ func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-ctx.Done():
-			_ = conn.Close(websocket.StatusNormalClosure, "the terminal closed")
+			_ = conn.Close(websocket.StatusNormalClosure, "the "+kind+" closed")
 			return
 		case <-session.Closed():
-			_ = conn.Close(websocket.StatusNormalClosure, "the terminal closed")
+			_ = conn.Close(websocket.StatusNormalClosure, "the "+kind+" closed")
 			return
 		case <-check.C:
 			if lasts, err := s.Access.SessionLasts(ctx, token); err != nil || !lasts {
@@ -147,14 +166,41 @@ func (s *Server) PreviewTerminalGrant(ctx context.Context, req PreviewTerminalGr
 // CheckTerminal says whether the signed-in person may open a terminal on a
 // machine now, needs a grant first, or may not, and why.
 func (s *Server) CheckTerminal(ctx context.Context, req CheckTerminalRequestObject) (CheckTerminalResponseObject, error) {
-	_, _, err := s.Terminal.Allowed(ctx, session(ctx).PersonID, req.Machine)
+	check, err := checkOf(s.Terminal.Allowed(ctx, session(ctx).PersonID, req.Machine))
+	if err != nil {
+		return nil, err
+	}
+	return CheckTerminal200JSONResponse(check), nil
+}
+
+// CheckConsole says whether the signed-in person may open a machine's
+// console now, needs a grant first, or may not, and why.
+func (s *Server) CheckConsole(ctx context.Context, req CheckConsoleRequestObject) (CheckConsoleResponseObject, error) {
+	check, err := checkOf(s.Terminal.AllowedConsole(ctx, session(ctx).PersonID, req.Machine))
+	if err != nil {
+		return nil, err
+	}
+	return CheckConsole200JSONResponse(check), nil
+}
+
+func checkOf(_ access.Person, _ int64, err error) (TerminalCheck, error) {
 	switch {
 	case err == nil:
-		return CheckTerminal200JSONResponse{State: Allowed, Reason: ""}, nil
+		return TerminalCheck{State: Allowed, Reason: ""}, nil
 	case errors.Is(err, terminal.ErrNeedsGrant):
-		return CheckTerminal200JSONResponse{State: NeedsGrant, Reason: err.Error()}, nil
+		return TerminalCheck{State: NeedsGrant, Reason: err.Error()}, nil
 	case errors.Is(err, terminal.ErrNotAllowed):
-		return CheckTerminal200JSONResponse{State: NotAllowed, Reason: err.Error()}, nil
+		return TerminalCheck{State: NotAllowed, Reason: err.Error()}, nil
 	}
-	return nil, fail(http.StatusNotFound, err)
+	return TerminalCheck{}, fail(http.StatusNotFound, err)
+}
+
+// PreviewConsoleGrant previews a grant to open the console of a machine
+// where every change needs approval, once.
+func (s *Server) PreviewConsoleGrant(ctx context.Context, req PreviewConsoleGrantRequestObject) (PreviewConsoleGrantResponseObject, error) {
+	p, err := s.preview(ctx, terminal.GrantKind, terminal.GrantParameters{Person: session(ctx).PersonID, Machine: req.Machine, Kind: terminal.Console})
+	if err != nil {
+		return nil, err
+	}
+	return PreviewConsoleGrant201JSONResponse{p}, nil
 }

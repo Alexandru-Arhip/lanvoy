@@ -94,7 +94,7 @@ func typeIn(t *testing.T, s *Session, script, done string) string {
 	go func() {
 		buf := make([]byte, 4096)
 		for {
-			n, err := s.Shell().Output().Read(buf)
+			n, err := s.Output().Read(buf)
 			mu.Lock()
 			out.Write(buf[:n])
 			mu.Unlock()
@@ -109,7 +109,7 @@ func typeIn(t *testing.T, s *Session, script, done string) string {
 		defer mu.Unlock()
 		return out.String()
 	}
-	if _, err := s.Shell().Input().Write([]byte(script + "\n")); err != nil {
+	if _, err := s.Input().Write([]byte(script + "\n")); err != nil {
 		t.Fatalf("type: %v", err)
 	}
 	for deadline := time.Now().Add(30 * time.Second); strings.Count(shown(), done) < 2; time.Sleep(100 * time.Millisecond) {
@@ -117,7 +117,7 @@ func typeIn(t *testing.T, s *Session, script, done string) string {
 			t.Fatalf("the terminal did not show %q; it showed:\n%s", done, shown())
 		}
 	}
-	if _, err := s.Shell().Input().Write([]byte("exit\n")); err != nil {
+	if _, err := s.Input().Write([]byte("exit\n")); err != nil {
 		t.Fatalf("type exit: %v", err)
 	}
 	select {

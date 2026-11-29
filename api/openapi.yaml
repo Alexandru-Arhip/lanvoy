@@ -330,6 +330,65 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/console:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      operationId: console
+      tags: [websocket]
+      summary: The machine's text console, as a WebSocket
+      description: |
+        Upgrades to a WebSocket carrying the machine's serial console,
+        through serial-over-LAN on its management interface, signed in with
+        Lanvoy's own account there: binary messages carry what is typed and
+        what the console shows; a serial console has no size, so a text
+        message resizes nothing. It opens on a machine one's whole or guests
+        scope covers, observed or not, whose interface answers and offers
+        serial-over-LAN, one console per machine; on a machine where every
+        change needs approval, it spends an approved console grant. From the
+        same origin only.
+      responses:
+        "101":
+          description: Switching to the WebSocket.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: The machine needs a grant first.
+  /machines/{machine}/console/check:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      operationId: checkConsole
+      summary: Whether one may open the machine's console now
+      description: A browser's WebSocket cannot read why an upgrade was refused; the page asks here first.
+      responses:
+        "200":
+          description: Whether the console opens, needs a grant first, or may not open, and why.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TerminalCheck"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /machines/{machine}/console/grant:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewConsoleGrant
+      summary: Preview a grant to open the console of a machine where every change needs approval, once
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /machines/{machine}/time-zone:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -2924,6 +2983,19 @@ components:
         hardwareError:
           description: Why the last full read failed, if it did.
           type: string
+        console:
+          $ref: "#/components/schemas/ConsoleAccess"
+    ConsoleAccess:
+      type: object
+      description: What the last full read found of the machine's text console; absent until read.
+      required: [address, note]
+      properties:
+        address:
+          description: Where the machine's serial-over-LAN answers; empty when the console is not offered.
+          type: string
+        note:
+          description: Why the console is not offered; empty when it is.
+          type: string
     Hardware:
       type: object
       required: [manufacturer, model, processors, memoryGiB, memory, disks, networkCards, firmware, sensors]
@@ -3444,7 +3516,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, plan edit]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, plan edit]
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.

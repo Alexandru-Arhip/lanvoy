@@ -9,17 +9,19 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 )
 
-// The changes on terminals: a grant to open one on a machine that asks
-// approval for every change, and its withdrawal, which undoes it.
+// The changes on terminals and consoles: a grant to open one on a machine
+// that asks approval for every change, and its withdrawal, which undoes it.
 const (
 	GrantKind    = "grant-terminal"
 	WithdrawKind = "withdraw-terminal-grant"
 )
 
-// GrantParameters let a person open one terminal on a machine.
+// GrantParameters let a person open one terminal on a machine, or its
+// console: Kind says which, a terminal when empty.
 type GrantParameters struct {
-	Person  int64 `json:"person"`
-	Machine int64 `json:"machine"`
+	Person  int64  `json:"person"`
+	Machine int64  `json:"machine"`
+	Kind    string `json:"kind,omitempty"`
 }
 
 // WithdrawParameters withdraw the grant a change made.
@@ -40,6 +42,13 @@ func (s *Service) grantAction(raw json.RawMessage) (changes.Action, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
+	switch p.Kind {
+	case "":
+		p.Kind = Terminal
+	case Terminal, Console:
+	default:
+		return nil, fmt.Errorf("a grant opens a terminal or a console, not %q", p.Kind)
+	}
 	return &grant{s: s, p: p}, nil
 }
 
@@ -50,14 +59,14 @@ type grant struct {
 
 func (a *grant) Targets() []string { return []string{machineTarget(a.p.Machine)} }
 
-// Access: a terminal is no change to accounts or scopes.
+// Access: a terminal or a console is no change to accounts or scopes.
 func (a *grant) Access() bool { return false }
 
 func (a *grant) Steps(ctx context.Context) ([]changes.Step, error) {
-	_, _, err := a.s.Allowed(ctx, a.p.Person, a.p.Machine)
+	_, _, err := a.s.allowed(ctx, a.p.Kind, a.p.Person, a.p.Machine)
 	switch {
 	case err == nil:
-		return nil, errors.New("a terminal opens there without a grant")
+		return nil, fmt.Errorf("a %s opens there without a grant", a.p.Kind)
 	case !errors.Is(err, ErrNeedsGrant):
 		return nil, err
 	}
@@ -84,7 +93,11 @@ type grantStep struct {
 }
 
 func (s *grantStep) Name() string {
-	return fmt.Sprintf("Let %s open one terminal on %s within %d minutes", s.name, s.hostName, int(GrantLifetime.Minutes()))
+	what := "one terminal on " + s.hostName
+	if s.a.p.Kind == Console {
+		what = s.hostName + "'s console once"
+	}
+	return fmt.Sprintf("Let %s open %s within %d minutes", s.name, what, int(GrantLifetime.Minutes()))
 }
 
 // Effects: withdrawing an unused grant undoes it.
@@ -106,8 +119,8 @@ func (s *grantStep) Do(ctx context.Context) error {
 		return errors.New("a grant is made by a change")
 	}
 	_, err := s.a.s.db.Exec(ctx, `
-		INSERT INTO live.terminal_grants (change_id, person_id, machine_id, expires_at) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (change_id) DO NOTHING`, id, s.a.p.Person, s.a.p.Machine, s.a.s.now().Add(GrantLifetime))
+		INSERT INTO live.terminal_grants (change_id, person_id, machine_id, expires_at, kind) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (change_id) DO NOTHING`, id, s.a.p.Person, s.a.p.Machine, s.a.s.now().Add(GrantLifetime), s.a.p.Kind)
 	return err
 }
 

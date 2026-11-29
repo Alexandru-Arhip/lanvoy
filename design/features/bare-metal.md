@@ -60,7 +60,12 @@ Installing erases the chosen disk, so it counts as destroying data and needs app
 
 ## Console
 
-The console in the first version is the text console, through serial-over-LAN, which both Redfish and IPMI offer. A graphical console differs by vendor; until Lanvoy offers one, engineers use the vendor's own interface with the company's own credentials.
+The console in the first version is the text console: the machine's serial port, through IPMI's serial-over-LAN, in the browser beside the terminal. A graphical console differs by vendor; until Lanvoy offers one, engineers use the vendor's own interface with the company's own credentials.
+
+- Lanvoy opens serial-over-LAN with its own account, signed and encrypted like every IPMI session: on a machine's IPMI interface, or for a machine connected over Redfish at the same host, on the IPMI port the interface names, since most interfaces share their accounts between the two protocols. Redfish carries no console of its own; it says how the console is reached. The interface's own SSH console, which each vendor reaches with a command of its own, is not used.
+- Each full read finds whether the console is offered: serial-over-LAN on over IPMI; over Redfish, a serial console reached over IPMI, with IPMI over the network on. A machine without it is not offered the console, and its page says why. Lanvoy never switches serial-over-LAN on; where the interface does not let Lanvoy's own account use it, Lanvoy lets it, and changes nothing else.
+- Who may open a console, and what the history keeps of it, follows the terminal's rules in the [security concept](../concepts/security.md#terminal-sessions); it opens on any machine whose interface answers, an observed one too, and needs no account of the engineer's there.
+- Serial-over-LAN carries one session at a time. A console someone holds is refused, with who holds it in Lanvoy, or that someone outside Lanvoy does; a holder that went away frees it within the minute an interface keeps an idle session. Lanvoy keeps the session alive while the console is open.
 
 ## Wipe
 
@@ -90,7 +95,7 @@ IPMI keeps no health of the whole system, so each round over IPMI reads every se
 - The management interface's address, and an account on it that Lanvoy uses once to create its own; the given credentials are then forgotten.
 - For installing over Redfish: virtual media, and a path from the management interface to the Lanvoy machine to fetch the image.
 - For installing from a USB stick: someone at the machine once. The stick carries the address chosen for the installation, so it needs no DHCP.
-- For the console: serial-over-LAN switched on. Systems Lanvoy installs send their console to it.
+- For the console: serial-over-LAN switched on, and on an interface connected over Redfish, IPMI over the network as well, which some vendors ship switched off. Systems Lanvoy installs send their console to it.
 
 ## Failures
 
