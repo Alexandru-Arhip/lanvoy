@@ -17,7 +17,10 @@ import (
 
 // Facts is what Lanvoy reads from a machine's operating system.
 type Facts struct {
-	SystemUUID   string
+	SystemUUID string
+	// SerialNumber is the system's, as its firmware gives it; empty where
+	// it gives none.
+	SerialNumber string
 	HostName     string
 	Distribution string
 	Version      string
@@ -198,12 +201,16 @@ func productsText(list []Product) string {
 	return strings.Join(parts, ", ")
 }
 
-// readScript prints one fact per line. The system UUID needs root, so an
-// account other than root reads it through sudo.
+// readScript prints one fact per line. The system UUID and serial number
+// need root, so an account other than root reads them through sudo.
 const readScript = `uuid_file=/sys/class/dmi/id/product_uuid
-if [ "$(id -u)" -eq 0 ]; then uuid=$(cat "$uuid_file"); else uuid=$(sudo -n cat "$uuid_file"); fi
+serial_file=/sys/class/dmi/id/product_serial
+if [ "$(id -u)" -eq 0 ]; then as_root=; else as_root="sudo -n"; fi
+uuid=$($as_root cat "$uuid_file")
+serial=$($as_root cat "$serial_file" 2>/dev/null || true)
 . /etc/os-release
 printf 'system_uuid=%s\n' "$uuid"
+printf 'serial_number=%s\n' "$serial"
 printf 'host_name=%s\n' "$(hostname)"
 printf 'distribution=%s\n' "$ID"
 printf 'version=%s\n' "${VERSION_ID:-}"
@@ -285,6 +292,7 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 
 	f := Facts{
 		SystemUUID:   strings.ToLower(values["system_uuid"]),
+		SerialNumber: values["serial_number"],
 		HostName:     values["host_name"],
 		Distribution: values["distribution"],
 		Version:      values["version"],

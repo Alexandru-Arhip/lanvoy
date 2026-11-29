@@ -95,10 +95,13 @@ func (c *connect) Access() bool {
 	return true
 }
 
-// sight is what connecting finds at the address.
+// sight is what connecting finds at the address, and the machine Lanvoy
+// knows through its management interface alone that it is, if any.
 type sight struct {
 	facts   Facts
 	hostKey ssh.PublicKey
+	joins   *Machine
+	match   identityMatch
 }
 
 func (c *connect) Steps(ctx context.Context) ([]changes.Step, error) {
@@ -115,9 +118,16 @@ func (c *connect) Steps(ctx context.Context) ([]changes.Step, error) {
 		if err := c.s.db.QueryRow(ctx, "SELECT name FROM accounts.people WHERE id = $1", c.p.RequestedBy).Scan(&name); err != nil {
 			return nil, fmt.Errorf("find who asks: %w", err)
 		}
-		steps = append(steps, &scopeStep{c: c, seen: seen, name: name})
+		steps = append(steps, &scopeStep{s: c.s, person: c.p.RequestedBy, name: name, machine: seen.facts.HostName,
+			find: func(ctx context.Context) (int64, error) {
+				m, err := c.s.machineByUUID(ctx, seen.facts.SystemUUID)
+				if errors.Is(err, ErrNoMachine) {
+					return 0, nil
+				}
+				return m.ID, err
+			}})
 	}
-	return append(steps, &forgetStep{c: c}), nil
+	return append(steps, &forgetStep{s: c.s, handle: c.p.Credentials, what: "the machine"}), nil
 }
 
 // look signs in with the given credentials and reads the machine. Once they
@@ -148,19 +158,32 @@ func (c *connect) look(ctx context.Context) (sight, error) {
 	if err != nil {
 		return sight{}, err
 	}
-	return sight{facts: facts, hostKey: m.HostKey()}, nil
+	seen := sight{facts: facts, hostKey: m.HostKey()}
+	joins, match, found, err := c.s.matchMachine(ctx, facts.SystemUUID, facts.SerialNumber, true)
+	if err != nil {
+		return sight{}, err
+	}
+	if found {
+		seen.joins, seen.match = &joins, match
+	}
+	return seen, nil
 }
 
 // recordStep records the machine, with a key of Lanvoy's own for it and the
-// host key it showed.
+// host key it showed. A machine Lanvoy knows through its management
+// interface alone gains its operating system.
 type recordStep struct {
 	c    *connect
 	seen sight
 }
 
 func (s *recordStep) Name() string {
-	return fmt.Sprintf("Record the machine %s (%s) at %s, host key %s",
+	name := fmt.Sprintf("Record the machine %s (%s) at %s, host key %s",
 		s.seen.facts.HostName, s.seen.facts.SystemUUID, s.c.p.Address, sshconn.Fingerprint(s.seen.hostKey))
+	if s.seen.joins != nil {
+		name += fmt.Sprintf(", as %s, which Lanvoy knows through its management interface: its %s matches", s.seen.joins.HostName, s.seen.match)
+	}
+	return name
 }
 
 func (s *recordStep) Effects() changes.Effects {
@@ -168,11 +191,11 @@ func (s *recordStep) Effects() changes.Effects {
 }
 
 func (s *recordStep) Done(ctx context.Context) (bool, error) {
-	_, err := s.c.s.machineByUUID(ctx, s.seen.facts.SystemUUID)
+	m, err := s.c.s.machineByUUID(ctx, s.seen.facts.SystemUUID)
 	if errors.Is(err, ErrNoMachine) {
 		return false, nil
 	}
-	return err == nil, err
+	return err == nil && m.OSReached, err
 }
 
 func (s *recordStep) Do(ctx context.Context) error {
@@ -189,13 +212,33 @@ func (s *recordStep) Do(ctx context.Context) error {
 	if id, ok := changes.ChangeID(ctx); ok {
 		connectedBy = &id
 	}
+	serial := ""
+	if usableSerial(f.SerialNumber) {
+		serial = f.SerialNumber
+	}
 	return pgx.BeginFunc(ctx, s.c.s.db, func(tx pgx.Tx) error {
 		var id int64
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO live.machines (system_uuid, address, state, connected_at, read_at, connected_by,
+		if s.seen.joins != nil {
+			// The machine keeps when Lanvoy first knew it; its system UUID
+			// becomes the one its operating system reads, which every read
+			// compares.
+			id = s.seen.joins.ID
+			if _, err := tx.Exec(ctx, `
+				UPDATE live.machines
+				SET system_uuid = $2, serial_number = CASE WHEN $3 <> '' THEN $3 ELSE serial_number END, address = $4, read_at = $5,
+				    host_name = $6, distribution = $7, version = $8, kernel = $9, started_at = $10, time_zone = $11, boot_id = $12,
+				    products = $13, local_users = $14, settings = $15, packages = $16, network = $17,
+				    reachable = true, missed_reads = 0, read_error = ''
+				WHERE id = $1`,
+				id, f.SystemUUID, serial, s.c.p.Address, now,
+				f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone, f.BootID, f.Products, f.Users, f.Settings, f.Packages, f.Network); err != nil {
+				return err
+			}
+		} else if err := tx.QueryRow(ctx, `
+			INSERT INTO live.machines (system_uuid, serial_number, address, state, connected_at, read_at, connected_by,
 			                           host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, network)
-			VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
-			f.SystemUUID, s.c.p.Address, Observed, now, connectedBy,
+			VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
+			f.SystemUUID, serial, s.c.p.Address, Observed, now, connectedBy,
 			f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone, f.BootID, f.Products, f.Users, f.Settings, f.Packages, f.Network).Scan(&id); err != nil {
 			return err
 		}
@@ -287,15 +330,18 @@ func (s *accountStep) Check(ctx context.Context) error {
 	return nil
 }
 
-// scopeStep gives the person who asked the whole scope on the machine.
+// scopeStep gives the person who asked the whole scope on the machine a
+// connection recorded, which find returns, or zero before it is recorded.
 type scopeStep struct {
-	c    *connect
-	seen sight
-	name string
+	s       *Service
+	person  int64
+	name    string
+	machine string
+	find    func(context.Context) (int64, error)
 }
 
 func (s *scopeStep) Name() string {
-	return fmt.Sprintf("Give %s, who asked, the whole scope on %s", s.name, s.seen.facts.HostName)
+	return fmt.Sprintf("Give %s, who asked, the whole scope on %s", s.name, s.machine)
 }
 
 func (s *scopeStep) Effects() changes.Effects {
@@ -303,38 +349,51 @@ func (s *scopeStep) Effects() changes.Effects {
 }
 
 func (s *scopeStep) Done(ctx context.Context) (bool, error) {
+	id, err := s.find(ctx)
+	if err != nil || id == 0 {
+		return false, err
+	}
 	var given bool
-	err := s.c.s.db.QueryRow(ctx, `
-		SELECT EXISTS (SELECT FROM accounts.scopes sc JOIN live.machines m ON m.id = sc.machine_id
-		               WHERE m.system_uuid = $1 AND sc.person_id = $2 AND sc.level = 'whole')`,
-		s.seen.facts.SystemUUID, s.c.p.RequestedBy).Scan(&given)
+	err = s.s.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM accounts.scopes WHERE machine_id = $1 AND person_id = $2 AND level = 'whole')`,
+		id, s.person).Scan(&given)
 	return given, err
 }
 
 func (s *scopeStep) Do(ctx context.Context) error {
-	_, err := s.c.s.db.Exec(ctx, `
+	id, err := s.find(ctx)
+	if err != nil {
+		return err
+	}
+	if id == 0 {
+		return fmt.Errorf("%s is not recorded", s.machine)
+	}
+	_, err = s.s.db.Exec(ctx, `
 		INSERT INTO accounts.scopes (person_id, machine_id, level, given_at)
-		SELECT $2, id, 'whole', $3 FROM live.machines WHERE system_uuid = $1
+		VALUES ($2, $1, 'whole', $3)
 		ON CONFLICT (person_id, machine_id) DO UPDATE SET level = 'whole', given_at = EXCLUDED.given_at`,
-		s.seen.facts.SystemUUID, s.c.p.RequestedBy, s.c.s.now())
+		id, s.person, s.s.now())
 	return err
 }
 
 func (s *scopeStep) Check(ctx context.Context) error {
 	done, err := s.Done(ctx)
 	if err == nil && !done {
-		err = fmt.Errorf("%s holds no whole scope on %s", s.name, s.seen.facts.HostName)
+		err = fmt.Errorf("%s holds no whole scope on %s", s.name, s.machine)
 	}
 	return err
 }
 
 // forgetStep deletes the given credentials, once Lanvoy's own account works.
 type forgetStep struct {
-	c *connect
+	s      *Service
+	handle string
+	// what the credentials were given to connect.
+	what string
 }
 
 func (s *forgetStep) Name() string {
-	return "Forget the credentials given to connect the machine"
+	return "Forget the credentials given to connect " + s.what
 }
 
 // Effects: forgotten credentials cannot be brought back.
@@ -344,13 +403,13 @@ func (s *forgetStep) Effects() changes.Effects {
 
 func (s *forgetStep) Done(ctx context.Context) (bool, error) {
 	var kept bool
-	err := s.c.s.db.QueryRow(ctx,
-		"SELECT EXISTS (SELECT FROM engine.given_credentials WHERE handle = $1)", s.c.p.Credentials).Scan(&kept)
+	err := s.s.db.QueryRow(ctx,
+		"SELECT EXISTS (SELECT FROM engine.given_credentials WHERE handle = $1)", s.handle).Scan(&kept)
 	return !kept, err
 }
 
 func (s *forgetStep) Do(ctx context.Context) error {
-	return s.c.s.forget(ctx, s.c.p.Credentials)
+	return s.s.forget(ctx, s.handle)
 }
 
 func (s *forgetStep) Check(ctx context.Context) error {

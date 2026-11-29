@@ -378,6 +378,8 @@ describe("a machine", () => {
         body: {
           id: 3,
           systemUuid: "8d81009b-2d94-4d01-bfd9-f92ebd3808c6",
+          serialNumber: "",
+          osReached: true,
           address: "192.168.150.14",
           state: "adopted",
           connectedAt: "2026-11-26T10:00:00Z",
@@ -403,6 +405,181 @@ describe("a machine", () => {
     expect((await screen.findByTestId("system")).textContent).toBe(
       "debian 13 · Proxmox VE 9.0.11 · Proxmox Backup Server 4.0.15, kernel 6.14.11-4-pve",
     );
+  });
+
+  const metal = {
+    id: 5,
+    systemUuid: "4c4c4544-0042-3510-8051-b4c04f4e3132",
+    serialNumber: "B51QN12",
+    osReached: false,
+    address: "",
+    state: "observed",
+    connectedAt: "2026-11-28T10:00:00Z",
+    hostName: "B51QN12",
+    distribution: "",
+    version: "",
+    kernel: "",
+    timeZone: "",
+    products: [],
+    approvalForEveryChange: false,
+    localUsers: [],
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+    managementInterface: {
+      protocol: "redfish",
+      address: "10.0.10.21",
+      certificate: "AB:CD",
+      uuid: "4c4c4544-0042-3510-8051-b4c04f4e3132",
+      serialNumber: "B51QN12",
+      connectedAt: "2026-11-28T10:00:00Z",
+      readAt: "2026-11-28T10:05:00Z",
+      power: "Off",
+      health: "Warning",
+      reachable: true,
+      missedReads: 0,
+      readError: "",
+      hardwareReadAt: "2026-11-28T10:01:00Z",
+      hardwareError: "",
+      hardware: {
+        manufacturer: "Dell Inc.",
+        model: "PowerEdge R650",
+        processors: [
+          {
+            name: "CPU.Socket.1",
+            model: "Intel Xeon Gold 6338",
+            cores: 32,
+            threads: 64,
+            health: "OK",
+          },
+        ],
+        memoryGiB: 64,
+        memory: [],
+        disks: [
+          {
+            name: "Disk 0",
+            model: "MZ7L3480",
+            serialNumber: "S6KMNA0",
+            capacityBytes: 480103981056,
+            media: "SSD",
+            health: "Warning",
+          },
+        ],
+        networkCards: [],
+        firmware: [
+          { name: "BIOS", version: "1.10.2" },
+          { name: "iDRAC", version: "7.00.30.00" },
+        ],
+        sensors: [
+          {
+            kind: "fan",
+            name: "Fan 1",
+            reading: "8400 RPM",
+            health: "OK",
+          },
+        ],
+      },
+    },
+  };
+
+  test("one known through its management interface shows its power and hardware, and no system", async () => {
+    renderApp("/machines/5", [
+      session,
+      { method: "GET", path: "/machines/5", status: 200, body: metal },
+      { method: "GET", path: "/history", status: 200, body: [] },
+    ]);
+    expect((await screen.findByTestId("power")).textContent).toBe("off");
+    expect(screen.getByTestId("health").textContent).toBe("Warning");
+    expect(screen.getByTestId("model").textContent).toBe(
+      "Dell Inc. PowerEdge R650",
+    );
+    expect(screen.getByTestId("disks").textContent).toBe(
+      "Disk 0 (MZ7L3480), 480 GB, warning",
+    );
+    expect(screen.getByTestId("firmware").textContent).toBe(
+      "BIOS 1.10.2iDRAC 7.00.30.00",
+    );
+    expect(
+      screen.getByText(/knows this machine through its management interface/),
+    ).toBeDefined();
+    expect(screen.queryByTestId("system")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Preview adopting" }),
+    ).toBeNull();
+  });
+
+  test("powering it on is previewed as a change", async () => {
+    const requests = renderApp("/machines/5", [
+      session,
+      { method: "GET", path: "/machines/5", status: 200, body: metal },
+      { method: "GET", path: "/history", status: 200, body: [] },
+      { method: "POST", path: "/power-on", status: 201, body: { change: 9 } },
+      { method: "GET", path: "/changes/9", status: 200, body: report },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Preview powering on" }),
+    );
+    await waitFor(() => {
+      expect(requests).toContainEqual({
+        method: "POST",
+        path: "/api/v1/power-on",
+        body: { machines: [5] },
+      });
+    });
+  });
+
+  test("the list says it answers through its management interface", async () => {
+    renderApp("/", [
+      session,
+      { method: "GET", path: "/machines", status: 200, body: [metal] },
+    ]);
+    const row = await screen.findByTestId("machine-5");
+    expect(row.textContent).toContain("through its management interface");
+    expect(row.textContent).toContain("no operating system reached yet");
+    expect(row.textContent).toContain("off");
+  });
+
+  test("connecting a management interface keeps the credentials apart", async () => {
+    const requests = renderApp("/connect-interface", [
+      session,
+      {
+        method: "POST",
+        path: "/credentials",
+        status: 201,
+        body: { handle: "h-1" },
+      },
+      {
+        method: "POST",
+        path: "/machines/connect-interface",
+        status: 201,
+        body: { change: 9 },
+      },
+      { method: "GET", path: "/changes/9", status: 200, body: report },
+    ]);
+    fireEvent.change(await screen.findByLabelText(/Interface address/), {
+      target: { value: "10.0.10.21" },
+    });
+    fireEvent.change(screen.getByLabelText("User name on the interface"), {
+      target: { value: "root" },
+    });
+    fireEvent.change(screen.getByLabelText("Password on the interface"), {
+      target: { value: "calvin" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview connecting the interface" }),
+    );
+    await waitFor(() => {
+      expect(requests).toContainEqual({
+        method: "POST",
+        path: "/api/v1/machines/connect-interface",
+        body: { address: "10.0.10.21", credentials: "h-1" },
+      });
+    });
+    expect(requests).toContainEqual({
+      method: "POST",
+      path: "/api/v1/credentials",
+      body: { username: "root", password: "calvin" },
+    });
   });
 });
 
@@ -606,6 +783,8 @@ describe("scopes", () => {
         body: {
           id: 3,
           systemUuid: "8d81009b-2d94-4d01-bfd9-f92ebd3808c6",
+          serialNumber: "",
+          osReached: true,
           address: "192.168.150.11",
           state: "adopted",
           connectedAt: "2026-11-26T10:00:00Z",
@@ -1301,6 +1480,7 @@ describe("the address plan", () => {
           id: 3,
           hostName: "lab-1",
           state: "adopted",
+          osReached: true,
           products: [],
           localUsers: [],
         },
@@ -1405,6 +1585,8 @@ describe("machine networks", () => {
   const machine = {
     id: 3,
     systemUuid: "8d81009b-2d94-4d01-bfd9-f92ebd3808c6",
+    serialNumber: "",
+    osReached: true,
     address: "192.168.150.11",
     state: "adopted",
     connectedAt: "2026-11-26T10:00:00Z",

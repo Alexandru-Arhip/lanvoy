@@ -5,9 +5,12 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { code, step } from "./totp";
 
-// The lab's machine and the credentials make lab-up gave it.
+// The lab's machine and the credentials make lab-up gave it, and the blank
+// machine's management interface with the password lab-up gave it.
 const lab1 = "192.168.150.11";
 const labKey = "../.dev/lab_ed25519";
+const labMetalInterface = "192.168.150.1:8016";
+const labInterfacePassword = "../.dev/lab_bmc_password";
 const secret = process.env.LANVOY_E2E_SECRET ?? "";
 let lastStep = Number(process.env.LANVOY_E2E_LAST_STEP ?? "0");
 
@@ -398,6 +401,69 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await page.getByLabel(/HTTPS proxy/).fill("");
   await page.getByRole("button", { name: "Preview setting the proxy" }).click();
   await startAndSucceed(page);
+
+  // lab-metal's management interface: an access change, approved, after
+  // which the given credentials are forgotten. Its page shows the power, the
+  // hardware, the firmware and the identity, and Lanvoy powers it on, then
+  // forces it off.
+  await page
+    .getByRole("link", { name: "Connect a management interface" })
+    .click();
+  await page.getByLabel(/Interface address/).fill(labMetalInterface);
+  await page.getByLabel("User name on the interface").fill("admin");
+  await page
+    .getByLabel("Password on the interface")
+    .fill(readFileSync(labInterfacePassword, "utf8").trim());
+  await page
+    .getByRole("button", { name: "Preview connecting the interface" })
+    .click();
+  await expect(
+    page.getByText(
+      /known through the Redfish interface at 192\.168\.150\.1:8016/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await approveOwn(page);
+  await startAndSucceed(page);
+  const metalSerial = execFileSync("virsh", [
+    "--connect",
+    "qemu:///system",
+    "domuuid",
+    "lanvoy-lab-metal",
+  ])
+    .toString()
+    .trim()
+    .replaceAll("-", "")
+    .toUpperCase();
+  const toMetal = async () => {
+    await page.getByRole("link", { name: "Machines" }).click();
+    await page.getByRole("link", { name: metalSerial }).click();
+  };
+  await toMetal();
+  const power = page.getByTestId("power");
+  await expect(power).toHaveText("off", { timeout: 60_000 });
+  await expect(page.getByTestId("model")).toHaveText("Sushy Emulator", {
+    timeout: 60_000,
+  });
+  await expect(page.getByTestId("serial-number")).toHaveText(metalSerial);
+  await expect(page.getByTestId("disks")).toHaveText(
+    "lanvoy-lab-metal.qcow2, 21 GB",
+  );
+  await expect(page.getByTestId("firmware")).toContainText("BIOS 1.0.0");
+  await page.getByRole("button", { name: "Preview powering on" }).click();
+  await expect(page.getByText("This change needs no approval.")).toBeVisible({
+    timeout: 30_000,
+  });
+  await startAndSucceed(page);
+  await toMetal();
+  await expect(power).toHaveText("on");
+  await page.getByRole("button", { name: "Preview forcing off" }).click();
+  await expect(page.getByText(/unsaved data may be lost/)).toBeVisible({
+    timeout: 30_000,
+  });
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await toMetal();
+  await expect(power).toHaveText("off");
 
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.

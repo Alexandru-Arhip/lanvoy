@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Creates and destroys the lab in libvirt, the same way every time: two Debian
 # machines and an Ubuntu one, made from the official cloud images; a Proxmox
-# machine, made from a disk built once; and one that runs the Lanvoy machine
-# image. See CONTRIBUTING.md.
+# machine, made from a disk built once; a blank one; and one that runs the
+# Lanvoy machine image. sushy-tools, in containers on the lab's computer,
+# plays the management interfaces of the blank machine and of lab-1. See
+# CONTRIBUTING.md.
 #
 #   lab.sh up          create the Debian, Ubuntu and Proxmox machines, and wait
-#                      until they answer; builds the Proxmox disk if missing
+#                      until they answer; builds the Proxmox disk if missing;
+#                      create the blank machine, powered off, and start the
+#                      management interfaces
 #   lab.sh pve-base    build the Proxmox disk again, from today's packages
 #   lab.sh image-up    create the image's machine from bin/image/lanvoy.qcow2,
 #                      without starting it; its test starts it
@@ -55,6 +59,18 @@ PVE_MACHINE=lab-pve
 PVE_BASE=lanvoy-pve-base.qcow2
 PVE_VERSIONS=$STATE/pve-base-versions
 
+# lab-metal starts blank: an empty disk, no operating system, powered off.
+# BMC_MACHINES each get a management interface: sushy-tools, built from
+# lab/sushy and tagged with its commit, at port 80 followed by the last
+# number of the machine's address, on the lab network's own address, with one
+# account, admin, whose password is kept in BMC_PASSWORD.
+METAL_MACHINE=lab-metal
+BMC_MACHINES="lab-metal lab-1"
+BMC_IMAGE=lanvoy-lab-sushy:30fd6a9
+BMC_USER="admin"
+BMC_PASSWORD=$STATE/lab_bmc_password
+BMC_TIMEOUT=60 # seconds
+
 say() { printf 'lab: %s\n' "$*"; }
 die() {
 	printf 'lab: %s\n' "$*" >&2
@@ -66,9 +82,10 @@ hosts() {
 	sed -n "s/.*<host mac='\([^']*\)' name='\([^']*\)' ip='\([^']*\)'.*/\2 \1 \3/p" "$LAB/network.xml"
 }
 
-# machines prints the hosts lab.sh up creates: all but the image's.
+# machines prints the hosts lab.sh up creates from a disk image: all but the
+# image's and the blank one.
 machines() {
-	hosts | grep -v -E "^$IMAGE_MACHINE "
+	hosts | grep -v -E "^($IMAGE_MACHINE|$METAL_MACHINE) "
 }
 
 # base names the volume a machine's disk starts from.
@@ -95,12 +112,14 @@ up() {
 	command -v virsh >/dev/null || die "virsh is missing; install libvirt"
 	command -v genisoimage >/dev/null || die "genisoimage is missing; install it"
 	command -v swtpm >/dev/null || die "swtpm is missing; install swtpm and swtpm-tools"
+	command -v docker >/dev/null || die "docker is missing; install it"
+	command -v openssl >/dev/null || die "openssl is missing; install it"
 	local name mac address
 	while read -r name mac address; do
 		if exists dominfo "lanvoy-$name"; then
 			die "lanvoy-$name exists; run make lab-down first"
 		fi
-	done < <(machines)
+	done < <(hosts | grep -v -E "^$IMAGE_MACHINE ")
 
 	ensure_key
 	WORK=$(mktemp -d "$STATE/lab.XXXXXX")
@@ -115,16 +134,89 @@ up() {
 	while read -r name mac address; do
 		create "$name" "$mac" "$(memory "$name")" "$(base "$name")"
 	done < <(machines)
+	create_metal
 	while read -r name mac address; do
 		wait_ready "$name" "$address"
 	done < <(machines)
 	without_subscription
 	proxmox_network
+	bmc_up
 
 	say "ready; sign in with:"
 	while read -r name mac address; do
 		say "  ssh -i $KEY -o UserKnownHostsFile=$KNOWN_HOSTS debian@$address   # $name"
 	done < <(machines)
+	for name in $BMC_MACHINES; do
+		say "  https://$(bmc_address "$name") as $BMC_USER, with the password in $BMC_PASSWORD   # $name's management interface"
+	done
+}
+
+# create_metal creates the blank machine, with an empty disk, and leaves it
+# powered off, as a new server arrives.
+create_metal() {
+	local name mac address domain=lanvoy-$METAL_MACHINE
+	read -r name mac address < <(hosts | grep -E "^$METAL_MACHINE ")
+	virsh -q vol-create-as "$POOL" "$domain.qcow2" "$DISK_SIZE" --format qcow2 >/dev/null
+	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" "$LAB/metal.xml" >"$WORK/metal.xml"
+	virsh -q define "$WORK/metal.xml" >/dev/null
+	say "created $domain, blank and powered off"
+}
+
+# bmc_address prints where a machine's management interface listens.
+bmc_address() {
+	local name mac address
+	read -r name mac address < <(hosts | grep -E "^$1 ")
+	printf '%s:80%s\n' "$GATEWAY" "${address##*.}"
+}
+
+# bmc_up starts the management interface of each of BMC_MACHINES: sushy-tools
+# in a container, which reaches the one machine it shows through libvirt and
+# serves Redfish over HTTPS with a certificate of its own. It runs as the lab's
+# user, in libvirt's group, so it needs no more rights than virsh.
+bmc_up() {
+	if ! docker image inspect "$BMC_IMAGE" >/dev/null 2>&1; then
+		say "building $BMC_IMAGE"
+		docker build -q -t "$BMC_IMAGE" "$LAB/sushy" >/dev/null
+	fi
+	if [[ ! -f $BMC_PASSWORD ]]; then
+		(umask 077 && openssl rand -hex 12 >"$BMC_PASSWORD")
+		say "created the management interfaces' password, $BMC_PASSWORD"
+	fi
+	local machine listen dir hash deadline
+	for machine in $BMC_MACHINES; do
+		bmc_down "$machine"
+		listen=$(bmc_address "$machine")
+		dir=$STATE/bmc/$machine
+		mkdir -p "$dir"
+		openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+			-subj "/CN=$machine management interface" -addext "subjectAltName=IP:$GATEWAY" \
+			-keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
+		hash=$(docker run --rm -i --entrypoint python3 "$BMC_IMAGE" \
+			-c 'import bcrypt, sys; print(bcrypt.hashpw(sys.stdin.read().strip().encode(), bcrypt.gensalt()).decode())' <"$BMC_PASSWORD")
+		printf '%s:%s\n' "$BMC_USER" "$hash" >"$dir/htpasswd"
+		sed -e "s|{{address}}|$GATEWAY|" -e "s|{{port}}|${listen##*:}|" -e "s|{{uuid}}|$(virsh domuuid "lanvoy-$machine")|" \
+			"$LAB/sushy/emulator.conf" >"$dir/emulator.conf"
+		docker run -d --name "lanvoy-lab-bmc-$machine" --network host \
+			--user "$(id -u):$(id -g)" --group-add "$(getent group libvirt | cut -d: -f3)" \
+			-v /var/run/libvirt/libvirt-sock:/var/run/libvirt/libvirt-sock \
+			-v /var/run/libvirt/libvirt-sock-ro:/var/run/libvirt/libvirt-sock-ro -v "$dir:/bmc" \
+			"$BMC_IMAGE" sushy-emulator --config /bmc/emulator.conf >/dev/null
+		deadline=$((SECONDS + BMC_TIMEOUT))
+		until curl -fsk --max-time 3 -o /dev/null "https://$listen/redfish/v1/"; do
+			((SECONDS < deadline)) || die "lanvoy-$machine's management interface did not answer at $listen within $BMC_TIMEOUT seconds; see docker logs lanvoy-lab-bmc-$machine"
+			sleep 1
+		done
+		say "lanvoy-$machine's management interface answers at https://$listen"
+	done
+}
+
+# bmc_down stops a machine's management interface and removes what it kept.
+bmc_down() {
+	if docker container inspect "lanvoy-lab-bmc-$1" >/dev/null 2>&1; then
+		docker rm -f "lanvoy-lab-bmc-$1" >/dev/null
+		say "stopped lanvoy-$1's management interface"
+	fi
+	rm -rf "$STATE/bmc/$1"
 }
 
 # without_subscription disables lab-pve's enterprise repositories, as an
@@ -365,6 +457,11 @@ image_down() {
 
 down() {
 	local name mac address
+	if command -v docker >/dev/null; then
+		for name in $BMC_MACHINES; do
+			bmc_down "$name"
+		done
+	fi
 	while read -r name mac address; do
 		destroy "lanvoy-$name"
 	done < <(hosts)

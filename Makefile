@@ -111,13 +111,13 @@ create-admin: db-up ## Create the first admin in the development database
 	LANVOY_DATABASE_URL='$(DEV_DATABASE_URL)' LANVOY_DEV_KEY_FILE=$(DEV_KEY_FILE) \
 		go run -tags $(TAGS) ./cmd/lanvoy create-admin
 
-lab-up: ## Create the lab machines in libvirt; the first run also builds the Proxmox disk
+lab-up: ## Create the lab machines in libvirt and their management interfaces; the first run also builds the Proxmox disk
 	lab/lab.sh up
 
 lab-pve-base: ## Build again the disk lab-pve is made from, from today's Proxmox packages; run make lab-down first
 	lab/lab.sh pve-base
 
-lab-down: ## Destroy the lab machines; the verified images and the Proxmox disk stay
+lab-down: ## Destroy the lab machines and their management interfaces; the verified images and the Proxmox disk stay
 	lab/lab.sh down
 
 lab-test: db-up repository ## Prove the connector, people's accounts, the package and the repository on the lab machines, one package at a time; run make lab-up first

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
 )
 
 // Observation, as design/architecture.md sets it.
@@ -61,32 +63,41 @@ func (s *Service) workOutLater(ctx context.Context, m Machine) {
 	})
 }
 
-// ObserveOnce reads every connected machine once, at most observers at a
-// time, and records what it found.
+// ObserveOnce reads every connected machine once, through its operating
+// system and through its management interface, at most observers at a time,
+// and records what it found.
 func (s *Service) ObserveOnce(ctx context.Context) error {
-	rows, err := s.db.Query(ctx, "SELECT machine_id FROM live.machine_access ORDER BY machine_id")
-	if err != nil {
-		return fmt.Errorf("list the machines to read: %w", err)
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return fmt.Errorf("list the machines to read: %w", err)
-	}
-
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var errs []error
 	turns := make(chan struct{}, observers)
-	for _, id := range ids {
-		wg.Go(func() {
-			turns <- struct{}{}
-			defer func() { <-turns }()
-			if err := s.observe(ctx, id); err != nil {
-				mu.Lock()
-				errs = append(errs, fmt.Errorf("machine %d: %w", id, err))
-				mu.Unlock()
-			}
-		})
+	for _, reads := range []struct {
+		query   string
+		observe func(context.Context, int64) error
+		what    string
+	}{
+		{"SELECT machine_id FROM live.machine_access ORDER BY machine_id", s.observe, "machine"},
+		{"SELECT machine_id FROM live.machine_interfaces ORDER BY machine_id", s.observeInterface, "management interface of machine"},
+	} {
+		rows, err := s.db.Query(ctx, reads.query)
+		if err != nil {
+			return fmt.Errorf("list the machines to read: %w", err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return fmt.Errorf("list the machines to read: %w", err)
+		}
+		for _, id := range ids {
+			wg.Go(func() {
+				turns <- struct{}{}
+				defer func() { <-turns }()
+				if err := reads.observe(ctx, id); err != nil {
+					mu.Lock()
+					errs = append(errs, fmt.Errorf("%s %d: %w", reads.what, id, err))
+					mu.Unlock()
+				}
+			})
+		}
 	}
 	wg.Wait()
 	if s.round != nil {
@@ -118,6 +129,9 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 	}
 	if catchErr != nil && readErr == nil && !errors.Is(catchErr, errUnreachable) {
 		readErr = catchErr
+	}
+	if readErr != nil && m.Management != nil && m.Management.Reachable && m.Management.State.Power == redfish.PowerOff {
+		readErr = errors.New("its management interface reports the power off")
 	}
 	now := s.now()
 
@@ -181,14 +195,19 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 					}
 				}
 			}
+			serial := ""
+			if usableSerial(facts.SerialNumber) {
+				serial = facts.SerialNumber
+			}
 			if _, err := tx.Exec(ctx, `
 				UPDATE live.machines
 				SET read_at = $2, host_name = $3, distribution = $4, version = $5, kernel = $6,
 				    started_at = $7, time_zone = $8, boot_id = $9, products = $10, local_users = $11, settings = $12, packages = $13, updates = $14, network = $15,
+				    serial_number = CASE WHEN $16 <> '' THEN $16 ELSE serial_number END,
 				    reachable = true, missed_reads = 0, read_error = ''
 				WHERE id = $1`,
 				id, now, facts.HostName, facts.Distribution, facts.Version, facts.Kernel,
-				facts.StartedAt, facts.TimeZone, facts.BootID, facts.Products, facts.Users, facts.Settings, facts.Packages, updates, facts.Network); err != nil {
+				facts.StartedAt, facts.TimeZone, facts.BootID, facts.Products, facts.Users, facts.Settings, facts.Packages, updates, facts.Network, serial); err != nil {
 				return err
 			}
 			if err := s.recordSeen(ctx, tx, m, facts.Network, now); err != nil {

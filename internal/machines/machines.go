@@ -1,10 +1,12 @@
-// Package machines holds the machines Lanvoy manages and the SSH connector's
-// work on them, as design/concepts/model.md and
-// design/features/operating-systems.md describe.
+// Package machines holds the machines Lanvoy manages and the work of the SSH
+// and Redfish connectors on them, as design/concepts/model.md,
+// design/features/operating-systems.md and design/features/bare-metal.md
+// describe. A machine reached both ways is one machine.
 //
-// The connector provides the five parts design/architecture.md lists:
-// identity, the system UUID; observation, what read returns; relations, none
-// for a lone machine; steps; and their effects.
+// Each connector provides the five parts design/architecture.md lists:
+// identity, the system UUID and the serial number; observation, what read
+// returns, and what the management interface reports; relations, none for a
+// lone machine; steps; and their effects.
 package machines
 
 import (
@@ -61,6 +63,10 @@ type Service struct {
 	// answers; tests shorten them.
 	restartTimeout time.Duration
 	restartPoll    time.Duration
+	// How long a machine may take to switch its power, and how often Lanvoy
+	// looks; tests shorten them.
+	powerTimeout time.Duration
+	powerPoll    time.Duration
 	// The network timer, how long Lanvoy waits before reaching the machine
 	// on new settings, how early it confirms them before the timer ends,
 	// how long past the timer it looks whether the machine came back, how
@@ -81,6 +87,10 @@ type Service struct {
 	// holds the machines it is working on.
 	pendingWork sync.WaitGroup
 	pendingBusy sync.Map
+	// hardwareBusy holds the machines whose hardware is being read beside
+	// the reads; hardwareTried, when each was last tried.
+	hardwareBusy  sync.Map
+	hardwareTried sync.Map
 	// flags raises what a machine owes; nil leaves it unflagged.
 	flags *flags.Service
 	// terminalAuthority returns the public key of the authority adopted
@@ -113,6 +123,7 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 		db: db, box: box, dialer: dialer, now: time.Now,
 		readInterval: ReadInterval, readTimeout: ReadTimeout,
 		restartTimeout: restartTimeout, restartPoll: 5 * time.Second,
+		powerTimeout: powerTimeout, powerPoll: 5 * time.Second,
 		releases: catalog.Releases,
 		netTimer: RevertAfter, netSettle: 5 * time.Second, netMargin: 10 * time.Second,
 		netGrace: time.Minute, netPoll: 3 * time.Second, netTry: 15 * time.Second,
@@ -122,10 +133,11 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 // Kinds returns the actions this package provides, for the change engine.
 func (s *Service) Kinds() map[string]changes.Kind {
 	return map[string]changes.Kind{
-		ConnectKind:       s.connectAction,
-		EmergencyKeysKind: s.emergencyKeysAction,
-		AdoptKind:         s.adoptAction,
-		TimeZoneKind:      s.timeZoneAction,
+		ConnectKind:          s.connectAction,
+		ConnectInterfaceKind: s.connectInterfaceAction,
+		EmergencyKeysKind:    s.emergencyKeysAction,
+		AdoptKind:            s.adoptAction,
+		TimeZoneKind:         s.timeZoneAction,
 
 		CreateLocalUserKind: s.createLocalUserAction,
 		LocalUserKeysKind:   s.localUserKeysAction,
@@ -137,6 +149,10 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		PackagesKind:    s.packagesAction,
 		UpdatesKind:     s.updatesAction,
 		RestartKind:     s.restartAction,
+
+		PowerOnKind:  s.powerOnAction,
+		ShutDownKind: s.shutDownAction,
+		ForceOffKind: s.forceOffAction,
 
 		ConfigureNetworkKind: s.configureNetworkAction,
 		RemoveNetworkKind:    s.removeNetworkAction,
@@ -235,8 +251,14 @@ const (
 )
 
 // Machine is a machine as the record holds it. Its facts are the last ones
-// read, at ReadAt; an unreachable machine keeps them, so old data is never
-// shown as current.
+// read from its operating system, at ReadAt; an unreachable machine keeps
+// them, so old data is never shown as current.
+//
+// Lanvoy reaches a machine through its operating system, over SSH, through
+// its management interface, or both, as design/concepts/model.md says. A
+// machine known through its interface alone has no address and no facts
+// beyond its host name, which is the label Lanvoy gives it, and its system
+// UUID and serial number; its ReadAt is zero.
 type Machine struct {
 	ID          int64
 	Address     string
@@ -244,6 +266,11 @@ type Machine struct {
 	ConnectedAt time.Time
 	ReadAt      time.Time
 	Facts
+
+	// OSReached: Lanvoy reaches its operating system over SSH.
+	OSReached bool
+	// Management is its management interface; nil without one.
+	Management *ManagementInterface
 
 	Reachable   bool
 	MissedReads int
@@ -296,23 +323,34 @@ func (s *Service) machineAt(ctx context.Context, address string) (Machine, error
 func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Machine, error) {
 	var m Machine
 	var local []string
+	var readAt, startedAt *time.Time
 	err := s.db.QueryRow(ctx, `
-		SELECT id, system_uuid::text, address, state, connected_at, read_at,
+		SELECT id, system_uuid::text, serial_number, address, state, connected_at, read_at,
 		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, updates, network,
 		       reachable, missed_reads, read_error, approval_for_every_change,
-		       ARRAY(SELECT username FROM live.local_users u WHERE u.machine_id = live.machines.id)
+		       ARRAY(SELECT username FROM live.local_users u WHERE u.machine_id = live.machines.id),
+		       EXISTS (SELECT FROM live.machine_access a WHERE a.machine_id = live.machines.id)
 		FROM live.machines WHERE `+where, arg).Scan(
-		&m.ID, &m.SystemUUID, &m.Address, &m.State, &m.ConnectedAt, &m.ReadAt,
-		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &m.StartedAt, &m.TimeZone, &m.BootID, &m.Products, &m.Users, &m.Settings, &m.Packages, &m.Updates, &m.Network,
-		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange, &local)
+		&m.ID, &m.SystemUUID, &m.SerialNumber, &m.Address, &m.State, &m.ConnectedAt, &readAt,
+		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &startedAt, &m.TimeZone, &m.BootID, &m.Products, &m.Users, &m.Settings, &m.Packages, &m.Updates, &m.Network,
+		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange, &local, &m.OSReached)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Machine{}, ErrNoMachine
 	}
 	if err != nil {
 		return Machine{}, fmt.Errorf("read the machine: %w", err)
 	}
+	if readAt != nil {
+		m.ReadAt = *readAt
+	}
+	if startedAt != nil {
+		m.StartedAt = *startedAt
+	}
 	for i := range m.Users {
 		m.Users[i].Local = slices.Contains(local, m.Users[i].Name)
+	}
+	if m.Management, err = s.machineInterface(ctx, m.ID); err != nil {
+		return Machine{}, err
 	}
 	return m, nil
 }
@@ -369,6 +407,9 @@ func (s *Service) operable(ctx context.Context, id int64, throughOS bool) (Machi
 	m, err := s.Machine(ctx, id)
 	if err != nil {
 		return Machine{}, err
+	}
+	if !m.OSReached {
+		return Machine{}, fmt.Errorf("no operating system on %s is connected yet; connect it over SSH first", m.HostName)
 	}
 	if !m.Reachable {
 		return Machine{}, fmt.Errorf("%s has been unreachable since %s; a change on it waits until it answers",

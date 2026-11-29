@@ -19,6 +19,8 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
+	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
+	"github.com/Alexandru-Arhip/lanvoy/internal/redfish/redfishtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 )
@@ -61,6 +63,36 @@ type pretendMachine struct {
 	netconf      pretendNetconf
 	slow         bool // Reads wait until the reader gives up.
 	reads        int
+	// power is the machine's management interface, whose power decides
+	// whether the machine answers; a start after it was off is a new boot.
+	power  *redfishtest.Interface
+	wasOff bool
+}
+
+// powered ties a pretend machine to its management interface, powered on.
+func (p *pretendMachine) powered(i *redfishtest.Interface) {
+	i.Update(func(s *redfishtest.System) { s.Power = redfish.PowerOn })
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.power = i
+}
+
+// on reports whether the machine has power, and starts it anew after it was
+// off.
+func (p *pretendMachine) on() bool {
+	if p.power == nil {
+		return true
+	}
+	if p.power.System().Power != redfish.PowerOn {
+		p.wasOff = true
+		return false
+	}
+	if p.wasOff {
+		p.wasOff = false
+		p.facts.BootID = newHandle()
+		p.facts.StartedAt = p.facts.StartedAt.Add(time.Hour)
+	}
+	return true
 }
 
 func newPretendMachine(t *testing.T, address, hostName string, givenKey ssh.PublicKey) *pretendMachine {
@@ -373,7 +405,7 @@ func (d *pretendDialer) Dial(_ context.Context, address, username string, auth s
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.answers {
+	if !p.answers || !p.on() {
 		return nil, fmt.Errorf("reach %s: connection timed out", address)
 	}
 	shown := p.hostKey.PublicKey()
@@ -449,13 +481,21 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 		return p.packagesRun(strings.Fields(rest))
 	}
 	switch script {
+	case poweroffScript:
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		if p.power != nil {
+			p.power.Update(func(s *redfishtest.System) { s.Power = redfish.PowerOff })
+		}
+		return nil, nil
 	case readScript:
 		if !privileged {
 			return nil, errors.New("exit status 1: sudo: a password is required")
 		}
 		f := p.facts
-		out := fmt.Appendf(nil, "system_uuid=%s\nhost_name=%s\ndistribution=%s\nversion=%s\nkernel=%s\nstarted=%d\ntime_zone=%s\nboot_id=%s\n",
-			strings.ToUpper(f.SystemUUID), f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt.Unix(), f.TimeZone, f.BootID)
+		out := fmt.Appendf(nil, "system_uuid=%s\nserial_number=%s\nhost_name=%s\ndistribution=%s\nversion=%s\nkernel=%s\nstarted=%d\ntime_zone=%s\nboot_id=%s\n",
+			strings.ToUpper(f.SystemUUID), f.SerialNumber, f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt.Unix(), f.TimeZone, f.BootID)
 		// As the read script prints them: each user, then that they were read.
 		names := slices.Sorted(maps.Keys(p.users))
 		for _, name := range names {

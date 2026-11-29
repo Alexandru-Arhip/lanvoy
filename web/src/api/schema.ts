@@ -135,6 +135,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/connect-interface": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview connecting a machine's management interface
+         * @description An access change, which an admin approves. Lanvoy signs in over
+         *     Redfish with the kept credentials once, to create its own account,
+         *     and trusts the certificate the interface shows now. A machine Lanvoy
+         *     knows already by its system UUID or serial number gains the
+         *     interface; any other becomes a new machine.
+         */
+        post: operations["previewConnectInterface"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}": {
         parameters: {
             query?: never;
@@ -539,6 +563,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/power-on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview powering machines on through their management interfaces, one at a time */
+        post: operations["previewPowerOn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shut-down": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview shutting machines down cleanly, one at a time
+         * @description Through the operating system on a machine Lanvoy acts on over SSH;
+         *     otherwise by pressing the power button through the management
+         *     interface. Lanvoy never forces the power off on its own.
+         */
+        post: operations["previewShutDown"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/force-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview cutting machines' power through their management interfaces, one at a time */
+        post: operations["previewForceOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/restart": {
         parameters: {
             query?: never;
@@ -548,7 +628,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Preview restarting machines, one at a time */
+        /**
+         * Preview restarting machines, one at a time
+         * @description Through the operating system on a machine Lanvoy acts on over SSH;
+         *     otherwise cleanly through the management interface.
+         */
         post: operations["previewRestart"];
         delete?: never;
         options?: never;
@@ -1723,6 +1807,9 @@ export interface components {
         RestartRequest: {
             machines: number[];
         };
+        MachinesRequest: {
+            machines: number[];
+        };
         /** @description The machine's network, once read; IPv4 only, without loopback and the interfaces guests and containers bring. */
         MachineNetwork: {
             /** @description What sets the network up: netplan, ifupdown, ifupdown2, NetworkManager, or none Lanvoy knows. */
@@ -1944,26 +2031,39 @@ export interface components {
             /** @description Needed when the change is the approver's own. */
             reason?: string;
         };
+        /**
+         * @description A machine, reached through its operating system over SSH, through its
+         *     management interface, or both. Known through its interface alone, it
+         *     has no address and no system yet; its host name is the one the
+         *     interface reports, or else its serial number.
+         */
         Machine: {
             /** Format: int64 */
             id: number;
             systemUuid: string;
+            serialNumber: string;
             address: string;
             /** @enum {string} */
             state: "observed" | "adopted" | "built";
             /** Format: date-time */
             connectedAt: string;
+            /** @description Lanvoy reaches its operating system over SSH. */
+            osReached: boolean;
             /**
              * Format: date-time
-             * @description When its facts were read; an unreachable machine keeps its last ones.
+             * @description When its operating system's facts were read; an unreachable machine keeps its last ones. Absent until Lanvoy reaches one.
              */
-            readAt: string;
+            readAt?: string;
+            managementInterface?: components["schemas"]["ManagementInterface"];
             hostName: string;
             distribution: string;
             version: string;
             kernel: string;
-            /** Format: date-time */
-            startedAt: string;
+            /**
+             * Format: date-time
+             * @description When its operating system started; absent until Lanvoy reaches one.
+             */
+            startedAt?: string;
             timeZone: string;
             /** @description What the machine runs beyond its distribution, such as Proxmox VE. */
             products: components["schemas"]["Product"][];
@@ -1978,6 +2078,89 @@ export interface components {
             reachable: boolean;
             missedReads: number;
             readError: string;
+        };
+        /**
+         * @description A machine's management interface: the power and health read each
+         *     round, and the hardware read every hour and after each change of
+         *     Lanvoy's.
+         */
+        ManagementInterface: {
+            /** @enum {string} */
+            protocol: "redfish";
+            address: string;
+            /** @description The SHA-256 fingerprint of the one certificate Lanvoy trusts there. */
+            certificate: string;
+            /** @description The system UUID, as the interface reports it. */
+            uuid: string;
+            serialNumber: string;
+            /** Format: date-time */
+            connectedAt: string;
+            /** Format: date-time */
+            readAt?: string;
+            /** @description On or Off, as the interface last reported it; empty until read. */
+            power: string;
+            /** @description The whole system's health, in Redfish's words; empty when the interface gives none. */
+            health: string;
+            reachable: boolean;
+            missedReads: number;
+            readError: string;
+            hardware?: components["schemas"]["Hardware"];
+            /** Format: date-time */
+            hardwareReadAt?: string;
+            /** @description Why the last full read failed, if it did. */
+            hardwareError: string;
+        };
+        Hardware: {
+            manufacturer: string;
+            model: string;
+            processors: components["schemas"]["Processor"][];
+            /** Format: double */
+            memoryGiB: number;
+            memory: components["schemas"]["MemoryModule"][];
+            disks: components["schemas"]["Disk"][];
+            networkCards: components["schemas"]["NetworkCard"][];
+            firmware: components["schemas"]["Firmware"][];
+            sensors: components["schemas"]["Sensor"][];
+        };
+        Processor: {
+            name: string;
+            model: string;
+            cores: number;
+            threads: number;
+            health: string;
+        };
+        MemoryModule: {
+            name: string;
+            capacityMiB: number;
+            type: string;
+            health: string;
+        };
+        Disk: {
+            name: string;
+            model: string;
+            serialNumber: string;
+            /** Format: int64 */
+            capacityBytes: number;
+            media: string;
+            health: string;
+        };
+        NetworkCard: {
+            name: string;
+            mac: string;
+            speedMbps: number;
+            link: string;
+            health: string;
+        };
+        Firmware: {
+            name: string;
+            version: string;
+        };
+        Sensor: {
+            /** @enum {string} */
+            kind: "temperature" | "fan" | "power supply";
+            name: string;
+            reading: string;
+            health: string;
         };
         PlannedStep: {
             position: number;
@@ -2188,7 +2371,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "plan edit";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "plan edit";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -2478,6 +2661,24 @@ export interface operations {
         };
     };
     previewConnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewConnectInterface: {
         parameters: {
             query?: never;
             header?: never;
@@ -2912,6 +3113,66 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ApplyUpdatesRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewPowerOn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachinesRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewShutDown: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachinesRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewForceOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachinesRequest"];
             };
         };
         responses: {

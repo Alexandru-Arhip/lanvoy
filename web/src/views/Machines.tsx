@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 
 import { $api, message } from "../api/client";
-import { system, when } from "../format";
+import { answers, powerText, system, when } from "../format";
 
 export function Machines() {
   const machines = $api.useQuery("get", "/machines");
@@ -16,7 +16,12 @@ export function Machines() {
       <h1>Machines</h1>
       {machines.data.length === 0 ? (
         <p>
-          No machine is connected yet. <Link to="/connect">Connect one.</Link>
+          No machine is connected yet. <Link to="/connect">Connect one</Link>,
+          or{" "}
+          <Link to="/connect-interface">
+            connect a server&apos;s management interface
+          </Link>
+          .
         </p>
       ) : (
         <table>
@@ -27,13 +32,14 @@ export function Machines() {
               <th>System</th>
               <th>State</th>
               <th>Answers</th>
+              <th>Power</th>
               <th>Time zone</th>
               <th>Read</th>
             </tr>
           </thead>
           <tbody>
             {machines.data.map((m) => (
-              <tr key={m.id}>
+              <tr key={m.id} data-testid={`machine-${String(m.id)}`}>
                 <td>
                   <Link to="/machines/$machine" params={{ machine: m.id }}>
                     {m.hostName}
@@ -42,9 +48,14 @@ export function Machines() {
                 <td>{m.address}</td>
                 <td>{system(m)}</td>
                 <td>{m.state}</td>
-                <td>{m.reachable ? "yes" : "no: unreachable"}</td>
+                <td>{answers(m)}</td>
+                <td>
+                  {m.managementInterface
+                    ? powerText(m.managementInterface)
+                    : "no management interface"}
+                </td>
                 <td>{m.timeZone}</td>
-                <td>{when(m.readAt)}</td>
+                <td>{when(m.readAt ?? m.managementInterface?.readAt)}</td>
               </tr>
             ))}
           </tbody>

@@ -25,6 +25,7 @@ export function Layout() {
           <strong>Lanvoy</strong>
           <Link to="/">Machines</Link>
           <Link to="/connect">Connect a machine</Link>
+          <Link to="/connect-interface">Connect a management interface</Link>
           <Link to="/emergency-keys">Emergency keys</Link>
           <Link to="/certificate">Certificate</Link>
           <Link to="/backups">Backups</Link>

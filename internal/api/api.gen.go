@@ -79,24 +79,27 @@ func (e ChosenPackageOrigin) Valid() bool {
 
 // Defines values for EntryKind.
 const (
-	EntryKindAccessChange    EntryKind = "access change"
-	EntryKindAccountCaughtUp EntryKind = "account caught up"
-	EntryKindAccountCreated  EntryKind = "account created"
-	EntryKindAccountSetUp    EntryKind = "account set up"
-	EntryKindApproval        EntryKind = "approval"
-	EntryKindBackup          EntryKind = "backup"
-	EntryKindChange          EntryKind = "change"
-	EntryKindMachineLost     EntryKind = "machine lost"
-	EntryKindMachineRegained EntryKind = "machine regained"
-	EntryKindOutsideChange   EntryKind = "outside change"
-	EntryKindPlanEdit        EntryKind = "plan edit"
-	EntryKindRecovery        EntryKind = "recovery"
-	EntryKindRun             EntryKind = "run"
-	EntryKindSelfApproval    EntryKind = "self-approval"
-	EntryKindSetupCode       EntryKind = "setup code"
-	EntryKindSignInLock      EntryKind = "sign-in lock"
-	EntryKindTerminalSession EntryKind = "terminal session"
-	EntryKindUpdate          EntryKind = "update"
+	EntryKindAccessChange             EntryKind = "access change"
+	EntryKindAccountCaughtUp          EntryKind = "account caught up"
+	EntryKindAccountCreated           EntryKind = "account created"
+	EntryKindAccountSetUp             EntryKind = "account set up"
+	EntryKindApproval                 EntryKind = "approval"
+	EntryKindBackup                   EntryKind = "backup"
+	EntryKindChange                   EntryKind = "change"
+	EntryKindMachineInterfaceLost     EntryKind = "machine interface lost"
+	EntryKindMachineInterfaceRegained EntryKind = "machine interface regained"
+	EntryKindMachineLost              EntryKind = "machine lost"
+	EntryKindMachineObserved          EntryKind = "machine observed"
+	EntryKindMachineRegained          EntryKind = "machine regained"
+	EntryKindOutsideChange            EntryKind = "outside change"
+	EntryKindPlanEdit                 EntryKind = "plan edit"
+	EntryKindRecovery                 EntryKind = "recovery"
+	EntryKindRun                      EntryKind = "run"
+	EntryKindSelfApproval             EntryKind = "self-approval"
+	EntryKindSetupCode                EntryKind = "setup code"
+	EntryKindSignInLock               EntryKind = "sign-in lock"
+	EntryKindTerminalSession          EntryKind = "terminal session"
+	EntryKindUpdate                   EntryKind = "update"
 )
 
 // Valid indicates whether the value is a known member of the EntryKind enum.
@@ -116,7 +119,13 @@ func (e EntryKind) Valid() bool {
 		return true
 	case EntryKindChange:
 		return true
+	case EntryKindMachineInterfaceLost:
+		return true
+	case EntryKindMachineInterfaceRegained:
+		return true
 	case EntryKindMachineLost:
+		return true
+	case EntryKindMachineObserved:
 		return true
 	case EntryKindMachineRegained:
 		return true
@@ -209,6 +218,21 @@ func (e MachineState) Valid() bool {
 	case Built:
 		return true
 	case Observed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagementInterfaceProtocol.
+const (
+	Redfish ManagementInterfaceProtocol = "redfish"
+)
+
+// Valid indicates whether the value is a known member of the ManagementInterfaceProtocol enum.
+func (e ManagementInterfaceProtocol) Valid() bool {
+	switch e {
+	case Redfish:
 		return true
 	default:
 		return false
@@ -332,6 +356,27 @@ func (e ScopeLevel) Valid() bool {
 	case ScopeLevelWhole:
 		return true
 	case ScopeLevelWorkloads:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SensorKind.
+const (
+	Fan         SensorKind = "fan"
+	PowerSupply SensorKind = "power supply"
+	Temperature SensorKind = "temperature"
+)
+
+// Valid indicates whether the value is a known member of the SensorKind enum.
+func (e SensorKind) Valid() bool {
+	switch e {
+	case Fan:
+		return true
+	case PowerSupply:
+		return true
+	case Temperature:
 		return true
 	default:
 		return false
@@ -741,6 +786,16 @@ type Destination struct {
 	Prefix       string `json:"prefix"`
 }
 
+// Disk defines model for Disk.
+type Disk struct {
+	CapacityBytes int64  `json:"capacityBytes"`
+	Health        string `json:"health"`
+	Media         string `json:"media"`
+	Model         string `json:"model"`
+	Name          string `json:"name"`
+	SerialNumber  string `json:"serialNumber"`
+}
+
 // Dismissal defines model for Dismissal.
 type Dismissal struct {
 	Network string `json:"network"`
@@ -788,6 +843,12 @@ type Event struct {
 // EventKind defines model for Event.Kind.
 type EventKind string
 
+// Firmware defines model for Firmware.
+type Firmware struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
 // Flag defines model for Flag.
 type Flag struct {
 	Level    FlagLevel `json:"level"`
@@ -798,6 +859,19 @@ type Flag struct {
 
 // FlagLevel defines model for Flag.Level.
 type FlagLevel string
+
+// Hardware defines model for Hardware.
+type Hardware struct {
+	Disks        []Disk         `json:"disks"`
+	Firmware     []Firmware     `json:"firmware"`
+	Manufacturer string         `json:"manufacturer"`
+	Memory       []MemoryModule `json:"memory"`
+	MemoryGiB    float64        `json:"memoryGiB"`
+	Model        string         `json:"model"`
+	NetworkCards []NetworkCard  `json:"networkCards"`
+	Processors   []Processor    `json:"processors"`
+	Sensors      []Sensor       `json:"sensors"`
+}
 
 // InterfaceRequest defines model for InterfaceRequest.
 type InterfaceRequest struct {
@@ -892,7 +966,10 @@ type LocalUserMachines struct {
 	Machines []int64 `json:"machines"`
 }
 
-// Machine defines model for Machine.
+// Machine A machine, reached through its operating system over SSH, through its
+// management interface, or both. Known through its interface alone, it
+// has no address and no system yet; its host name is the one the
+// interface reports, or else its serial number.
 type Machine struct {
 	Address string `json:"address"`
 
@@ -905,11 +982,19 @@ type Machine struct {
 	Kernel                 string    `json:"kernel"`
 
 	// LocalUsers Its local users, UID 1000 and up, once read.
-	LocalUsers  []LocalUser `json:"localUsers"`
-	MissedReads int         `json:"missedReads"`
+	LocalUsers []LocalUser `json:"localUsers"`
+
+	// ManagementInterface A machine's management interface: the power and health read each
+	// round, and the hardware read every hour and after each change of
+	// Lanvoy's.
+	ManagementInterface *ManagementInterface `json:"managementInterface,omitempty"`
+	MissedReads         int                  `json:"missedReads"`
 
 	// Network The machine's network, once read; IPv4 only, without loopback and the interfaces guests and containers bring.
 	Network *MachineNetwork `json:"network,omitempty"`
+
+	// OsReached Lanvoy reaches its operating system over SSH.
+	OsReached bool `json:"osReached"`
 
 	// Packages The packages installed by choice, once read.
 	Packages *Packages `json:"packages,omitempty"`
@@ -918,13 +1003,16 @@ type Machine struct {
 	Products  []Product `json:"products"`
 	Reachable bool      `json:"reachable"`
 
-	// ReadAt When its facts were read; an unreachable machine keeps its last ones.
-	ReadAt    time.Time `json:"readAt"`
-	ReadError string    `json:"readError"`
+	// ReadAt When its operating system's facts were read; an unreachable machine keeps its last ones. Absent until Lanvoy reaches one.
+	ReadAt       *time.Time `json:"readAt,omitempty"`
+	ReadError    string     `json:"readError"`
+	SerialNumber string     `json:"serialNumber"`
 
 	// Settings The time servers, the console and the DNS servers, once read.
-	Settings   *Settings    `json:"settings,omitempty"`
-	StartedAt  time.Time    `json:"startedAt"`
+	Settings *Settings `json:"settings,omitempty"`
+
+	// StartedAt When its operating system started; absent until Lanvoy reaches one.
+	StartedAt  *time.Time   `json:"startedAt,omitempty"`
 	State      MachineState `json:"state"`
 	SystemUuid string       `json:"systemUuid"`
 	TimeZone   string       `json:"timeZone"`
@@ -970,6 +1058,62 @@ type MachineUpdates struct {
 	// WorkedOut Whether the updates waiting have been worked out yet.
 	WorkedOut   bool       `json:"workedOut"`
 	WorkedOutAt *time.Time `json:"workedOutAt,omitempty"`
+}
+
+// MachinesRequest defines model for MachinesRequest.
+type MachinesRequest struct {
+	Machines []int64 `json:"machines"`
+}
+
+// ManagementInterface A machine's management interface: the power and health read each
+// round, and the hardware read every hour and after each change of
+// Lanvoy's.
+type ManagementInterface struct {
+	Address string `json:"address"`
+
+	// Certificate The SHA-256 fingerprint of the one certificate Lanvoy trusts there.
+	Certificate string    `json:"certificate"`
+	ConnectedAt time.Time `json:"connectedAt"`
+	Hardware    *Hardware `json:"hardware,omitempty"`
+
+	// HardwareError Why the last full read failed, if it did.
+	HardwareError  string     `json:"hardwareError"`
+	HardwareReadAt *time.Time `json:"hardwareReadAt,omitempty"`
+
+	// Health The whole system's health, in Redfish's words; empty when the interface gives none.
+	Health      string `json:"health"`
+	MissedReads int    `json:"missedReads"`
+
+	// Power On or Off, as the interface last reported it; empty until read.
+	Power        string                      `json:"power"`
+	Protocol     ManagementInterfaceProtocol `json:"protocol"`
+	Reachable    bool                        `json:"reachable"`
+	ReadAt       *time.Time                  `json:"readAt,omitempty"`
+	ReadError    string                      `json:"readError"`
+	SerialNumber string                      `json:"serialNumber"`
+
+	// Uuid The system UUID, as the interface reports it.
+	Uuid string `json:"uuid"`
+}
+
+// ManagementInterfaceProtocol defines model for ManagementInterface.Protocol.
+type ManagementInterfaceProtocol string
+
+// MemoryModule defines model for MemoryModule.
+type MemoryModule struct {
+	CapacityMiB int    `json:"capacityMiB"`
+	Health      string `json:"health"`
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+}
+
+// NetworkCard defines model for NetworkCard.
+type NetworkCard struct {
+	Health    string `json:"health"`
+	Link      string `json:"link"`
+	Mac       string `json:"mac"`
+	Name      string `json:"name"`
+	SpeedMbps int    `json:"speedMbps"`
 }
 
 // NetworkChangeRequest defines model for NetworkChangeRequest.
@@ -1218,6 +1362,15 @@ type Preview struct {
 	Undoes int64 `json:"undoes"`
 }
 
+// Processor defines model for Processor.
+type Processor struct {
+	Cores   int    `json:"cores"`
+	Health  string `json:"health"`
+	Model   string `json:"model"`
+	Name    string `json:"name"`
+	Threads int    `json:"threads"`
+}
+
 // Product defines model for Product.
 type Product struct {
 	Name    string `json:"name"`
@@ -1313,6 +1466,17 @@ type Scope struct {
 
 // ScopeLevel defines model for Scope.Level.
 type ScopeLevel string
+
+// Sensor defines model for Sensor.
+type Sensor struct {
+	Health  string     `json:"health"`
+	Kind    SensorKind `json:"kind"`
+	Name    string     `json:"name"`
+	Reading string     `json:"reading"`
+}
+
+// SensorKind defines model for Sensor.Kind.
+type SensorKind string
 
 // Session defines model for Session.
 type Session struct {
@@ -1609,6 +1773,9 @@ type GiveCredentialsJSONRequestBody = Credentials
 // PreviewEmergencyKeysJSONRequestBody defines body for PreviewEmergencyKeys for application/json ContentType.
 type PreviewEmergencyKeysJSONRequestBody = EmergencyKeys
 
+// PreviewForceOffJSONRequestBody defines body for PreviewForceOff for application/json ContentType.
+type PreviewForceOffJSONRequestBody = MachinesRequest
+
 // PreviewCreateLocalUserJSONRequestBody defines body for PreviewCreateLocalUser for application/json ContentType.
 type PreviewCreateLocalUserJSONRequestBody = NewLocalUser
 
@@ -1623,6 +1790,9 @@ type PreviewApplyUpdatesJSONRequestBody = ApplyUpdatesRequest
 
 // PreviewConnectJSONRequestBody defines body for PreviewConnect for application/json ContentType.
 type PreviewConnectJSONRequestBody = ConnectRequest
+
+// PreviewConnectInterfaceJSONRequestBody defines body for PreviewConnectInterface for application/json ContentType.
+type PreviewConnectInterfaceJSONRequestBody = ConnectRequest
 
 // PreviewApprovalForEveryChangeJSONRequestBody defines body for PreviewApprovalForEveryChange for application/json ContentType.
 type PreviewApprovalForEveryChangeJSONRequestBody = ApprovalMark
@@ -1681,6 +1851,9 @@ type AddVlanJSONRequestBody = NewVlan
 // RenameVlanJSONRequestBody defines body for RenameVlan for application/json ContentType.
 type RenameVlanJSONRequestBody = VlanName
 
+// PreviewPowerOnJSONRequestBody defines body for PreviewPowerOn for application/json ContentType.
+type PreviewPowerOnJSONRequestBody = MachinesRequest
+
 // PreviewAddOwnKeyJSONRequestBody defines body for PreviewAddOwnKey for application/json ContentType.
 type PreviewAddOwnKeyJSONRequestBody = NewKey
 
@@ -1701,6 +1874,9 @@ type FinishSetupJSONRequestBody = SetupFinish
 
 // StartSetupJSONRequestBody defines body for StartSetup for application/json ContentType.
 type StartSetupJSONRequestBody = SetupStart
+
+// PreviewShutDownJSONRequestBody defines body for PreviewShutDown for application/json ContentType.
+type PreviewShutDownJSONRequestBody = MachinesRequest
 
 // PreviewTimeServersJSONRequestBody defines body for PreviewTimeServers for application/json ContentType.
 type PreviewTimeServersJSONRequestBody = TimeServersRequest
@@ -1767,6 +1943,9 @@ type ServerInterface interface {
 	// ListFlags What someone should act on
 	// (GET /flags)
 	ListFlags(w http.ResponseWriter, r *http.Request)
+	// PreviewForceOff Preview cutting machines' power through their management interfaces, one at a time
+	// (POST /force-off)
+	PreviewForceOff(w http.ResponseWriter, r *http.Request)
 	// ListHistory The history
 	// (GET /history)
 	ListHistory(w http.ResponseWriter, r *http.Request, params ListHistoryParams)
@@ -1791,6 +1970,9 @@ type ServerInterface interface {
 	// PreviewConnect Preview connecting a machine
 	// (POST /machines/connect)
 	PreviewConnect(w http.ResponseWriter, r *http.Request)
+	// PreviewConnectInterface Preview connecting a machine's management interface
+	// (POST /machines/connect-interface)
+	PreviewConnectInterface(w http.ResponseWriter, r *http.Request)
 	// GetMachine One machine
 	// (GET /machines/{machine})
 	GetMachine(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -1893,6 +2075,9 @@ type ServerInterface interface {
 	// RenameVlan Rename a VLAN
 	// (PATCH /plan/vlans/{vlan})
 	RenameVlan(w http.ResponseWriter, r *http.Request, vlan int64)
+	// PreviewPowerOn Preview powering machines on through their management interfaces, one at a time
+	// (POST /power-on)
+	PreviewPowerOn(w http.ResponseWriter, r *http.Request)
 	// ListOwnKeys The SSH keys in one's profile
 	// (GET /profile/keys)
 	ListOwnKeys(w http.ResponseWriter, r *http.Request)
@@ -1926,6 +2111,9 @@ type ServerInterface interface {
 	// StartSetup Choose a password from a setup code
 	// (POST /setup/start)
 	StartSetup(w http.ResponseWriter, r *http.Request)
+	// PreviewShutDown Preview shutting machines down cleanly, one at a time
+	// (POST /shut-down)
+	PreviewShutDown(w http.ResponseWriter, r *http.Request)
 	// PreviewTimeServers Preview setting the time servers of machines
 	// (POST /time-servers)
 	PreviewTimeServers(w http.ResponseWriter, r *http.Request)
@@ -2276,6 +2464,20 @@ func (siw *ServerInterfaceWrapper) ListFlags(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewForceOff operation middleware
+func (siw *ServerInterfaceWrapper) PreviewForceOff(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewForceOff(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListHistory operation middleware
 func (siw *ServerInterfaceWrapper) ListHistory(w http.ResponseWriter, r *http.Request) {
 
@@ -2487,6 +2689,20 @@ func (siw *ServerInterfaceWrapper) PreviewConnect(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewConnect(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewConnectInterface operation middleware
+func (siw *ServerInterfaceWrapper) PreviewConnectInterface(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewConnectInterface(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3281,6 +3497,20 @@ func (siw *ServerInterfaceWrapper) RenameVlan(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewPowerOn operation middleware
+func (siw *ServerInterfaceWrapper) PreviewPowerOn(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewPowerOn(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListOwnKeys operation middleware
 func (siw *ServerInterfaceWrapper) ListOwnKeys(w http.ResponseWriter, r *http.Request) {
 
@@ -3438,6 +3668,20 @@ func (siw *ServerInterfaceWrapper) StartSetup(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StartSetup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewShutDown operation middleware
+func (siw *ServerInterfaceWrapper) PreviewShutDown(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewShutDown(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3646,6 +3890,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/credentials", wrapper.GiveCredentials)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines", wrapper.ListMachines)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect", wrapper.PreviewConnect)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect-interface", wrapper.PreviewConnectInterface)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}", wrapper.GetMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/adopt", wrapper.PreviewAdopt)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/approval", wrapper.PreviewApprovalForEveryChange)
@@ -3665,6 +3910,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/packages/install", wrapper.PreviewInstallPackages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/packages/remove", wrapper.PreviewRemovePackages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machine-updates", wrapper.PreviewApplyUpdates)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/power-on", wrapper.PreviewPowerOn)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/shut-down", wrapper.PreviewShutDown)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/force-off", wrapper.PreviewForceOff)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/restart", wrapper.PreviewRestart)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/plan", wrapper.GetPlan)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/plan/vlans", wrapper.AddVlan)
@@ -4796,6 +5044,84 @@ func (response ListFlags401JSONResponse) VisitListFlagsResponse(w http.ResponseW
 	return err
 }
 
+type PreviewForceOffRequestObject struct {
+	Body *PreviewForceOffJSONRequestBody
+}
+
+type PreviewForceOffResponseObject interface {
+	VisitPreviewForceOffResponse(w http.ResponseWriter) error
+}
+
+type PreviewForceOff201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewForceOff201JSONResponse) VisitPreviewForceOffResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewForceOff400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewForceOff400JSONResponse) VisitPreviewForceOffResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewForceOff401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewForceOff401JSONResponse) VisitPreviewForceOffResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewForceOff404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewForceOff404JSONResponse) VisitPreviewForceOffResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewForceOff422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewForceOff422JSONResponse) VisitPreviewForceOffResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListHistoryRequestObject struct {
 	Params ListHistoryParams
 }
@@ -5213,6 +5539,56 @@ func (response PreviewConnect401JSONResponse) VisitPreviewConnectResponse(w http
 type PreviewConnect422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewConnect422JSONResponse) VisitPreviewConnectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectInterfaceRequestObject struct {
+	Body *PreviewConnectInterfaceJSONRequestBody
+}
+
+type PreviewConnectInterfaceResponseObject interface {
+	VisitPreviewConnectInterfaceResponse(w http.ResponseWriter) error
+}
+
+type PreviewConnectInterface201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewConnectInterface201JSONResponse) VisitPreviewConnectInterfaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectInterface401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewConnectInterface401JSONResponse) VisitPreviewConnectInterfaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectInterface422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewConnectInterface422JSONResponse) VisitPreviewConnectInterfaceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -7573,6 +7949,84 @@ func (response RenameVlan422JSONResponse) VisitRenameVlanResponse(w http.Respons
 	return err
 }
 
+type PreviewPowerOnRequestObject struct {
+	Body *PreviewPowerOnJSONRequestBody
+}
+
+type PreviewPowerOnResponseObject interface {
+	VisitPreviewPowerOnResponse(w http.ResponseWriter) error
+}
+
+type PreviewPowerOn201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewPowerOn201JSONResponse) VisitPreviewPowerOnResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewPowerOn400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewPowerOn400JSONResponse) VisitPreviewPowerOnResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewPowerOn401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewPowerOn401JSONResponse) VisitPreviewPowerOnResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewPowerOn404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewPowerOn404JSONResponse) VisitPreviewPowerOnResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewPowerOn422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewPowerOn422JSONResponse) VisitPreviewPowerOnResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListOwnKeysRequestObject struct {
 }
 
@@ -8263,6 +8717,84 @@ func (response StartSetup429JSONResponse) VisitStartSetupResponse(w http.Respons
 	return err
 }
 
+type PreviewShutDownRequestObject struct {
+	Body *PreviewShutDownJSONRequestBody
+}
+
+type PreviewShutDownResponseObject interface {
+	VisitPreviewShutDownResponse(w http.ResponseWriter) error
+}
+
+type PreviewShutDown201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewShutDown201JSONResponse) VisitPreviewShutDownResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewShutDown400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewShutDown400JSONResponse) VisitPreviewShutDownResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewShutDown401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewShutDown401JSONResponse) VisitPreviewShutDownResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewShutDown404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewShutDown404JSONResponse) VisitPreviewShutDownResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewShutDown422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewShutDown422JSONResponse) VisitPreviewShutDownResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewTimeServersRequestObject struct {
 	Body *PreviewTimeServersJSONRequestBody
 }
@@ -8631,6 +9163,9 @@ type StrictServerInterface interface {
 	// ListFlags What someone should act on
 	// (GET /flags)
 	ListFlags(ctx context.Context, request ListFlagsRequestObject) (ListFlagsResponseObject, error)
+	// PreviewForceOff Preview cutting machines' power through their management interfaces, one at a time
+	// (POST /force-off)
+	PreviewForceOff(ctx context.Context, request PreviewForceOffRequestObject) (PreviewForceOffResponseObject, error)
 	// ListHistory The history
 	// (GET /history)
 	ListHistory(ctx context.Context, request ListHistoryRequestObject) (ListHistoryResponseObject, error)
@@ -8655,6 +9190,9 @@ type StrictServerInterface interface {
 	// PreviewConnect Preview connecting a machine
 	// (POST /machines/connect)
 	PreviewConnect(ctx context.Context, request PreviewConnectRequestObject) (PreviewConnectResponseObject, error)
+	// PreviewConnectInterface Preview connecting a machine's management interface
+	// (POST /machines/connect-interface)
+	PreviewConnectInterface(ctx context.Context, request PreviewConnectInterfaceRequestObject) (PreviewConnectInterfaceResponseObject, error)
 	// GetMachine One machine
 	// (GET /machines/{machine})
 	GetMachine(ctx context.Context, request GetMachineRequestObject) (GetMachineResponseObject, error)
@@ -8757,6 +9295,9 @@ type StrictServerInterface interface {
 	// RenameVlan Rename a VLAN
 	// (PATCH /plan/vlans/{vlan})
 	RenameVlan(ctx context.Context, request RenameVlanRequestObject) (RenameVlanResponseObject, error)
+	// PreviewPowerOn Preview powering machines on through their management interfaces, one at a time
+	// (POST /power-on)
+	PreviewPowerOn(ctx context.Context, request PreviewPowerOnRequestObject) (PreviewPowerOnResponseObject, error)
 	// ListOwnKeys The SSH keys in one's profile
 	// (GET /profile/keys)
 	ListOwnKeys(ctx context.Context, request ListOwnKeysRequestObject) (ListOwnKeysResponseObject, error)
@@ -8790,6 +9331,9 @@ type StrictServerInterface interface {
 	// StartSetup Choose a password from a setup code
 	// (POST /setup/start)
 	StartSetup(ctx context.Context, request StartSetupRequestObject) (StartSetupResponseObject, error)
+	// PreviewShutDown Preview shutting machines down cleanly, one at a time
+	// (POST /shut-down)
+	PreviewShutDown(ctx context.Context, request PreviewShutDownRequestObject) (PreviewShutDownResponseObject, error)
 	// PreviewTimeServers Preview setting the time servers of machines
 	// (POST /time-servers)
 	PreviewTimeServers(ctx context.Context, request PreviewTimeServersRequestObject) (PreviewTimeServersResponseObject, error)
@@ -9342,6 +9886,37 @@ func (sh *strictHandler) ListFlags(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// PreviewForceOff operation middleware
+func (sh *strictHandler) PreviewForceOff(w http.ResponseWriter, r *http.Request) {
+	var request PreviewForceOffRequestObject
+
+	var body PreviewForceOffJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewForceOff(ctx, request.(PreviewForceOffRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewForceOff")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewForceOffResponseObject); ok {
+		if err := validResponse.VisitPreviewForceOffResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListHistory operation middleware
 func (sh *strictHandler) ListHistory(w http.ResponseWriter, r *http.Request, params ListHistoryParams) {
 	var request ListHistoryRequestObject
@@ -9568,6 +10143,37 @@ func (sh *strictHandler) PreviewConnect(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewConnectResponseObject); ok {
 		if err := validResponse.VisitPreviewConnectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewConnectInterface operation middleware
+func (sh *strictHandler) PreviewConnectInterface(w http.ResponseWriter, r *http.Request) {
+	var request PreviewConnectInterfaceRequestObject
+
+	var body PreviewConnectInterfaceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewConnectInterface(ctx, request.(PreviewConnectInterfaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewConnectInterface")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewConnectInterfaceResponseObject); ok {
+		if err := validResponse.VisitPreviewConnectInterfaceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -10575,6 +11181,37 @@ func (sh *strictHandler) RenameVlan(w http.ResponseWriter, r *http.Request, vlan
 	}
 }
 
+// PreviewPowerOn operation middleware
+func (sh *strictHandler) PreviewPowerOn(w http.ResponseWriter, r *http.Request) {
+	var request PreviewPowerOnRequestObject
+
+	var body PreviewPowerOnJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewPowerOn(ctx, request.(PreviewPowerOnRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewPowerOn")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewPowerOnResponseObject); ok {
+		if err := validResponse.VisitPreviewPowerOnResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListOwnKeys operation middleware
 func (sh *strictHandler) ListOwnKeys(w http.ResponseWriter, r *http.Request) {
 	var request ListOwnKeysRequestObject
@@ -10883,6 +11520,37 @@ func (sh *strictHandler) StartSetup(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(StartSetupResponseObject); ok {
 		if err := validResponse.VisitStartSetupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewShutDown operation middleware
+func (sh *strictHandler) PreviewShutDown(w http.ResponseWriter, r *http.Request) {
+	var request PreviewShutDownRequestObject
+
+	var body PreviewShutDownJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewShutDown(ctx, request.(PreviewShutDownRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewShutDown")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewShutDownResponseObject); ok {
+		if err := validResponse.VisitPreviewShutDownResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

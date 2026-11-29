@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
@@ -83,7 +84,11 @@ func (p *publisher) put(path string, data []byte) {
 func (p *publisher) sign(t *testing.T, data []byte, by *openpgp.Entity) []byte {
 	t.Helper()
 	var b bytes.Buffer
-	if err := openpgp.ArmoredDetachSign(&b, by, bytes.NewReader(data), nil); err != nil {
+	// Signed when the key was made, so never after the fixture's clock,
+	// which the store checks signatures against: a signature from a later
+	// second than that clock counts as expired.
+	config := &packet.Config{Time: func() time.Time { return by.PrimaryKey.CreationTime }}
+	if err := openpgp.ArmoredDetachSign(&b, by, bytes.NewReader(data), config); err != nil {
 		t.Fatal(err)
 	}
 	return b.Bytes()
