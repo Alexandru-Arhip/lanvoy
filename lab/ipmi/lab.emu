@@ -1,0 +1,31 @@
+# The management controller of lab-metal's IPMI interface, for ipmi_sim:
+# its FRU data, which lab.sh fills in with the maker, the product and
+# lab-metal's serial number, and its sensors' thresholds. ipmi_sim reads
+# each sensor every second from a file in /bmc/sensors, which lab.sh writes
+# and the lab test changes; a sensor it does not poll gives no reading.
+mc_setbmc 0x20
+mc_add 0x20 0 no-device-sdrs 0x23 9 8 0x9f 0x1291 0xf02 persist_sdr
+mc_add_fru_data 0x20 0 {{fru_size}} data {{fru}}
+
+# CPU Temp, in °C: a warning from 80, critical from 90, beyond repair from
+# 100.
+sensor_add 0x20 0 1 0x01 0x01 poll 1000 file "/bmc/sensors/cpu-temp"
+sensor_set_threshold 0x20 0 1 settable 111000 100 90 80 00 00 00
+sensor_set_event_support 0x20 0 1 enable scanning per-state \
+	000111111000000 000111111000000 \
+	000111111000000 000111111000000
+
+# FAN1, in hundreds of RPM: a warning below 1500 RPM, critical below 1000.
+sensor_add 0x20 0 2 0x04 0x01 poll 1000 file "/bmc/sensors/fan1"
+sensor_set_threshold 0x20 0 2 settable 000011 00 00 00 00 10 15
+sensor_set_event_support 0x20 0 2 enable scanning per-state \
+	000000000001111 000000000001111 \
+	000000000001111 000000000001111
+
+# PSU1, whose file holds its states as bits: 1 for present.
+sensor_add 0x20 0 3 0x08 0x6f poll 1000 file "/bmc/sensors/psu1"
+sensor_set_event_support 0x20 0 3 enable scanning per-state \
+	000000001111111 000000001111111 \
+	000000001111111 000000001111111
+
+mc_enable 0x20

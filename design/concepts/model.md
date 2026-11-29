@@ -51,7 +51,7 @@ Each kind is identified by something the infrastructure guarantees. Names and ad
 | Cluster                             | The platform's cluster ID                                 | Rename, members joining or leaving        |
 | Workload                            | The platform's name for it, within its machine or cluster | Restarts, scaling                         |
 
-- A physical machine is one machine however Lanvoy reaches it: a management interface and an operating system are the same machine when the system UUID matches, as written or with the bytes of its first three fields in the other order, since vendors write it both ways; failing that, when the serial number matches and is no placeholder, such as "To Be Filled By O.E.M.".
+- A physical machine is one machine however Lanvoy reaches it: a management interface and an operating system are the same machine when the system UUID matches in any byte order vendors write it in: as written, with the bytes of its first three fields in the other order, as SMBIOS stores them, or with all 16 in the other order, as IPMI's specification sends them. Failing that, they are one when the serial number matches and is no placeholder, such as "To Be Filled By O.E.M.".
 - A replaced motherboard changes a physical machine's identity. Lanvoy asks the engineer whether it is the same machine, so its history and asset carry over.
 - A virtual machine deleted and created again is a new machine, even under the same name; its history starts anew.
 

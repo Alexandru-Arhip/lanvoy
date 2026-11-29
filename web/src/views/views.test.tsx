@@ -572,7 +572,11 @@ describe("a machine", () => {
       expect(requests).toContainEqual({
         method: "POST",
         path: "/api/v1/machines/connect-interface",
-        body: { address: "10.0.10.21", credentials: "h-1" },
+        body: {
+          protocol: "redfish",
+          address: "10.0.10.21",
+          credentials: "h-1",
+        },
       });
     });
     expect(requests).toContainEqual({
@@ -580,6 +584,101 @@ describe("a machine", () => {
       path: "/api/v1/credentials",
       body: { username: "root", password: "calvin" },
     });
+  });
+
+  test("an IPMI interface is connected by choosing its protocol", async () => {
+    const requests = renderApp("/connect-interface", [
+      session,
+      {
+        method: "POST",
+        path: "/credentials",
+        status: 201,
+        body: { handle: "h-2" },
+      },
+      {
+        method: "POST",
+        path: "/machines/connect-interface",
+        status: 201,
+        body: { change: 9 },
+      },
+      { method: "GET", path: "/changes/9", status: 200, body: report },
+    ]);
+    fireEvent.change(await screen.findByLabelText("Protocol"), {
+      target: { value: "ipmi" },
+    });
+    expect(
+      screen.getByLabelText("Interface address, with its port when not 623"),
+    ).toBeDefined();
+    fireEvent.change(screen.getByLabelText(/Interface address/), {
+      target: { value: "10.0.10.22" },
+    });
+    fireEvent.change(screen.getByLabelText("User name on the interface"), {
+      target: { value: "ADMIN" },
+    });
+    fireEvent.change(screen.getByLabelText("Password on the interface"), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview connecting the interface" }),
+    );
+    await waitFor(() => {
+      expect(requests).toContainEqual({
+        method: "POST",
+        path: "/api/v1/machines/connect-interface",
+        body: { protocol: "ipmi", address: "10.0.10.22", credentials: "h-2" },
+      });
+    });
+  });
+
+  test("one known through IPMI shows its cipher suite and sensors, and says IPMI reports no parts", async () => {
+    const overIPMI = {
+      ...metal,
+      managementInterface: {
+        ...metal.managementInterface,
+        protocol: "ipmi",
+        address: "10.0.10.22",
+        certificate: "",
+        cipherSuite: 17,
+        health: "Critical",
+        hardware: {
+          manufacturer: "Supermicro",
+          model: "X11DPi",
+          processors: [],
+          memoryGiB: 0,
+          memory: [],
+          disks: [],
+          networkCards: [],
+          firmware: [{ name: "Management interface", version: "1.73" }],
+          sensors: [
+            {
+              kind: "temperature",
+              name: "CPU Temp",
+              reading: "95 °C",
+              health: "Critical",
+            },
+          ],
+        },
+      },
+    };
+    renderApp("/machines/5", [
+      session,
+      { method: "GET", path: "/machines/5", status: 200, body: overIPMI },
+      { method: "GET", path: "/history", status: 200, body: [] },
+    ]);
+    expect((await screen.findByTestId("interface")).textContent).toBe(
+      "IPMI at 10.0.10.22",
+    );
+    expect(
+      screen.getByText(/Cipher suite 17, which signs and encrypts/),
+    ).toBeDefined();
+    expect(screen.queryByText(/Certificate trusted/)).toBeNull();
+    expect(screen.getByTestId("parts").textContent).toBe(
+      "IPMI does not report them.",
+    );
+    expect(screen.queryByTestId("disks")).toBeNull();
+    expect(screen.getByTestId("sensors").textContent).toContain(
+      "temperature CPU Temp95 °CCritical",
+    );
   });
 });
 

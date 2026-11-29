@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
 )
 
@@ -53,7 +54,10 @@ func (s *Service) observeInterface(ctx context.Context, id int64) error {
 		return nil
 	}
 	i := m.Management
-	due := i.Hardware == nil || s.now().Sub(i.HardwareReadAt) >= HardwareInterval || state.Health != i.State.Health
+	// Over IPMI, each round reads every sensor already, so a change of
+	// health needs no full read.
+	due := i.Hardware == nil || s.now().Sub(i.HardwareReadAt) >= HardwareInterval ||
+		i.Protocol == Redfish && state.Health != i.State.Health
 	if tried, ok := s.hardwareTried.Load(id); ok && s.now().Sub(tried.(time.Time)) < hardwareRetry && i.HardwareError != "" {
 		due = false
 	}
@@ -65,15 +69,15 @@ func (s *Service) observeInterface(ctx context.Context, id int64) error {
 
 // readState reads the power and the health, within the read timeout, and
 // checks that the interface still manages the machine connected.
-func (s *Service) readState(ctx context.Context, m Machine) (redfish.State, error) {
+func (s *Service) readState(ctx context.Context, m Machine) (management.State, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.readTimeout)
 	defer cancel()
 	client, err := s.dialInterface(ctx, m.Management)
 	if err != nil {
-		return redfish.State{}, err
+		return management.State{}, err
 	}
 	defer client.Close()
-	state, err := client.State(ctx, m.Management.SystemPath)
+	state, err := client.State(ctx)
 	if err == nil && state.UUID != m.Management.UUID {
 		err = fmt.Errorf("another system answers at %s: system UUID %s", m.Management.Address, state.UUID)
 	}
@@ -82,14 +86,14 @@ func (s *Service) readState(ctx context.Context, m Machine) (redfish.State, erro
 
 // settled reports whether a power state is on or off, not on the way.
 func settled(power string) bool {
-	return power == redfish.PowerOn || power == redfish.PowerOff
+	return power == management.PowerOn || power == management.PowerOff
 }
 
 // recordState records a round's read of the interface: its power and
 // health, or one more missed read. Power switched outside Lanvoy is an
 // outside change; while a change holds the machine, it is the change's
 // doing. A power state on its way between on and off is not kept.
-func (s *Service) recordState(ctx context.Context, m Machine, state redfish.State, readErr error) error {
+func (s *Service) recordState(ctx context.Context, m Machine, state management.State, readErr error) error {
 	defer s.notify(m.ID)
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var power string
@@ -118,6 +122,18 @@ func (s *Service) recordState(ctx context.Context, m Machine, state redfish.Stat
 				WHERE machine_id = $1 AND protocol = $2`,
 				m.ID, m.Management.Protocol, s.now(), power, string(state.Health)); err != nil {
 				return err
+			}
+			// Over IPMI, the round's sensors are the ones to show and flag.
+			if m.Management.Protocol == IPMI {
+				sensors := state.Sensors
+				if sensors == nil {
+					sensors = []management.Sensor{}
+				}
+				if _, err := tx.Exec(ctx, `
+					UPDATE live.machine_interfaces SET hardware = jsonb_set(hardware, '{sensors}', $2)
+					WHERE machine_id = $1 AND hardware IS NOT NULL`, m.ID, sensors); err != nil {
+					return err
+				}
 			}
 			if !reachable {
 				return recordReachability(ctx, tx, m.ID, "interface regained", "")
@@ -161,15 +177,15 @@ func (s *Service) readHardware(ctx context.Context, id int64) error {
 	if err != nil || m.Management == nil {
 		return err
 	}
-	read := func() (redfish.Hardware, redfish.State, error) {
+	read := func() (management.Hardware, management.State, error) {
 		ctx, cancel := context.WithTimeout(ctx, hardwareTimeout)
 		defer cancel()
 		client, err := s.dialInterface(ctx, m.Management)
 		if err != nil {
-			return redfish.Hardware{}, redfish.State{}, err
+			return management.Hardware{}, management.State{}, err
 		}
 		defer client.Close()
-		hw, state, err := client.Hardware(ctx, m.Management.SystemPath)
+		hw, state, err := client.Hardware(ctx)
 		if err == nil && hw.UUID != m.Management.UUID {
 			err = fmt.Errorf("another system answers at %s: system UUID %s", m.Management.Address, hw.UUID)
 		}
@@ -186,7 +202,7 @@ func (s *Service) readHardware(ctx context.Context, id int64) error {
 		return errors.Join(readErr, err)
 	}
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var held *redfish.Hardware
+		var held *management.Hardware
 		var changing bool
 		if err := tx.QueryRow(ctx, `
 			SELECT hardware, EXISTS (SELECT FROM engine.locks WHERE target = $3)
@@ -218,7 +234,7 @@ func (s *Service) readHardware(ctx context.Context, id int64) error {
 // hardwareDifferences lists what changed in the hardware and firmware from
 // one full read to the next: parts added or removed, and firmware versions.
 // Sensors' readings are no change.
-func hardwareDifferences(held, read redfish.Hardware) []difference {
+func hardwareDifferences(held, read management.Hardware) []difference {
 	var found []difference
 	compare := func(fact string, before, after []string) {
 		if !slices.Equal(before, after) {
@@ -229,7 +245,7 @@ func hardwareDifferences(held, read redfish.Hardware) []difference {
 	compare("memory", describe(held.Memory, moduleText), describe(read.Memory, moduleText))
 	compare("disks", describe(held.Disks, diskText), describe(read.Disks, diskText))
 	compare("network cards", describe(held.NetworkCards, cardText), describe(read.NetworkCards, cardText))
-	versions := func(list []redfish.Firmware) map[string]string {
+	versions := func(list []management.Firmware) map[string]string {
 		m := make(map[string]string, len(list))
 		for _, f := range list {
 			m[f.Name] = f.Version
@@ -271,20 +287,20 @@ func listed(parts []string) string {
 	return strings.Join(parts, "; ")
 }
 
-func processorText(p redfish.Processor) string {
+func processorText(p management.Processor) string {
 	return strings.TrimSpace(fmt.Sprintf("%s %s", p.Name, p.Model))
 }
 
-func moduleText(m redfish.Module) string {
+func moduleText(m management.Module) string {
 	return fmt.Sprintf("%s %d MiB", m.Name, m.CapacityMiB)
 }
 
-func diskText(d redfish.Disk) string {
+func diskText(d management.Disk) string {
 	return strings.Join(slices.DeleteFunc([]string{d.Name, d.Model, d.SerialNumber, fmt.Sprintf("%d bytes", d.CapacityBytes)},
 		func(v string) bool { return v == "" }), " ")
 }
 
-func cardText(n redfish.NetworkCard) string {
+func cardText(n management.NetworkCard) string {
 	return strings.TrimSpace(n.Name + " " + n.MAC)
 }
 
@@ -305,19 +321,19 @@ func (s *Service) flagHardware(ctx context.Context, id int64) error {
 	if err != nil || m.Management == nil {
 		return err
 	}
-	var troubles []redfish.Trouble
+	var troubles []management.Trouble
 	if m.Management.Hardware != nil {
 		troubles = m.Management.Hardware.Troubles()
 	}
-	if health := m.Management.State.Health; len(troubles) == 0 && (health == redfish.Warning || health == redfish.Critical) {
-		troubles = []redfish.Trouble{{Part: "the system", Health: health}}
+	if health := m.Management.State.Health; len(troubles) == 0 && (health == management.Warning || health == management.Critical) {
+		troubles = []management.Trouble{{Part: "the system", Health: health}}
 	}
 	if len(troubles) == 0 {
 		return s.flags.Clear(ctx, hardwareFlag(id))
 	}
 	level, parts := flags.Attention, make([]string, len(troubles))
 	for i, t := range troubles {
-		if t.Health == redfish.Critical {
+		if t.Health == management.Critical {
 			level = flags.ActNow
 		}
 		parts[i] = fmt.Sprintf("%s (%s)", t.Part, strings.ToLower(string(t.Health)))

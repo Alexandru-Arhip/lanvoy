@@ -5,6 +5,7 @@ import { $api, fetchClient, message } from "../api/client";
 
 export function ConnectInterface() {
   const navigate = useNavigate();
+  const [protocol, setProtocol] = useState<"redfish" | "ipmi">("redfish");
   const [address, setAddress] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -28,23 +29,41 @@ export function ConnectInterface() {
       setError(message(kept.error));
       return;
     }
-    preview.mutate({ body: { address, credentials: kept.data.handle } });
+    preview.mutate({
+      body: { protocol, address, credentials: kept.data.handle },
+    });
   };
 
   return (
     <>
       <h1>Connect a management interface</h1>
       <p>
-        Lanvoy signs in once over Redfish with the account you give, creates its
-        own account with the Administrator role, then forgets the credentials.
-        It trusts the certificate the interface shows now, and only that one. A
-        machine Lanvoy knows already by its system UUID or serial number gains
-        the interface; any other becomes a new machine. Connecting is an access
-        change, which an admin approves.
+        Lanvoy signs in once with the account you give, creates its own account
+        as administrator, then forgets the credentials. Over Redfish, it trusts
+        the certificate the interface shows now, and only that one; over IPMI,
+        it signs in only with cipher suite 17 or 3, which sign and encrypt every
+        message. A machine Lanvoy knows already by its system UUID or serial
+        number gains the interface; any other becomes a new machine. A machine
+        has one interface: Redfish takes the place of IPMI, never the reverse.
+        Connecting is an access change, which an admin approves.
       </p>
       <form onSubmit={(e) => void submit(e)}>
         <label>
-          Interface address, with its port when not 443
+          Protocol
+          <select
+            name="protocol"
+            value={protocol}
+            onChange={(e) => {
+              setProtocol(e.target.value === "ipmi" ? "ipmi" : "redfish");
+            }}
+          >
+            <option value="redfish">Redfish</option>
+            <option value="ipmi">IPMI</option>
+          </select>
+        </label>
+        <label>
+          Interface address, with its port when not{" "}
+          {protocol === "ipmi" ? "623" : "443"}
           <input
             name="address"
             placeholder="10.0.10.21"

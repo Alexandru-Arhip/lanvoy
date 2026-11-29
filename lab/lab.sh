@@ -3,13 +3,14 @@
 # machines and an Ubuntu one, made from the official cloud images; a Proxmox
 # machine, made from a disk built once; a blank one; and one that runs the
 # Lanvoy machine image. sushy-tools, in containers on the lab's computer,
-# plays the management interfaces of the blank machine and of lab-1. See
-# CONTRIBUTING.md.
+# plays the Redfish interfaces of the blank machine and of lab-1, and
+# ipmi_sim the blank machine's IPMI interface. See CONTRIBUTING.md.
 #
 #   lab.sh up          create the Debian, Ubuntu and Proxmox machines, and wait
 #                      until they answer; builds the Proxmox disk if missing;
 #                      create the blank machine, powered off, and start the
 #                      management interfaces
+#   lab.sh interfaces  start the management interfaces again
 #   lab.sh pve-base    build the Proxmox disk again, from today's packages
 #   lab.sh image-up    create the image's machine from bin/image/lanvoy.qcow2,
 #                      without starting it; its test starts it
@@ -63,13 +64,21 @@ PVE_VERSIONS=$STATE/pve-base-versions
 # BMC_MACHINES each get a management interface: sushy-tools, built from
 # lab/sushy and tagged with its commit, at port 80 followed by the last
 # number of the machine's address, on the lab network's own address, with one
-# account, admin, whose password is kept in BMC_PASSWORD.
+# account, admin, whose password is kept in BMC_PASSWORD: 16 characters,
+# which IPMI keeps whole.
 METAL_MACHINE=lab-metal
 BMC_MACHINES="lab-metal lab-1"
 BMC_IMAGE=lanvoy-lab-sushy:30fd6a9
 BMC_USER="admin"
 BMC_PASSWORD=$STATE/lab_bmc_password
 BMC_TIMEOUT=60 # seconds
+# IPMI_MACHINE also gets an IPMI interface: ipmi_sim, built from lab/ipmi and
+# tagged with a digest of its build files, so a change builds it anew, at UDP
+# port 62 followed by the last number of the machine's address, with the same
+# account. It reads its sensors from files, which the lab test changes; see
+# ipmi_up.
+IPMI_MACHINE=lab-metal
+IPMI_IMAGE=lanvoy-lab-ipmi:$(cat "$LAB/ipmi/Dockerfile" "$LAB/ipmi/chassis.sh" "$LAB/ipmi/start.sh" | sha256sum | cut -c1-12)
 
 say() { printf 'lab: %s\n' "$*"; }
 die() {
@@ -140,15 +149,28 @@ up() {
 	done < <(machines)
 	without_subscription
 	proxmox_network
-	bmc_up
+	interfaces_up
 
 	say "ready; sign in with:"
 	while read -r name mac address; do
 		say "  ssh -i $KEY -o UserKnownHostsFile=$KNOWN_HOSTS debian@$address   # $name"
 	done < <(machines)
+	interfaces_said
+}
+
+# interfaces_up starts the management interfaces, Redfish's and IPMI's.
+interfaces_up() {
+	bmc_up
+	ipmi_up
+}
+
+# interfaces_said says where the management interfaces answer.
+interfaces_said() {
+	local name
 	for name in $BMC_MACHINES; do
 		say "  https://$(bmc_address "$name") as $BMC_USER, with the password in $BMC_PASSWORD   # $name's management interface"
 	done
+	say "  ipmitool -I lanplus -C 3 -H $GATEWAY -p $(ipmi_port "$IPMI_MACHINE") -U $BMC_USER -f $BMC_PASSWORD   # $IPMI_MACHINE's IPMI interface"
 }
 
 # create_metal creates the blank machine, with an empty disk, and leaves it
@@ -178,8 +200,8 @@ bmc_up() {
 		say "building $BMC_IMAGE"
 		docker build -q -t "$BMC_IMAGE" "$LAB/sushy" >/dev/null
 	fi
-	if [[ ! -f $BMC_PASSWORD ]]; then
-		(umask 077 && openssl rand -hex 12 >"$BMC_PASSWORD")
+	if [[ ! -f $BMC_PASSWORD || $(tr -d '\n' <"$BMC_PASSWORD" | wc -c) -ne 16 ]]; then
+		(umask 077 && openssl rand -hex 8 >"$BMC_PASSWORD")
 		say "created the management interfaces' password, $BMC_PASSWORD"
 	fi
 	local machine listen dir hash deadline
@@ -217,6 +239,97 @@ bmc_down() {
 		say "stopped lanvoy-$1's management interface"
 	fi
 	rm -rf "$STATE/bmc/$1"
+}
+
+# ipmi_port prints where a machine's IPMI interface listens, on GATEWAY.
+ipmi_port() {
+	local name mac address
+	read -r name mac address < <(hosts | grep -E "^$1 ")
+	printf '62%s\n' "${address##*.}"
+}
+
+# guid prints a UUID's 16 bytes in IPMI's order, least significant first.
+guid() {
+	local hex=${1//-/} out="" i
+	for ((i = 30; i >= 0; i -= 2)); do
+		out+=${hex:i:2}
+	done
+	printf '%s\n' "$out"
+}
+
+# fru prints FRU data as ipmi_sim's mc_add_fru_data takes it, in bytes: the
+# common header, then a product area with the maker, the product and the
+# serial number.
+fru() {
+	local -a area=(1 0 0) header=(1 0 0 0 1 0 0)
+	local field i sum
+	for field in "$1" "$2" "" "" "$3" "" ""; do
+		area+=($((0xc0 | ${#field})))
+		for ((i = 0; i < ${#field}; i++)); do
+			area+=("$(printf '%d' "'${field:i:1}")")
+		done
+	done
+	area+=($((0xc1)))
+	while (((${#area[@]} + 1) % 8)); do
+		area+=(0)
+	done
+	area[1]=$(((${#area[@]} + 1) / 8))
+	sum=0
+	for i in "${area[@]}"; do sum=$((sum + i)); done
+	area+=($(((256 - sum % 256) % 256)))
+	sum=0
+	for i in "${header[@]}"; do sum=$((sum + i)); done
+	header+=($(((256 - sum % 256) % 256)))
+	printf '0x%02x ' "${header[@]}" "${area[@]}"
+}
+
+# ipmi_up starts IPMI_MACHINE's IPMI interface: ipmi_sim in a container,
+# which reports the machine's UUID and serial number as sushy-tools does, and
+# switches its power through libvirt. It runs as the lab's user, in
+# libvirt's group. Its sensors read from .dev/ipmi/<machine>/sensors: a
+# processor at 45 °C, a fan at 6000 RPM, and a power supply that is present.
+ipmi_up() {
+	local machine=$IPMI_MACHINE dir uuid serial data port deadline
+	if ! docker image inspect "$IPMI_IMAGE" >/dev/null 2>&1; then
+		say "building $IPMI_IMAGE"
+		docker build -q -t "$IPMI_IMAGE" "$LAB/ipmi" >/dev/null
+	fi
+	ipmi_down "$machine"
+	dir=$STATE/ipmi/$machine
+	mkdir -p "$dir/sensors"
+	echo 45 >"$dir/sensors/cpu-temp"
+	echo 60 >"$dir/sensors/fan1"
+	echo 1 >"$dir/sensors/psu1"
+	uuid=$(virsh domuuid "lanvoy-$machine")
+	serial=$(tr '[:lower:]' '[:upper:]' <<<"${uuid//-/}")
+	read -r -a data <<<"$(fru "OpenIPMI" "ipmi_sim" "$serial")"
+	port=$(ipmi_port "$machine")
+	sed -e "s|{{address}}|$GATEWAY|" -e "s|{{port}}|$port|" \
+		-e "s|{{domain}}|lanvoy-$machine|" -e "s|{{guid}}|$(guid "$uuid")|" \
+		-e "s|{{password}}|$(tr -d '\n' <"$BMC_PASSWORD")|" "$LAB/ipmi/lan.conf" >"$dir/lan.conf"
+	sed -e "s|{{fru_size}}|${#data[@]}|" -e "s|{{fru}}|${data[*]}|" "$LAB/ipmi/lab.emu" >"$dir/lab.emu"
+	cp "$LAB/ipmi/sensors.sdrs" "$dir/sensors.sdrs"
+	chmod 600 "$dir/lan.conf"
+	docker run -d --name "lanvoy-lab-ipmi-$machine" --network host \
+		--user "$(id -u):$(id -g)" --group-add "$(getent group libvirt | cut -d: -f3)" \
+		-v /var/run/libvirt/libvirt-sock:/var/run/libvirt/libvirt-sock \
+		-v /var/run/libvirt/libvirt-sock-ro:/var/run/libvirt/libvirt-sock-ro -v "$dir:/bmc" \
+		"$IPMI_IMAGE" >/dev/null
+	deadline=$((SECONDS + BMC_TIMEOUT))
+	until docker logs "lanvoy-lab-ipmi-$machine" 2>&1 | grep -q "Opened UDP port $port"; do
+		((SECONDS < deadline)) || die "lanvoy-$machine's IPMI interface did not start within $BMC_TIMEOUT seconds; see docker logs lanvoy-lab-ipmi-$machine"
+		sleep 1
+	done
+	say "lanvoy-$machine's IPMI interface answers at $GATEWAY:$port"
+}
+
+# ipmi_down stops a machine's IPMI interface and removes what it kept.
+ipmi_down() {
+	if docker container inspect "lanvoy-lab-ipmi-$1" >/dev/null 2>&1; then
+		docker rm -f "lanvoy-lab-ipmi-$1" >/dev/null
+		say "stopped lanvoy-$1's IPMI interface"
+	fi
+	rm -rf "$STATE/ipmi/$1"
 }
 
 # without_subscription disables lab-pve's enterprise repositories, as an
@@ -461,6 +574,7 @@ down() {
 		for name in $BMC_MACHINES; do
 			bmc_down "$name"
 		done
+		ipmi_down "$IPMI_MACHINE"
 	fi
 	while read -r name mac address; do
 		destroy "lanvoy-$name"
@@ -481,9 +595,13 @@ down() {
 
 case ${1:-} in
 up) up ;;
+interfaces)
+	interfaces_up
+	interfaces_said
+	;;
 pve-base) pve_base ;;
 image-up) image_up ;;
 image-down) image_down ;;
 down) down ;;
-*) die "usage: lab.sh up|pve-base|image-up|image-down|down" ;;
+*) die "usage: lab.sh up|interfaces|pve-base|image-up|image-down|down" ;;
 esac

@@ -2,146 +2,14 @@ package redfish
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 )
-
-// Health is how a part reports itself, in Redfish's words; empty when it
-// does not say.
-type Health string
-
-// The healths Redfish defines.
-const (
-	OK       Health = "OK"
-	Warning  Health = "Warning"
-	Critical Health = "Critical"
-)
-
-// Identity is what identifies the system an interface manages, and what it
-// is called.
-type Identity struct {
-	UUID         string `json:"uuid"`
-	SerialNumber string `json:"serialNumber"`
-	Manufacturer string `json:"manufacturer"`
-	Model        string `json:"model"`
-	// HostName is the name the system reports, if it reports one; Name is
-	// the interface's own name for it.
-	HostName string `json:"hostName"`
-	Name     string `json:"name"`
-}
-
-// State is what each round of reads takes: the power and the health of the
-// whole system, and its UUID, which tells it is still the same system.
-type State struct {
-	Power  string `json:"power"`
-	Health Health `json:"health"`
-	UUID   string `json:"-"`
-}
-
-// Hardware is what the full read takes.
-type Hardware struct {
-	Identity
-	Processors   []Processor   `json:"processors"`
-	MemoryGiB    float64       `json:"memoryGiB"`
-	Memory       []Module      `json:"memory"`
-	Disks        []Disk        `json:"disks"`
-	NetworkCards []NetworkCard `json:"networkCards"`
-	Firmware     []Firmware    `json:"firmware"`
-	Sensors      []Sensor      `json:"sensors"`
-}
-
-// Processor is one processor.
-type Processor struct {
-	Name    string `json:"name"`
-	Model   string `json:"model"`
-	Cores   int    `json:"cores"`
-	Threads int    `json:"threads"`
-	Health  Health `json:"health"`
-}
-
-// Module is one memory module.
-type Module struct {
-	Name        string `json:"name"`
-	CapacityMiB int    `json:"capacityMiB"`
-	Type        string `json:"type"`
-	Health      Health `json:"health"`
-}
-
-// Disk is one disk.
-type Disk struct {
-	Name          string `json:"name"`
-	Model         string `json:"model"`
-	SerialNumber  string `json:"serialNumber"`
-	CapacityBytes int64  `json:"capacityBytes"`
-	Media         string `json:"media"`
-	Health        Health `json:"health"`
-}
-
-// NetworkCard is one network card's port.
-type NetworkCard struct {
-	Name      string `json:"name"`
-	MAC       string `json:"mac"`
-	SpeedMbps int    `json:"speedMbps"`
-	Link      string `json:"link"`
-	Health    Health `json:"health"`
-}
-
-// Firmware is one firmware's version.
-type Firmware struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-}
-
-// Sensor is one sensor and what it reads.
-type Sensor struct {
-	Kind    string `json:"kind"`
-	Name    string `json:"name"`
-	Reading string `json:"reading"`
-	Health  Health `json:"health"`
-}
-
-// The kinds of sensors.
-const (
-	Temperature = "temperature"
-	Fan         = "fan"
-	PowerSupply = "power supply"
-)
-
-// Trouble is a part that is not healthy.
-type Trouble struct {
-	Part   string
-	Health Health
-}
-
-// Troubles lists the parts that report a warning or a critical state.
-func (h Hardware) Troubles() []Trouble {
-	var found []Trouble
-	add := func(part string, health Health) {
-		if health == Warning || health == Critical {
-			found = append(found, Trouble{part, health})
-		}
-	}
-	for _, p := range h.Processors {
-		add("processor "+p.Name, p.Health)
-	}
-	for _, m := range h.Memory {
-		add("memory module "+m.Name, m.Health)
-	}
-	for _, d := range h.Disks {
-		add("disk "+d.Name, d.Health)
-	}
-	for _, n := range h.NetworkCards {
-		add("network card "+n.Name, n.Health)
-	}
-	for _, s := range h.Sensors {
-		add(s.Kind+" "+s.Name, s.Health)
-	}
-	return found
-}
 
 // Redfish's resources, as far as Lanvoy reads them.
 
@@ -154,9 +22,9 @@ type collection struct {
 }
 
 type status struct {
-	State        string `json:"State"`
-	Health       Health `json:"Health"`
-	HealthRollup Health `json:"HealthRollup"`
+	State        string            `json:"State"`
+	Health       management.Health `json:"Health"`
+	HealthRollup management.Health `json:"HealthRollup"`
 }
 
 // absent reports whether a slot holds nothing.
@@ -217,15 +85,15 @@ type system struct {
 	} `json:"Actions"`
 }
 
-func (s system) health() Health {
+func (s system) health() management.Health {
 	if s.Status.HealthRollup != "" {
 		return s.Status.HealthRollup
 	}
 	return s.Status.Health
 }
 
-func (s system) identity() Identity {
-	return Identity{
+func (s system) identity() management.Identity {
+	return management.Identity{
 		UUID: strings.ToLower(s.UUID), SerialNumber: strings.TrimSpace(s.SerialNumber),
 		Manufacturer: s.Manufacturer, Model: s.Model, HostName: s.HostName, Name: s.Name,
 	}
@@ -233,53 +101,53 @@ func (s system) identity() Identity {
 
 // System finds the one system the interface manages, and reads what
 // identifies it. It returns the system's path, which the other reads take.
-func (c *Client) System(ctx context.Context) (string, Identity, error) {
+func (c *Client) System(ctx context.Context) (string, management.Identity, error) {
 	var r serviceRoot
 	if err := c.get(ctx, root, &r); err != nil {
-		return "", Identity{}, err
+		return "", management.Identity{}, err
 	}
 	if r.Systems == nil {
-		return "", Identity{}, errors.New("the management interface lists no systems")
+		return "", management.Identity{}, errors.New("the management interface lists no systems")
 	}
 	var systems collection
 	if err := c.get(ctx, r.Systems.ID, &systems); err != nil {
-		return "", Identity{}, err
+		return "", management.Identity{}, err
 	}
 	if len(systems.Members) != 1 {
-		return "", Identity{}, fmt.Errorf("the management interface manages %d systems; Lanvoy connects interfaces that manage one machine", len(systems.Members))
+		return "", management.Identity{}, fmt.Errorf("the management interface manages %d systems; Lanvoy connects interfaces that manage one machine", len(systems.Members))
 	}
 	var s system
 	if err := c.get(ctx, systems.Members[0].ID, &s); err != nil {
-		return "", Identity{}, err
+		return "", management.Identity{}, err
 	}
 	return systems.Members[0].ID, s.identity(), nil
 }
 
 // State reads the system's power and health.
-func (c *Client) State(ctx context.Context, systemPath string) (State, error) {
+func (c *Client) State(ctx context.Context, systemPath string) (management.State, error) {
 	var s system
 	if err := c.get(ctx, systemPath, &s); err != nil {
-		return State{}, err
+		return management.State{}, err
 	}
-	return State{Power: s.PowerState, Health: s.health(), UUID: strings.ToLower(s.UUID)}, nil
+	return management.State{Power: s.PowerState, Health: s.health(), UUID: strings.ToLower(s.UUID)}, nil
 }
 
 // Hardware reads the system's hardware, firmware and sensors. A part the
 // interface does not offer is left out; a part it offers but fails to give
 // fails the read, so a passing failure never looks like hardware removed.
-func (c *Client) Hardware(ctx context.Context, systemPath string) (Hardware, State, error) {
+func (c *Client) Hardware(ctx context.Context, systemPath string) (management.Hardware, management.State, error) {
 	var s system
 	if err := c.get(ctx, systemPath, &s); err != nil {
-		return Hardware{}, State{}, err
+		return management.Hardware{}, management.State{}, err
 	}
-	h := Hardware{Identity: s.identity(), MemoryGiB: s.MemorySummary.TotalSystemMemoryGiB}
-	st := State{Power: s.PowerState, Health: s.health(), UUID: strings.ToLower(s.UUID)}
-	steps := []func(context.Context, system, *Hardware) error{
+	h := management.Hardware{Identity: s.identity(), MemoryGiB: s.MemorySummary.TotalSystemMemoryGiB}
+	st := management.State{Power: s.PowerState, Health: s.health(), UUID: strings.ToLower(s.UUID)}
+	steps := []func(context.Context, system, *management.Hardware) error{
 		c.processors, c.memory, c.disks, c.networkCards, c.sensors, c.firmware,
 	}
 	for _, step := range steps {
 		if err := step(ctx, s, &h); err != nil {
-			return Hardware{}, State{}, err
+			return management.Hardware{}, management.State{}, err
 		}
 	}
 	return h, st, nil
@@ -310,7 +178,7 @@ func members[T any](ctx context.Context, c *Client, l *link) ([]T, error) {
 	return out, nil
 }
 
-func (c *Client) processors(ctx context.Context, s system, h *Hardware) error {
+func (c *Client) processors(ctx context.Context, s system, h *management.Hardware) error {
 	type processor struct {
 		ID           string `json:"Id"`
 		Socket       string `json:"Socket"`
@@ -328,7 +196,7 @@ func (c *Client) processors(ctx context.Context, s system, h *Hardware) error {
 		if p.Status.absent() || (p.ProcessorTyp != "" && p.ProcessorTyp != "CPU") {
 			continue
 		}
-		h.Processors = append(h.Processors, Processor{
+		h.Processors = append(h.Processors, management.Processor{
 			Name: first(p.Socket, p.ID), Model: known(p.Model),
 			Cores: int(p.TotalCores), Threads: int(p.TotalThreads), Health: p.Status.Health,
 		})
@@ -336,7 +204,7 @@ func (c *Client) processors(ctx context.Context, s system, h *Hardware) error {
 	return nil
 }
 
-func (c *Client) memory(ctx context.Context, s system, h *Hardware) error {
+func (c *Client) memory(ctx context.Context, s system, h *management.Hardware) error {
 	type module struct {
 		ID               string `json:"Id"`
 		Name             string `json:"Name"`
@@ -353,7 +221,7 @@ func (c *Client) memory(ctx context.Context, s system, h *Hardware) error {
 		if m.Status.absent() || m.CapacityMiB == 0 {
 			continue
 		}
-		h.Memory = append(h.Memory, Module{
+		h.Memory = append(h.Memory, management.Module{
 			Name: first(m.DeviceLocator, m.Name, m.ID), CapacityMiB: int(m.CapacityMiB),
 			Type: m.MemoryDeviceType, Health: m.Status.Health,
 		})
@@ -371,8 +239,8 @@ type drive struct {
 	Status        status `json:"Status"`
 }
 
-func (d drive) disk() Disk {
-	return Disk{
+func (d drive) disk() management.Disk {
+	return management.Disk{
 		Name: first(d.Name, d.ID), Model: d.Model, SerialNumber: d.SerialNumber,
 		CapacityBytes: int64(d.CapacityBytes), Media: d.MediaType, Health: d.Status.Health,
 	}
@@ -380,7 +248,7 @@ func (d drive) disk() Disk {
 
 // disks reads the disks from Storage, or from SimpleStorage on interfaces
 // that offer only that.
-func (c *Client) disks(ctx context.Context, s system, h *Hardware) error {
+func (c *Client) disks(ctx context.Context, s system, h *management.Hardware) error {
 	type storage struct {
 		Drives []link `json:"Drives"`
 	}
@@ -419,7 +287,7 @@ func (c *Client) disks(ctx context.Context, s system, h *Hardware) error {
 	return nil
 }
 
-func (c *Client) networkCards(ctx context.Context, s system, h *Hardware) error {
+func (c *Client) networkCards(ctx context.Context, s system, h *management.Hardware) error {
 	type card struct {
 		ID         string `json:"Id"`
 		Name       string `json:"Name"`
@@ -436,7 +304,7 @@ func (c *Client) networkCards(ctx context.Context, s system, h *Hardware) error 
 		if n.Status.absent() {
 			continue
 		}
-		h.NetworkCards = append(h.NetworkCards, NetworkCard{
+		h.NetworkCards = append(h.NetworkCards, management.NetworkCard{
 			Name: first(n.ID, n.Name), MAC: strings.ToLower(n.MACAddress), SpeedMbps: int(n.SpeedMbps),
 			Link: n.LinkStatus, Health: n.Status.Health,
 		})
@@ -446,7 +314,7 @@ func (c *Client) networkCards(ctx context.Context, s system, h *Hardware) error 
 
 // sensors reads the temperatures, fans and power supplies of the system's
 // chassis.
-func (c *Client) sensors(ctx context.Context, s system, h *Hardware) error {
+func (c *Client) sensors(ctx context.Context, s system, h *management.Hardware) error {
 	if len(s.Links.Chassis) == 0 {
 		return nil
 	}
@@ -475,12 +343,12 @@ func (c *Client) sensors(ctx context.Context, s system, h *Hardware) error {
 		}
 		for _, t := range thermal.Temperatures {
 			if !t.Status.absent() {
-				h.Sensors = append(h.Sensors, Sensor{Kind: Temperature, Name: t.Name, Reading: value(t.ReadingCelsius, "°C"), Health: t.Status.Health})
+				h.Sensors = append(h.Sensors, management.Sensor{Kind: management.Temperature, Name: t.Name, Reading: value(t.ReadingCelsius, "°C"), Health: t.Status.Health})
 			}
 		}
 		for _, f := range thermal.Fans {
 			if !f.Status.absent() {
-				h.Sensors = append(h.Sensors, Sensor{Kind: Fan, Name: first(f.Name, f.FanName), Reading: value(f.Reading, f.ReadingUnits), Health: f.Status.Health})
+				h.Sensors = append(h.Sensors, management.Sensor{Kind: management.Fan, Name: first(f.Name, f.FanName), Reading: value(f.Reading, f.ReadingUnits), Health: f.Status.Health})
 			}
 		}
 	}
@@ -493,7 +361,7 @@ func (c *Client) sensors(ctx context.Context, s system, h *Hardware) error {
 		}
 		for _, p := range power.PowerSupplies {
 			if !p.Status.absent() {
-				h.Sensors = append(h.Sensors, Sensor{Kind: PowerSupply, Name: p.Name, Health: p.Status.Health})
+				h.Sensors = append(h.Sensors, management.Sensor{Kind: management.PowerSupply, Name: p.Name, Health: p.Status.Health})
 			}
 		}
 	}
@@ -502,7 +370,7 @@ func (c *Client) sensors(ctx context.Context, s system, h *Hardware) error {
 
 // firmware reads the firmware inventory; where the interface keeps none,
 // the system's BIOS version and the interface's own firmware version.
-func (c *Client) firmware(ctx context.Context, s system, h *Hardware) error {
+func (c *Client) firmware(ctx context.Context, s system, h *management.Hardware) error {
 	var r serviceRoot
 	if err := c.get(ctx, root, &r); err != nil {
 		return err
@@ -525,7 +393,7 @@ func (c *Client) firmware(ctx context.Context, s system, h *Hardware) error {
 		}
 		for _, i := range list {
 			if i.Version != "" {
-				h.Firmware = append(h.Firmware, Firmware{Name: first(i.Name, i.ID), Version: i.Version})
+				h.Firmware = append(h.Firmware, management.Firmware{Name: first(i.Name, i.ID), Version: i.Version})
 			}
 		}
 	}
@@ -533,7 +401,7 @@ func (c *Client) firmware(ctx context.Context, s system, h *Hardware) error {
 		return nil
 	}
 	if s.BiosVersion != "" {
-		h.Firmware = append(h.Firmware, Firmware{Name: "BIOS", Version: s.BiosVersion})
+		h.Firmware = append(h.Firmware, management.Firmware{Name: "BIOS", Version: s.BiosVersion})
 	}
 	if len(s.Links.ManagedBy) > 0 {
 		var manager struct {
@@ -543,7 +411,7 @@ func (c *Client) firmware(ctx context.Context, s system, h *Hardware) error {
 			return err
 		}
 		if manager.FirmwareVersion != "" {
-			h.Firmware = append(h.Firmware, Firmware{Name: "Management interface", Version: manager.FirmwareVersion})
+			h.Firmware = append(h.Firmware, management.Firmware{Name: "Management interface", Version: manager.FirmwareVersion})
 		}
 	}
 	return nil
@@ -580,25 +448,4 @@ func value(v *float64, unit string) string {
 		return text + " °C"
 	}
 	return text + " " + unit
-}
-
-// MarshalJSON keeps the lists in a stored reading never null, so a part
-// added later compares against an empty list.
-func (h Hardware) MarshalJSON() ([]byte, error) {
-	type plain Hardware
-	p := plain(h)
-	p.Processors = nonNil(p.Processors)
-	p.Memory = nonNil(p.Memory)
-	p.Disks = nonNil(p.Disks)
-	p.NetworkCards = nonNil(p.NetworkCards)
-	p.Firmware = nonNil(p.Firmware)
-	p.Sensors = nonNil(p.Sensors)
-	return json.Marshal(p)
-}
-
-func nonNil[T any](list []T) []T {
-	if list == nil {
-		return []T{}
-	}
-	return list
 }

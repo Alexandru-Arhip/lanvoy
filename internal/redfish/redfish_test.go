@@ -7,39 +7,39 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"unicode"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish/redfishtest"
 )
 
 // server is the hardware of a two-socket server, as tests read it back.
-func server() redfish.Hardware {
-	return redfish.Hardware{
-		Identity: redfish.Identity{
+func server() management.Hardware {
+	return management.Hardware{
+		Identity: management.Identity{
 			UUID: "4c4c4544-0042-3510-8051-b4c04f4e3132", SerialNumber: "B51QN12",
 			Manufacturer: "Dell Inc.", Model: "PowerEdge R650", HostName: "db-1", Name: "System",
 		},
-		Processors: []redfish.Processor{
-			{Name: "CPU.Socket.1", Model: "Intel Xeon Gold 6338", Cores: 32, Threads: 64, Health: redfish.OK},
-			{Name: "CPU.Socket.2", Model: "Intel Xeon Gold 6338", Cores: 32, Threads: 64, Health: redfish.OK},
+		Processors: []management.Processor{
+			{Name: "CPU.Socket.1", Model: "Intel Xeon Gold 6338", Cores: 32, Threads: 64, Health: management.OK},
+			{Name: "CPU.Socket.2", Model: "Intel Xeon Gold 6338", Cores: 32, Threads: 64, Health: management.OK},
 		},
 		MemoryGiB: 64,
-		Memory: []redfish.Module{
-			{Name: "DIMM.A1", CapacityMiB: 32768, Type: "DDR4", Health: redfish.OK},
-			{Name: "DIMM.B1", CapacityMiB: 32768, Type: "DDR4", Health: redfish.OK},
+		Memory: []management.Module{
+			{Name: "DIMM.A1", CapacityMiB: 32768, Type: "DDR4", Health: management.OK},
+			{Name: "DIMM.B1", CapacityMiB: 32768, Type: "DDR4", Health: management.OK},
 		},
-		Disks: []redfish.Disk{
-			{Name: "Disk 0", Model: "MZ7L3480", SerialNumber: "S6KMNA0", CapacityBytes: 480103981056, Media: "SSD", Health: redfish.OK},
+		Disks: []management.Disk{
+			{Name: "Disk 0", Model: "MZ7L3480", SerialNumber: "S6KMNA0", CapacityBytes: 480103981056, Media: "SSD", Health: management.OK},
 		},
-		NetworkCards: []redfish.NetworkCard{
-			{Name: "NIC.Integrated.1-1", MAC: "b4:96:91:aa:bb:01", SpeedMbps: 25000, Link: "LinkUp", Health: redfish.OK},
+		NetworkCards: []management.NetworkCard{
+			{Name: "NIC.Integrated.1-1", MAC: "b4:96:91:aa:bb:01", SpeedMbps: 25000, Link: "LinkUp", Health: management.OK},
 		},
-		Firmware: []redfish.Firmware{{Name: "BIOS", Version: "1.10.2"}, {Name: "Integrated Dell Remote Access Controller", Version: "7.00.30.00"}},
-		Sensors: []redfish.Sensor{
-			{Kind: redfish.Temperature, Name: "System Board Inlet Temp", Reading: "21 °C", Health: redfish.OK},
-			{Kind: redfish.Fan, Name: "Fan 1", Reading: "8400 RPM", Health: redfish.OK},
-			{Kind: redfish.PowerSupply, Name: "PS1", Health: redfish.OK},
+		Firmware: []management.Firmware{{Name: "BIOS", Version: "1.10.2"}, {Name: "Integrated Dell Remote Access Controller", Version: "7.00.30.00"}},
+		Sensors: []management.Sensor{
+			{Kind: management.Temperature, Name: "System Board Inlet Temp", Reading: "21 °C", Health: management.OK},
+			{Kind: management.Fan, Name: "Fan 1", Reading: "8400 RPM", Health: management.OK},
+			{Kind: management.PowerSupply, Name: "PS1", Health: management.OK},
 		},
 	}
 }
@@ -72,7 +72,7 @@ func TestTheHardwareIsReadAsTheInterfaceGivesIt(t *testing.T) {
 	if !reflect.DeepEqual(hw, server()) {
 		t.Errorf("hardware:\n got %+v\nwant %+v", hw, server())
 	}
-	if state != (redfish.State{Power: redfish.PowerOff, Health: redfish.OK, UUID: server().UUID}) {
+	if !reflect.DeepEqual(state, management.State{Power: management.PowerOff, Health: management.OK, UUID: server().UUID}) {
 		t.Errorf("state: got %+v", state)
 	}
 	if troubles := hw.Troubles(); len(troubles) != 0 {
@@ -85,7 +85,7 @@ func TestWithoutAFirmwareInventoryTheBIOSAndTheInterfaceGiveTheirVersions(t *tes
 	f := redfishtest.New(t, "admin", "secret", server())
 	f.Update(func(s *redfishtest.System) {
 		s.NoInventory = true
-		s.Hardware.Firmware = []redfish.Firmware{{Name: "BIOS", Version: "2.1"}, {Name: "Management interface", Version: "5.10"}}
+		s.Hardware.Firmware = []management.Firmware{{Name: "BIOS", Version: "2.1"}, {Name: "Management interface", Version: "5.10"}}
 	})
 	c := connect(t, f)
 	path, _, err := c.System(ctx)
@@ -96,7 +96,7 @@ func TestWithoutAFirmwareInventoryTheBIOSAndTheInterfaceGiveTheirVersions(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []redfish.Firmware{{Name: "BIOS", Version: "2.1"}, {Name: "Management interface", Version: "5.10"}}
+	want := []management.Firmware{{Name: "BIOS", Version: "2.1"}, {Name: "Management interface", Version: "5.10"}}
 	if !reflect.DeepEqual(hw.Firmware, want) {
 		t.Errorf("firmware: got %+v, want %+v", hw.Firmware, want)
 	}
@@ -130,10 +130,10 @@ func TestAPartTheInterfaceLacksIsLeftOutAndOneItFailsToGiveFailsTheRead(t *testi
 
 func TestUnhealthyPartsAreTroubles(t *testing.T) {
 	hw := server()
-	hw.Sensors[1].Health = redfish.Critical
-	hw.Disks[0].Health = redfish.Warning
+	hw.Sensors[1].Health = management.Critical
+	hw.Disks[0].Health = management.Warning
 	got := hw.Troubles()
-	want := []redfish.Trouble{{Part: "disk Disk 0", Health: redfish.Warning}, {Part: "fan Fan 1", Health: redfish.Critical}}
+	want := []management.Trouble{{Part: "disk Disk 0", Health: management.Warning}, {Part: "fan Fan 1", Health: management.Critical}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
@@ -241,14 +241,14 @@ func TestResetsSwitchThePower(t *testing.T) {
 		}
 		return s.Power
 	}
-	if err := c.Reset(ctx, path, redfish.On); err != nil || power() != redfish.PowerOn {
+	if err := c.Reset(ctx, path, redfish.On); err != nil || power() != management.PowerOn {
 		t.Fatalf("on: %v, %s", err, power())
 	}
 	f.Update(func(s *redfishtest.System) { s.Listens = false })
-	if err := c.Reset(ctx, path, redfish.GracefulShutdown); err != nil || power() != redfish.PowerOn {
+	if err := c.Reset(ctx, path, redfish.GracefulShutdown); err != nil || power() != management.PowerOn {
 		t.Fatalf("a shutdown nobody answers: %v, %s", err, power())
 	}
-	if err := c.Reset(ctx, path, redfish.ForceOff); err != nil || power() != redfish.PowerOff {
+	if err := c.Reset(ctx, path, redfish.ForceOff); err != nil || power() != management.PowerOff {
 		t.Fatalf("forced off: %v, %s", err, power())
 	}
 	if err := c.Reset(ctx, path, "Nmi"); err == nil || !strings.Contains(err.Error(), "offers no Nmi") {
@@ -266,38 +266,6 @@ func TestARefusalCarriesTheInterfacesReason(t *testing.T) {
 	var refused *redfish.Error
 	if !errors.As(err, &refused) || refused.Status != http.StatusBadRequest || refused.Message != "pretend failure" {
 		t.Fatalf("got %v", err)
-	}
-}
-
-func TestNewPasswordsFitTheInterfacesRules(t *testing.T) {
-	seen := map[string]bool{}
-	for range 200 {
-		p := redfish.NewPassword()
-		if len(p) != 20 {
-			t.Fatalf("%q has %d characters", p, len(p))
-		}
-		kinds := map[string]bool{}
-		for _, r := range p {
-			switch {
-			case unicode.IsUpper(r):
-				kinds["capital"] = true
-			case unicode.IsLower(r):
-				kinds["small"] = true
-			case unicode.IsDigit(r):
-				kinds["digit"] = true
-			case strings.ContainsRune("-_.", r):
-				kinds["mark"] = true
-			default:
-				t.Fatalf("%q holds %q", p, r)
-			}
-		}
-		if len(kinds) != 4 {
-			t.Fatalf("%q lacks a kind of character: %v", p, kinds)
-		}
-		if seen[p] {
-			t.Fatalf("%q came twice", p)
-		}
-		seen[p] = true
 	}
 }
 

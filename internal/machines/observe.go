@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 )
 
 // Observation, as design/architecture.md sets it.
@@ -130,7 +130,7 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 	if catchErr != nil && readErr == nil && !errors.Is(catchErr, errUnreachable) {
 		readErr = catchErr
 	}
-	if readErr != nil && m.Management != nil && m.Management.Reachable && m.Management.State.Power == redfish.PowerOff {
+	if readErr != nil && m.Management != nil && m.Management.Reachable && m.Management.State.Power == management.PowerOff {
 		readErr = errors.New("its management interface reports the power off")
 	}
 	now := s.now()

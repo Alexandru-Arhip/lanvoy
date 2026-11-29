@@ -1,0 +1,97 @@
+# The sensor records of lab-metal's IPMI interface, which sdrcomp compiles
+# into ipmi_sim's main sensor repository, and lab.emu gives readings and
+# thresholds: a processor temperature, a fan and a power supply.
+
+sdr type 18
+	device_slave_address	0x20
+	device_channel_number	0
+	chassis			true
+	ipmb_event_gen		false
+	ipmb_event_recv		false
+	fru_inventory		true
+	sel			false
+	sdr			true
+	sensor			true
+	entity_id		system_board
+	entity_instance		1
+	id_string		"lab-metal BMC"
+endsdr
+
+# In degrees Celsius.
+sdr type 1
+	sensor_owner_id		0x20
+	sensor_owner_lun	0
+	channel_number		0
+	sensor_number		1
+	entity_id		processor
+	entity_instance		1
+	sensor_type		Temperature
+	init_scanning		true
+	init_sensor_type	true
+	default_sensor_scan_on	true
+	event_reading_type_code	1
+	analog_data_format	unsigned
+	rate_unit		none
+	modifier_unit		none
+	percentage		false
+	base_unit		degrees_C
+	modifier_unit_code	unspecified
+	linearization		linear
+	m			1
+	tolerance		0
+	b			0
+	accuracy		1
+	accuracy_exp		0
+	sensor_direction	input
+	r_exp			0
+	b_exp			0
+	sensor_maximum		255
+	sensor_minimum		0
+	id_string		"CPU Temp"
+endsdr
+
+# In hundreds of revolutions a minute.
+sdr type 1
+	sensor_owner_id		0x20
+	sensor_owner_lun	0
+	channel_number		0
+	sensor_number		2
+	entity_id		fan_cooling_device
+	entity_instance		1
+	sensor_type		Fan
+	init_scanning		true
+	init_sensor_type	true
+	default_sensor_scan_on	true
+	event_reading_type_code	1
+	analog_data_format	unsigned
+	rate_unit		none
+	modifier_unit		none
+	percentage		false
+	base_unit		RPM
+	modifier_unit_code	unspecified
+	linearization		linear
+	m			100
+	tolerance		0
+	b			0
+	accuracy		1
+	accuracy_exp		0
+	sensor_direction	input
+	r_exp			0
+	b_exp			0
+	sensor_maximum		255
+	sensor_minimum		0
+	id_string		"FAN1"
+endsdr
+
+# Its states are IPMI's for power supplies: present, failed, and so on.
+sdr type 2
+	sensor_owner_id		0x20
+	sensor_owner_lun	0
+	channel_number		0
+	sensor_number		3
+	entity_id		power_supply
+	entity_instance		1
+	sensor_type		Power_Supply
+	event_reading_type_code	0x6f
+	id_string		"PSU1"
+endsdr

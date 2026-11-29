@@ -147,10 +147,12 @@ export interface paths {
         /**
          * Preview connecting a machine's management interface
          * @description An access change, which an admin approves. Lanvoy signs in over
-         *     Redfish with the kept credentials once, to create its own account,
-         *     and trusts the certificate the interface shows now. A machine Lanvoy
-         *     knows already by its system UUID or serial number gains the
-         *     interface; any other becomes a new machine.
+         *     Redfish or IPMI with the kept credentials once, to create its own
+         *     account, and trusts the certificate a Redfish interface shows now,
+         *     or signs in to an IPMI interface with cipher suite 17 or 3 only. A
+         *     machine Lanvoy knows already by its system UUID or serial number
+         *     gains the interface; any other becomes a new machine. A machine has
+         *     one interface: Redfish takes the place of IPMI, never the reverse.
          */
         post: operations["previewConnectInterface"];
         delete?: never;
@@ -1675,6 +1677,14 @@ export interface components {
             /** @description The handle of credentials kept for this. */
             credentials: string;
         };
+        ConnectInterfaceRequest: {
+            /** @enum {string} */
+            protocol: "redfish" | "ipmi";
+            /** @description The interface's host, with its port when it is not the protocol's own, 443 or 623. */
+            address: string;
+            /** @description The handle of credentials kept for this. */
+            credentials: string;
+        };
         Entered: {
             /** Format: int64 */
             id: number;
@@ -2082,14 +2092,16 @@ export interface components {
         /**
          * @description A machine's management interface: the power and health read each
          *     round, and the hardware read every hour and after each change of
-         *     Lanvoy's.
+         *     Lanvoy's. Over IPMI, each round reads every sensor too.
          */
         ManagementInterface: {
             /** @enum {string} */
-            protocol: "redfish";
+            protocol: "redfish" | "ipmi";
             address: string;
-            /** @description The SHA-256 fingerprint of the one certificate Lanvoy trusts there. */
+            /** @description The SHA-256 fingerprint of the one certificate Lanvoy trusts at a Redfish interface; empty over IPMI. */
             certificate: string;
+            /** @description The cipher suite an IPMI interface signs and encrypts with, 17 or 3. */
+            cipherSuite?: number;
             /** @description The system UUID, as the interface reports it. */
             uuid: string;
             serialNumber: string;
@@ -2099,7 +2111,7 @@ export interface components {
             readAt?: string;
             /** @description On or Off, as the interface last reported it; empty until read. */
             power: string;
-            /** @description The whole system's health, in Redfish's words; empty when the interface gives none. */
+            /** @description The whole system's health, in Redfish's words, or over IPMI its worst sensor's; empty when the interface gives none. */
             health: string;
             reachable: boolean;
             missedReads: number;
@@ -2157,7 +2169,7 @@ export interface components {
         };
         Sensor: {
             /** @enum {string} */
-            kind: "temperature" | "fan" | "power supply";
+            kind: "temperature" | "fan" | "voltage" | "current" | "power supply" | "memory" | "drive" | "processor" | "other";
             name: string;
             reading: string;
             health: string;
@@ -2687,7 +2699,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ConnectRequest"];
+                "application/json": components["schemas"]["ConnectInterfaceRequest"];
             };
         };
         responses: {

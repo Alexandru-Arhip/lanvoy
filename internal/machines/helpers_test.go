@@ -18,8 +18,8 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
-	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish/redfishtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
@@ -71,7 +71,7 @@ type pretendMachine struct {
 
 // powered ties a pretend machine to its management interface, powered on.
 func (p *pretendMachine) powered(i *redfishtest.Interface) {
-	i.Update(func(s *redfishtest.System) { s.Power = redfish.PowerOn })
+	i.Update(func(s *redfishtest.System) { s.Power = management.PowerOn })
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.power = i
@@ -83,7 +83,7 @@ func (p *pretendMachine) on() bool {
 	if p.power == nil {
 		return true
 	}
-	if p.power.System().Power != redfish.PowerOn {
+	if p.power.System().Power != management.PowerOn {
 		p.wasOff = true
 		return false
 	}
@@ -486,7 +486,7 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			return nil, errors.New("exit status 1: sudo: a password is required")
 		}
 		if p.power != nil {
-			p.power.Update(func(s *redfishtest.System) { s.Power = redfish.PowerOff })
+			p.power.Update(func(s *redfishtest.System) { s.Power = management.PowerOff })
 		}
 		return nil, nil
 	case readScript:

@@ -58,19 +58,37 @@ func (e AccountState) Valid() bool {
 
 // Defines values for ChosenPackageOrigin.
 const (
-	Official ChosenPackageOrigin = "official"
-	Other    ChosenPackageOrigin = "other"
-	Unknown  ChosenPackageOrigin = "unknown"
+	ChosenPackageOriginOfficial ChosenPackageOrigin = "official"
+	ChosenPackageOriginOther    ChosenPackageOrigin = "other"
+	ChosenPackageOriginUnknown  ChosenPackageOrigin = "unknown"
 )
 
 // Valid indicates whether the value is a known member of the ChosenPackageOrigin enum.
 func (e ChosenPackageOrigin) Valid() bool {
 	switch e {
-	case Official:
+	case ChosenPackageOriginOfficial:
 		return true
-	case Other:
+	case ChosenPackageOriginOther:
 		return true
-	case Unknown:
+	case ChosenPackageOriginUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConnectInterfaceRequestProtocol.
+const (
+	ConnectInterfaceRequestProtocolIpmi    ConnectInterfaceRequestProtocol = "ipmi"
+	ConnectInterfaceRequestProtocolRedfish ConnectInterfaceRequestProtocol = "redfish"
+)
+
+// Valid indicates whether the value is a known member of the ConnectInterfaceRequestProtocol enum.
+func (e ConnectInterfaceRequestProtocol) Valid() bool {
+	switch e {
+	case ConnectInterfaceRequestProtocolIpmi:
+		return true
+	case ConnectInterfaceRequestProtocolRedfish:
 		return true
 	default:
 		return false
@@ -226,13 +244,16 @@ func (e MachineState) Valid() bool {
 
 // Defines values for ManagementInterfaceProtocol.
 const (
-	Redfish ManagementInterfaceProtocol = "redfish"
+	ManagementInterfaceProtocolIpmi    ManagementInterfaceProtocol = "ipmi"
+	ManagementInterfaceProtocolRedfish ManagementInterfaceProtocol = "redfish"
 )
 
 // Valid indicates whether the value is a known member of the ManagementInterfaceProtocol enum.
 func (e ManagementInterfaceProtocol) Valid() bool {
 	switch e {
-	case Redfish:
+	case ManagementInterfaceProtocolIpmi:
+		return true
+	case ManagementInterfaceProtocolRedfish:
 		return true
 	default:
 		return false
@@ -364,19 +385,37 @@ func (e ScopeLevel) Valid() bool {
 
 // Defines values for SensorKind.
 const (
-	Fan         SensorKind = "fan"
-	PowerSupply SensorKind = "power supply"
-	Temperature SensorKind = "temperature"
+	SensorKindCurrent     SensorKind = "current"
+	SensorKindDrive       SensorKind = "drive"
+	SensorKindFan         SensorKind = "fan"
+	SensorKindMemory      SensorKind = "memory"
+	SensorKindOther       SensorKind = "other"
+	SensorKindPowerSupply SensorKind = "power supply"
+	SensorKindProcessor   SensorKind = "processor"
+	SensorKindTemperature SensorKind = "temperature"
+	SensorKindVoltage     SensorKind = "voltage"
 )
 
 // Valid indicates whether the value is a known member of the SensorKind enum.
 func (e SensorKind) Valid() bool {
 	switch e {
-	case Fan:
+	case SensorKindCurrent:
 		return true
-	case PowerSupply:
+	case SensorKindDrive:
 		return true
-	case Temperature:
+	case SensorKindFan:
+		return true
+	case SensorKindMemory:
+		return true
+	case SensorKindOther:
+		return true
+	case SensorKindPowerSupply:
+		return true
+	case SensorKindProcessor:
+		return true
+	case SensorKindTemperature:
+		return true
+	case SensorKindVoltage:
 		return true
 	default:
 		return false
@@ -728,6 +767,19 @@ type ChosenPackage struct {
 // ChosenPackageOrigin Where it came from; unknown while the machine has no package lists.
 type ChosenPackageOrigin string
 
+// ConnectInterfaceRequest defines model for ConnectInterfaceRequest.
+type ConnectInterfaceRequest struct {
+	// Address The interface's host, with its port when it is not the protocol's own, 443 or 623.
+	Address string `json:"address"`
+
+	// Credentials The handle of credentials kept for this.
+	Credentials string                          `json:"credentials"`
+	Protocol    ConnectInterfaceRequestProtocol `json:"protocol"`
+}
+
+// ConnectInterfaceRequestProtocol defines model for ConnectInterfaceRequest.Protocol.
+type ConnectInterfaceRequestProtocol string
+
 // ConnectRequest defines model for ConnectRequest.
 type ConnectRequest struct {
 	Address string `json:"address"`
@@ -986,7 +1038,7 @@ type Machine struct {
 
 	// ManagementInterface A machine's management interface: the power and health read each
 	// round, and the hardware read every hour and after each change of
-	// Lanvoy's.
+	// Lanvoy's. Over IPMI, each round reads every sensor too.
 	ManagementInterface *ManagementInterface `json:"managementInterface,omitempty"`
 	MissedReads         int                  `json:"missedReads"`
 
@@ -1067,12 +1119,15 @@ type MachinesRequest struct {
 
 // ManagementInterface A machine's management interface: the power and health read each
 // round, and the hardware read every hour and after each change of
-// Lanvoy's.
+// Lanvoy's. Over IPMI, each round reads every sensor too.
 type ManagementInterface struct {
 	Address string `json:"address"`
 
-	// Certificate The SHA-256 fingerprint of the one certificate Lanvoy trusts there.
-	Certificate string    `json:"certificate"`
+	// Certificate The SHA-256 fingerprint of the one certificate Lanvoy trusts at a Redfish interface; empty over IPMI.
+	Certificate string `json:"certificate"`
+
+	// CipherSuite The cipher suite an IPMI interface signs and encrypts with, 17 or 3.
+	CipherSuite *int      `json:"cipherSuite,omitempty"`
 	ConnectedAt time.Time `json:"connectedAt"`
 	Hardware    *Hardware `json:"hardware,omitempty"`
 
@@ -1080,7 +1135,7 @@ type ManagementInterface struct {
 	HardwareError  string     `json:"hardwareError"`
 	HardwareReadAt *time.Time `json:"hardwareReadAt,omitempty"`
 
-	// Health The whole system's health, in Redfish's words; empty when the interface gives none.
+	// Health The whole system's health, in Redfish's words, or over IPMI its worst sensor's; empty when the interface gives none.
 	Health      string `json:"health"`
 	MissedReads int    `json:"missedReads"`
 
@@ -1792,7 +1847,7 @@ type PreviewApplyUpdatesJSONRequestBody = ApplyUpdatesRequest
 type PreviewConnectJSONRequestBody = ConnectRequest
 
 // PreviewConnectInterfaceJSONRequestBody defines body for PreviewConnectInterface for application/json ContentType.
-type PreviewConnectInterfaceJSONRequestBody = ConnectRequest
+type PreviewConnectInterfaceJSONRequestBody = ConnectInterfaceRequest
 
 // PreviewApprovalForEveryChangeJSONRequestBody defines body for PreviewApprovalForEveryChange for application/json ContentType.
 type PreviewApprovalForEveryChangeJSONRequestBody = ApprovalMark

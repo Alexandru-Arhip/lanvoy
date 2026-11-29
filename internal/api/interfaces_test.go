@@ -6,15 +6,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
+	"github.com/Alexandru-Arhip/lanvoy/internal/ipmi/ipmitest"
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish/redfishtest"
 )
 
 func TestConnectingAManagementInterfaceIsPreviewedWithItsCertificate(t *testing.T) {
 	t.Parallel()
 	f := signedIn(t)
-	i := redfishtest.New(t, "admin", "secret", redfish.Hardware{
-		Identity: redfish.Identity{UUID: "4c4c4544-0042-3510-8051-b4c04f4e3132", SerialNumber: "B51QN12"},
+	i := redfishtest.New(t, "admin", "secret", management.Hardware{
+		Identity: management.Identity{UUID: "4c4c4544-0042-3510-8051-b4c04f4e3132", SerialNumber: "B51QN12"},
 	})
 	resp, body := f.do(t, http.MethodPost, "/credentials", `{"username": "admin", "password": "secret"}`)
 	if resp.StatusCode != http.StatusCreated {
@@ -22,7 +23,7 @@ func TestConnectingAManagementInterfaceIsPreviewedWithItsCertificate(t *testing.
 	}
 	handle := decode[CredentialsHandle](t, body).Handle
 
-	resp, body = f.do(t, http.MethodPost, "/machines/connect-interface", fmt.Sprintf(`{"address": %q, "credentials": %q}`, i.Address(), handle))
+	resp, body = f.do(t, http.MethodPost, "/machines/connect-interface", fmt.Sprintf(`{"protocol": "redfish", "address": %q, "credentials": %q}`, i.Address(), handle))
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("preview: %d %s", resp.StatusCode, body)
 	}
@@ -32,8 +33,33 @@ func TestConnectingAManagementInterfaceIsPreviewedWithItsCertificate(t *testing.
 		t.Errorf("the preview: %d %s", resp.StatusCode, body)
 	}
 
-	if resp, body := f.do(t, http.MethodPost, "/machines/connect-interface", fmt.Sprintf(`{"address": "https://%s", "credentials": %q}`, i.Address(), handle)); resp.StatusCode != http.StatusUnprocessableEntity {
+	if resp, body := f.do(t, http.MethodPost, "/machines/connect-interface", fmt.Sprintf(`{"protocol": "redfish", "address": "https://%s", "credentials": %q}`, i.Address(), handle)); resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("an address with a scheme: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := f.do(t, http.MethodPost, "/machines/connect-interface", fmt.Sprintf(`{"protocol": "snmp", "address": %q, "credentials": %q}`, i.Address(), handle)); resp.StatusCode != http.StatusUnprocessableEntity ||
+		!strings.Contains(body, "over Redfish or IPMI") {
+		t.Errorf("another protocol: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestConnectingAnIPMIInterfaceIsPreviewedWithItsCipherSuite(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	i := ipmitest.New(t, "admin", "secret")
+	resp, body := f.do(t, http.MethodPost, "/credentials", `{"username": "admin", "password": "secret"}`)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("credentials: %d %s", resp.StatusCode, body)
+	}
+	handle := decode[CredentialsHandle](t, body).Handle
+	resp, body = f.do(t, http.MethodPost, "/machines/connect-interface", fmt.Sprintf(`{"protocol": "ipmi", "address": %q, "credentials": %q}`, i.Address(), handle))
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("preview: %d %s", resp.StatusCode, body)
+	}
+	change := decode[Previewed](t, body).Change
+	resp, body = f.do(t, http.MethodGet, fmt.Sprintf("/changes/%d", change), "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "Record the machine PS-0001") ||
+		!strings.Contains(body, "which signs and encrypts with cipher suite 17") {
+		t.Errorf("the preview: %d %s", resp.StatusCode, body)
 	}
 }
 
@@ -72,7 +98,7 @@ func TestAMachineKnownThroughItsInterfaceShowsItsHardwareAndNoSystem(t *testing.
 		                                     connected_at, read_at, power, health, hardware, hardware_read_at)
 		VALUES ($1, 'redfish', '10.0.10.21', 'AB:CD', 'lanvoy', '\x00', '/redfish/v1/Systems/1', '4c4c4544-0042-3510-8051-b4c04f4e3132', 'B51QN12',
 		        now(), now(), 'On', 'OK', $2, now())`, id,
-		redfish.Hardware{Identity: redfish.Identity{Manufacturer: "Dell Inc."}, Firmware: []redfish.Firmware{{Name: "BIOS", Version: "1.10.2"}}}); err != nil {
+		management.Hardware{Identity: management.Identity{Manufacturer: "Dell Inc."}, Firmware: []management.Firmware{{Name: "BIOS", Version: "1.10.2"}}}); err != nil {
 		t.Fatal(err)
 	}
 	resp, body := f.do(t, http.MethodGet, fmt.Sprintf("/machines/%d", id), "")
@@ -90,5 +116,17 @@ func TestAMachineKnownThroughItsInterfaceShowsItsHardwareAndNoSystem(t *testing.
 	}
 	if strings.Contains(body, "password") {
 		t.Error("the machine's API form names a password")
+	}
+	if mi.CipherSuite != nil || mi.Protocol != ManagementInterfaceProtocolRedfish {
+		t.Errorf("a Redfish interface: protocol %s, cipher suite %v", mi.Protocol, mi.CipherSuite)
+	}
+
+	if _, err := f.db.Superuser.Exec(t.Context(), `
+		UPDATE live.machine_interfaces SET protocol = 'ipmi', certificate = '', system_path = '', cipher_suite = 3 WHERE machine_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	_, body = f.do(t, http.MethodGet, fmt.Sprintf("/machines/%d", id), "")
+	if mi := decode[Machine](t, body).ManagementInterface; mi.Protocol != ManagementInterfaceProtocolIpmi || mi.CipherSuite == nil || *mi.CipherSuite != 3 || mi.Certificate != "" {
+		t.Errorf("an IPMI interface: %+v", mi)
 	}
 }

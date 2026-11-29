@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/ipmi"
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
 )
 
@@ -20,16 +23,18 @@ import (
 // interface: an access change, as design/features/bare-metal.md says.
 const ConnectInterfaceKind = "connect-interface"
 
-// Redfish is the protocol of the interfaces Lanvoy connects so far.
-const Redfish = "redfish"
-
-// ManagementInterface is a machine's management interface as the record holds it.
+// ManagementInterface is a machine's management interface as the record
+// holds it: one per machine, over Redfish or IPMI.
 type ManagementInterface struct {
-	MachineID   int64
-	Protocol    string
-	Address     string
+	MachineID int64
+	Protocol  string
+	Address   string
+	// Certificate is the one a Redfish interface showed when it was
+	// connected; SystemPath, where it manages the system. CipherSuite is
+	// the one an IPMI interface signs and encrypts with.
 	Certificate string
 	SystemPath  string
+	CipherSuite uint8
 	// UUID and SerialNumber are the system's, as the interface reports
 	// them.
 	UUID         string
@@ -38,22 +43,25 @@ type ManagementInterface struct {
 
 	// State is the power and health read each round, at ReadAt; zero until
 	// read.
-	State       redfish.State
+	State       management.State
 	ReadAt      time.Time
 	Reachable   bool
 	MissedReads int
 	ReadError   string
 
 	// Hardware is the last full read, at HardwareReadAt; nil until read.
-	// HardwareError says why the last try failed, if it did.
-	Hardware       *redfish.Hardware
+	// HardwareError says why the last try failed, if it did. Over IPMI, the
+	// sensors in it are each round's.
+	Hardware       *management.Hardware
 	HardwareReadAt time.Time
 	HardwareError  string
 }
 
-// ConnectInterfaceParameters say which management interface to connect, and
-// with which given credentials, by their handle.
+// ConnectInterfaceParameters say which management interface to connect, over
+// which protocol, Redfish when none is given, and with which given
+// credentials, by their handle.
 type ConnectInterfaceParameters struct {
+	Protocol    string `json:"protocol,omitempty"`
 	Address     string `json:"address"`
 	Credentials string `json:"credentials"`
 	// RequestedBy is the person who asks, who gets the whole scope on the
@@ -66,20 +74,22 @@ func (s *Service) machineInterface(ctx context.Context, machineID int64) (*Manag
 	return s.interfaceWhere(ctx, "machine_id = $1", machineID)
 }
 
-// interfaceAt returns the management interface at address, or nil.
-func (s *Service) interfaceAt(ctx context.Context, address string) (*ManagementInterface, error) {
-	return s.interfaceWhere(ctx, "address = $1", address)
+// interfaceAt returns the management interface of a protocol at address, or
+// nil.
+func (s *Service) interfaceAt(ctx context.Context, address, protocol string) (*ManagementInterface, error) {
+	return s.interfaceWhere(ctx, "address = $1 AND protocol = $2", address, protocol)
 }
 
-func (s *Service) interfaceWhere(ctx context.Context, where string, arg any) (*ManagementInterface, error) {
+func (s *Service) interfaceWhere(ctx context.Context, where string, args ...any) (*ManagementInterface, error) {
 	var i ManagementInterface
 	var readAt, hardwareReadAt *time.Time
+	var suite *uint8
 	var power, health string
 	err := s.db.QueryRow(ctx, `
-		SELECT machine_id, protocol, address, certificate, system_path, uuid, serial_number, connected_at,
+		SELECT machine_id, protocol, address, certificate, system_path, cipher_suite, uuid, serial_number, connected_at,
 		       read_at, power, health, reachable, missed_reads, read_error, hardware, hardware_read_at, hardware_error
-		FROM live.machine_interfaces WHERE `+where+` ORDER BY protocol LIMIT 1`, arg).Scan(
-		&i.MachineID, &i.Protocol, &i.Address, &i.Certificate, &i.SystemPath, &i.UUID, &i.SerialNumber, &i.ConnectedAt,
+		FROM live.machine_interfaces WHERE `+where, args...).Scan(
+		&i.MachineID, &i.Protocol, &i.Address, &i.Certificate, &i.SystemPath, &suite, &i.UUID, &i.SerialNumber, &i.ConnectedAt,
 		&readAt, &power, &health, &i.Reachable, &i.MissedReads, &i.ReadError, &i.Hardware, &hardwareReadAt, &i.HardwareError)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -87,7 +97,10 @@ func (s *Service) interfaceWhere(ctx context.Context, where string, arg any) (*M
 	if err != nil {
 		return nil, fmt.Errorf("read the management interface: %w", err)
 	}
-	i.State = redfish.State{Power: power, Health: redfish.Health(health)}
+	i.State = management.State{Power: power, Health: management.Health(health)}
+	if suite != nil {
+		i.CipherSuite = *suite
+	}
 	if readAt != nil {
 		i.ReadAt = *readAt
 	}
@@ -97,22 +110,38 @@ func (s *Service) interfaceWhere(ctx context.Context, where string, arg any) (*M
 	return &i, nil
 }
 
-// dialInterface returns a client that signs in to the interface with
-// Lanvoy's own account, and refuses an interface whose certificate changed
-// since it was connected.
-func (s *Service) dialInterface(ctx context.Context, i *ManagementInterface) (*redfish.Client, error) {
+// interfaceAccount returns Lanvoy's own account on an interface.
+func (s *Service) interfaceAccount(ctx context.Context, i *ManagementInterface) (string, string, error) {
 	var username string
 	var sealed []byte
-	if err := s.db.QueryRow(ctx,
-		"SELECT username, password FROM live.machine_interfaces WHERE machine_id = $1 AND protocol = $2",
-		i.MachineID, i.Protocol).Scan(&username, &sealed); err != nil {
-		return nil, fmt.Errorf("read Lanvoy's account on the management interface at %s: %w", i.Address, err)
+	if err := s.db.QueryRow(ctx, "SELECT username, password FROM live.machine_interfaces WHERE machine_id = $1",
+		i.MachineID).Scan(&username, &sealed); err != nil {
+		return "", "", fmt.Errorf("read Lanvoy's account on the management interface at %s: %w", i.Address, err)
 	}
 	password, err := s.box.Open(sealed, interfacePlace(i.MachineID, i.Protocol))
 	if err != nil {
-		return nil, fmt.Errorf("the password Lanvoy keeps for the management interface at %s: %w", i.Address, err)
+		return "", "", fmt.Errorf("the password Lanvoy keeps for the management interface at %s: %w", i.Address, err)
 	}
-	return redfish.New(i.Address, username, string(password), i.Certificate), nil
+	return username, string(password), nil
+}
+
+// dialInterface returns a client signed in to the interface with Lanvoy's
+// own account: over Redfish, one that refuses an interface whose
+// certificate changed since it was connected; over IPMI, one with the
+// cipher suite chosen then.
+func (s *Service) dialInterface(ctx context.Context, i *ManagementInterface) (managementClient, error) {
+	username, password, err := s.interfaceAccount(ctx, i)
+	if err != nil {
+		return nil, err
+	}
+	if i.Protocol == IPMI {
+		c, err := ipmi.Dial(ctx, i.Address, username, password, i.CipherSuite)
+		if err != nil {
+			return nil, err
+		}
+		return ipmiClient{c: c, s: s, machine: i.MachineID}, nil
+	}
+	return redfishClient{c: redfish.New(i.Address, username, password, i.Certificate), path: i.SystemPath}, nil
 }
 
 func interfacePlace(machineID int64, protocol string) string {
@@ -129,18 +158,18 @@ const (
 )
 
 // matchMachine finds the machine with a hardware identity: by its system
-// UUID, as written or with its first three fields' bytes in the other order,
-// since vendors write them both ways; failing that, by a serial number that
-// is no placeholder and that only one machine has. withoutOS limits it to
-// machines whose operating system Lanvoy does not reach yet.
+// UUID, in any of the byte orders vendors write it in; failing that, by a
+// serial number that is no placeholder and that only one machine has.
+// withoutOS limits it to machines whose operating system Lanvoy does not
+// reach yet.
 func (s *Service) matchMachine(ctx context.Context, uuid, serial string, withoutOS bool) (Machine, identityMatch, bool, error) {
 	only := ""
 	if withoutOS {
 		only = " AND NOT EXISTS (SELECT FROM live.machine_access a WHERE a.machine_id = m.id)"
 	}
 	var ids []int64
-	rows, err := s.db.Query(ctx, "SELECT id FROM live.machines m WHERE system_uuid::text IN ($1, $2)"+only+" ORDER BY id",
-		uuid, swapUUID(uuid))
+	rows, err := s.db.Query(ctx, "SELECT id FROM live.machines m WHERE system_uuid::text = ANY($1)"+only+" ORDER BY id",
+		uuidSpellings(uuid))
 	if err == nil {
 		ids, err = pgx.CollectRows(rows, pgx.RowTo[int64])
 	}
@@ -168,20 +197,48 @@ func (s *Service) matchMachine(ctx context.Context, uuid, serial string, without
 	return m, match, true, nil
 }
 
+// uuidSpellings lists the ways one system UUID is written: as written; with
+// the bytes of its first three fields in the other order, as SMBIOS stores
+// them; with all 16 in the other order, as IPMI's specification sends them;
+// and both. Each protocol, and each vendor, picks its own.
+func uuidSpellings(uuid string) []string {
+	swapped, reversed := swapUUID(uuid), reverseUUID(uuid)
+	all := []string{uuid, swapped, reversed, swapUUID(reversed), reverseUUID(swapped)}
+	slices.Sort(all)
+	return slices.Compact(all)
+}
+
+func uuidBytes(uuid string) ([]byte, bool) {
+	b, err := hex.DecodeString(strings.ReplaceAll(uuid, "-", ""))
+	return b, err == nil && len(b) == 16
+}
+
+func formatUUID(b []byte) string {
+	h := hex.EncodeToString(b)
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
 // swapUUID returns a UUID with the bytes of its first three fields in the
 // other order.
 func swapUUID(uuid string) string {
-	b, err := hex.DecodeString(strings.ReplaceAll(uuid, "-", ""))
-	if err != nil || len(b) != 16 {
+	b, ok := uuidBytes(uuid)
+	if !ok {
 		return uuid
 	}
 	for _, f := range [][2]int{{0, 4}, {4, 6}, {6, 8}} {
-		for i, j := f[0], f[1]-1; i < j; i, j = i+1, j-1 {
-			b[i], b[j] = b[j], b[i]
-		}
+		slices.Reverse(b[f[0]:f[1]])
 	}
-	h := hex.EncodeToString(b)
-	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+	return formatUUID(b)
+}
+
+// reverseUUID returns a UUID with all its bytes in the other order.
+func reverseUUID(uuid string) string {
+	b, ok := uuidBytes(uuid)
+	if !ok {
+		return uuid
+	}
+	slices.Reverse(b)
+	return formatUUID(b)
 }
 
 // usableUUID reports whether a system UUID identifies a machine: firmware
@@ -213,7 +270,7 @@ func usableSerial(serial string) bool {
 
 // label is what Lanvoy calls a machine it knows through its interface
 // alone: the host name the interface reports, or else its serial number.
-func label(id redfish.Identity) string {
+func label(id management.Identity) string {
 	if id.HostName != "" {
 		return id.HostName
 	}
@@ -231,8 +288,18 @@ func (s *Service) connectInterfaceAction(raw json.RawMessage) (changes.Action, e
 	if p.Credentials == "" {
 		return nil, errors.New("connecting a management interface needs the handle of the given credentials")
 	}
-	if err := redfish.CheckAddress(p.Address); err != nil {
-		return nil, err
+	switch p.Protocol {
+	case "", Redfish:
+		p.Protocol = Redfish
+		if err := redfish.CheckAddress(p.Address); err != nil {
+			return nil, err
+		}
+	case IPMI:
+		if err := ipmi.CheckAddress(p.Address); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("a management interface is connected over Redfish or IPMI, not %q", p.Protocol)
 	}
 	return &connectInterface{s: s, p: p}, nil
 }
@@ -253,13 +320,19 @@ func (c *connectInterface) Access() bool {
 // interfaceSight is what connecting finds at the address, and what Lanvoy
 // already knows of it.
 type interfaceSight struct {
+	id management.Identity
+	// path and certificate are a Redfish interface's; cipherSuite, an IPMI
+	// interface's.
 	path        string
-	id          redfish.Identity
 	certificate string
+	cipherSuite uint8
 	// joins is the machine the interface belongs to, if Lanvoy knows it,
 	// found by match.
 	joins *Machine
 	match identityMatch
+	// replaces is the machine's IPMI interface, which a Redfish one takes
+	// the place of.
+	replaces *ManagementInterface
 	// again: the interface is recorded already, for that machine.
 	again bool
 }
@@ -280,7 +353,7 @@ func (c *connectInterface) Steps(ctx context.Context) ([]changes.Step, error) {
 		}
 		steps = append(steps, &scopeStep{s: c.s, person: c.p.RequestedBy, name: name, machine: seen.machineName(),
 			find: func(ctx context.Context) (int64, error) {
-				i, err := c.s.interfaceAt(ctx, c.p.Address)
+				i, err := c.s.interfaceAt(ctx, c.p.Address, c.p.Protocol)
 				if err != nil || i == nil {
 					return 0, err
 				}
@@ -305,49 +378,86 @@ func (c *connectInterface) look(ctx context.Context) (interfaceSight, error) {
 	if err != nil {
 		return interfaceSight{}, err
 	}
-	known, err := c.s.interfaceAt(ctx, c.p.Address)
+	known, err := c.s.interfaceAt(ctx, c.p.Address, c.p.Protocol)
 	if err != nil {
 		return interfaceSight{}, err
 	}
-	var client *redfish.Client
+	var seen interfaceSight
 	switch {
 	case ok && creds.Password == "":
 		return interfaceSight{}, errors.New("a management interface signs in with a password")
 	case ok:
-		client = redfish.New(c.p.Address, creds.Username, creds.Password, "")
+		seen, err = c.visit(ctx, creds.Username, creds.Password, "", 0)
 	case known != nil:
-		if client, err = c.s.dialInterface(ctx, known); err != nil {
+		username, password, err := c.s.interfaceAccount(ctx, known)
+		if err != nil {
+			return interfaceSight{}, err
+		}
+		seen, err = c.visit(ctx, username, password, known.Certificate, known.CipherSuite)
+		if err != nil {
 			return interfaceSight{}, err
 		}
 	default:
 		return interfaceSight{}, ErrCredentialsGone
 	}
-	defer client.Close()
-	path, id, err := client.System(ctx)
 	if err != nil {
-		return interfaceSight{}, fmt.Errorf("reach the management interface at %s: %w", c.p.Address, err)
+		return interfaceSight{}, err
 	}
-	if !usableUUID(id.UUID) {
-		return interfaceSight{}, fmt.Errorf("the management interface at %s reports no usable system UUID: %q", c.p.Address, id.UUID)
+	if !usableUUID(seen.id.UUID) {
+		return interfaceSight{}, fmt.Errorf("the management interface at %s reports no usable system UUID: %q", c.p.Address, seen.id.UUID)
 	}
-	seen := interfaceSight{path: path, id: id, certificate: client.Certificate()}
-	m, match, found, err := c.s.matchMachine(ctx, id.UUID, id.SerialNumber, false)
+	m, match, found, err := c.s.matchMachine(ctx, seen.id.UUID, seen.id.SerialNumber, false)
 	if err != nil {
 		return interfaceSight{}, err
 	}
 	if found {
 		seen.joins, seen.match = &m, match
-		if m.Management != nil && m.Management.Address != c.p.Address {
-			return interfaceSight{}, fmt.Errorf("%s has a management interface at %s already", m.HostName, m.Management.Address)
+		switch had := m.Management; {
+		case had == nil:
+		case had.Protocol == Redfish && c.p.Protocol == IPMI:
+			return interfaceSight{}, fmt.Errorf("%s is connected over Redfish at %s, which serves all IPMI does", m.HostName, had.Address)
+		case had.Protocol == IPMI && c.p.Protocol == Redfish:
+			seen.replaces = had
+		case had.Address != c.p.Address:
+			return interfaceSight{}, fmt.Errorf("%s has a management interface at %s already", m.HostName, had.Address)
 		}
 	}
 	seen.again = known != nil && found && known.MachineID == m.ID
 	return seen, nil
 }
 
+// visit signs in to the interface with an account, and reads the system it
+// manages. pin is the certificate a Redfish interface must show, and suite
+// the cipher suite an IPMI interface must sign in with; empty for any.
+func (c *connectInterface) visit(ctx context.Context, username, password, pin string, suite uint8) (interfaceSight, error) {
+	if c.p.Protocol == IPMI {
+		var suites []uint8
+		if suite != 0 {
+			suites = []uint8{suite}
+		}
+		client, err := ipmi.Dial(ctx, c.p.Address, username, password, suites...)
+		if err != nil {
+			return interfaceSight{}, err
+		}
+		defer client.Close()
+		id, err := client.Identity(ctx)
+		if err != nil {
+			return interfaceSight{}, err
+		}
+		return interfaceSight{id: id, cipherSuite: client.CipherSuite()}, nil
+	}
+	client := redfish.New(c.p.Address, username, password, pin)
+	defer client.Close()
+	path, id, err := client.System(ctx)
+	if err != nil {
+		return interfaceSight{}, fmt.Errorf("reach the management interface at %s: %w", c.p.Address, err)
+	}
+	return interfaceSight{path: path, id: id, certificate: client.Certificate()}, nil
+}
+
 // interfaceRecordStep records the interface, with the certificate it showed
-// and a password of Lanvoy's own for it, beside the machine it belongs to,
-// or with a new machine.
+// or the cipher suite it signs in with, and a password of Lanvoy's own for
+// it, beside the machine it belongs to, or with a new machine.
 type interfaceRecordStep struct {
 	c    *connectInterface
 	seen interfaceSight
@@ -355,6 +465,13 @@ type interfaceRecordStep struct {
 
 func (s *interfaceRecordStep) Name() string {
 	where := fmt.Sprintf("the Redfish interface at %s, trusting its certificate, SHA-256 %s", s.c.p.Address, s.seen.certificate)
+	if s.c.p.Protocol == IPMI {
+		where = fmt.Sprintf("the IPMI interface at %s, which signs and encrypts with cipher suite %d", s.c.p.Address, s.seen.cipherSuite)
+	}
+	replacing := ""
+	if r := s.seen.replaces; r != nil {
+		replacing = fmt.Sprintf(", in place of its IPMI interface at %s", r.Address)
+	}
 	switch {
 	case s.seen.again:
 		return fmt.Sprintf("Record %s, again, as %s's", where, s.seen.joins.HostName)
@@ -363,7 +480,8 @@ func (s *interfaceRecordStep) Name() string {
 		if s.seen.match == bySerial {
 			value = s.seen.id.SerialNumber
 		}
-		return fmt.Sprintf("Record %s, as the interface of %s, which Lanvoy knows already: its %s, %s, matches", where, s.seen.joins.HostName, s.seen.match, value)
+		return fmt.Sprintf("Record %s, as the interface of %s, which Lanvoy knows already: its %s, %s, matches%s",
+			where, s.seen.joins.HostName, s.seen.match, value, replacing)
 	default:
 		return fmt.Sprintf("Record the machine %s, system UUID %s, serial number %s, known through %s", label(s.seen.id), s.seen.id.UUID, orNone(s.seen.id.SerialNumber), where)
 	}
@@ -381,21 +499,26 @@ func (s *interfaceRecordStep) Effects() changes.Effects {
 }
 
 func (s *interfaceRecordStep) Done(ctx context.Context) (bool, error) {
-	i, err := s.c.s.interfaceAt(ctx, s.c.p.Address)
+	i, err := s.c.s.interfaceAt(ctx, s.c.p.Address, s.c.p.Protocol)
 	if err != nil || i == nil {
 		return false, err
 	}
 	if s.seen.joins != nil && i.MachineID != s.seen.joins.ID {
 		return false, nil
 	}
-	return i.Certificate == s.seen.certificate && i.SystemPath == s.seen.path, nil
+	return i.Certificate == s.seen.certificate && i.SystemPath == s.seen.path && i.CipherSuite == s.seen.cipherSuite, nil
 }
 
 func (s *interfaceRecordStep) Do(ctx context.Context) error {
-	id, now := s.seen.id, s.c.s.now()
+	id, now, protocol := s.seen.id, s.c.s.now(), s.c.p.Protocol
 	var connectedBy *int64
 	if changeID, ok := changes.ChangeID(ctx); ok {
 		connectedBy = &changeID
+	}
+	var suite *int16
+	if protocol == IPMI {
+		v := int16(s.seen.cipherSuite)
+		suite = &v
 	}
 	serial := ""
 	if usableSerial(id.SerialNumber) {
@@ -409,6 +532,10 @@ func (s *interfaceRecordStep) Do(ctx context.Context) error {
 				machineID, serial); err != nil {
 				return err
 			}
+			// A Redfish interface takes the place of the machine's IPMI one.
+			if _, err := tx.Exec(ctx, "DELETE FROM live.machine_interfaces WHERE machine_id = $1 AND protocol <> $2", machineID, protocol); err != nil {
+				return err
+			}
 		} else if err := tx.QueryRow(ctx, `
 			INSERT INTO live.machines (system_uuid, serial_number, address, state, connected_at, connected_by,
 			                           host_name, distribution, version, kernel, time_zone)
@@ -416,13 +543,13 @@ func (s *interfaceRecordStep) Do(ctx context.Context) error {
 			id.UUID, serial, Observed, now, connectedBy, label(id)).Scan(&machineID); err != nil {
 			return err
 		}
-		sealed := s.c.s.box.Seal([]byte(redfish.NewPassword()), interfacePlace(machineID, Redfish))
+		sealed := s.c.s.box.Seal([]byte(management.NewPassword(passwordLength(protocol))), interfacePlace(machineID, protocol))
 		tag, err := tx.Exec(ctx, `
 			UPDATE live.machine_interfaces
-			SET certificate = $3, password = $4, system_path = $5, uuid = $6, serial_number = $7,
+			SET certificate = $4, password = $5, system_path = $6, cipher_suite = $7, uuid = $8, serial_number = $9,
 			    reachable = true, missed_reads = 0, read_error = ''
-			WHERE address = $1 AND machine_id = $2`,
-			s.c.p.Address, machineID, s.seen.certificate, sealed, s.seen.path, id.UUID, id.SerialNumber)
+			WHERE address = $1 AND machine_id = $2 AND protocol = $3`,
+			s.c.p.Address, machineID, protocol, s.seen.certificate, sealed, s.seen.path, suite, id.UUID, id.SerialNumber)
 		if err != nil || tag.RowsAffected() == 1 {
 			return err
 		}
@@ -433,15 +560,16 @@ func (s *interfaceRecordStep) Do(ctx context.Context) error {
 		}
 		_, err = tx.Exec(ctx, `
 			INSERT INTO live.machine_interfaces (machine_id, protocol, address, certificate, username, password,
-			                                     system_path, uuid, serial_number, connected_at, connected_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			machineID, Redfish, s.c.p.Address, s.seen.certificate, AccountName, sealed,
-			s.seen.path, id.UUID, id.SerialNumber, now, connectedBy)
+			                                     system_path, cipher_suite, uuid, serial_number, connected_at, connected_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			machineID, protocol, s.c.p.Address, s.seen.certificate, AccountName, sealed,
+			s.seen.path, suite, id.UUID, id.SerialNumber, now, connectedBy)
 		return err
 	})
 	if err != nil {
 		return err
 	}
+	s.c.s.sensorDefinitions.Delete(machineID)
 	if s.c.s.flags != nil {
 		_ = s.c.s.flags.Clear(ctx, certificateFlag(machineID))
 	}
@@ -466,6 +594,9 @@ type interfaceAccountStep struct {
 }
 
 func (s *interfaceAccountStep) Name() string {
+	if s.c.p.Protocol == IPMI {
+		return fmt.Sprintf("Create Lanvoy's own account, %s, as administrator, on the IPMI interface at %s", AccountName, s.c.p.Address)
+	}
 	return fmt.Sprintf("Create Lanvoy's own account, %s, with the %s role, on the Redfish interface at %s",
 		AccountName, redfish.Administrator, s.c.p.Address)
 }
@@ -476,16 +607,19 @@ func (s *interfaceAccountStep) Effects() changes.Effects {
 
 // Done reports whether Lanvoy signs in with its own account.
 func (s *interfaceAccountStep) Done(ctx context.Context) (bool, error) {
-	i, err := s.c.s.interfaceAt(ctx, s.c.p.Address)
+	i, err := s.c.s.interfaceAt(ctx, s.c.p.Address, s.c.p.Protocol)
 	if err != nil || i == nil {
 		return false, err
 	}
 	client, err := s.c.s.dialInterface(ctx, i)
+	if errors.Is(err, ipmi.ErrUnauthorized) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
 	defer client.Close()
-	return client.SignsIn(ctx, i.SystemPath)
+	return client.SignsIn(ctx)
 }
 
 func (s *interfaceAccountStep) Do(ctx context.Context) error {
@@ -496,25 +630,31 @@ func (s *interfaceAccountStep) Do(ctx context.Context) error {
 	if !ok {
 		return ErrCredentialsGone
 	}
-	i, err := s.c.s.interfaceAt(ctx, s.c.p.Address)
+	i, err := s.c.s.interfaceAt(ctx, s.c.p.Address, s.c.p.Protocol)
 	if err != nil {
 		return err
 	}
 	if i == nil {
 		return fmt.Errorf("the management interface at %s is not recorded", s.c.p.Address)
 	}
-	var sealed []byte
-	if err := s.c.s.db.QueryRow(ctx, "SELECT password FROM live.machine_interfaces WHERE machine_id = $1 AND protocol = $2",
-		i.MachineID, i.Protocol).Scan(&sealed); err != nil {
-		return err
-	}
-	password, err := s.c.s.box.Open(sealed, interfacePlace(i.MachineID, i.Protocol))
+	_, password, err := s.c.s.interfaceAccount(ctx, i)
 	if err != nil {
 		return err
 	}
+	if i.Protocol == IPMI {
+		client, err := ipmi.Dial(ctx, i.Address, creds.Username, creds.Password, i.CipherSuite)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		if err := client.SetAccount(ctx, AccountName, password); err != nil {
+			return fmt.Errorf("create the account: %w", err)
+		}
+		return nil
+	}
 	client := redfish.New(i.Address, creds.Username, creds.Password, i.Certificate)
 	defer client.Close()
-	if err := client.SetAccount(ctx, AccountName, string(password), redfish.Administrator); err != nil {
+	if err := client.SetAccount(ctx, AccountName, password, redfish.Administrator); err != nil {
 		return fmt.Errorf("create the account: %w", err)
 	}
 	return nil
