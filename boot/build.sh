@@ -53,6 +53,11 @@ tree=${work:?}/mkosi/lanvoy-boot
 	printf 'build.sh: mkosi built no system in %s\n' "$tree" >&2
 	exit 1
 }
+# The files the image adds take fixed modes, whatever the checkout gave
+# them, so the builder's umask changes no byte.
+(find mkosi.extra -mindepth 1 -type d -printf '%P\0') | (cd "$tree" && xargs -0 -r chmod 0755)
+(find mkosi.extra -type f -perm -u=x -printf '%P\0') | (cd "$tree" && xargs -0 -r chmod 0755)
+(find mkosi.extra -type f ! -perm -u=x -printf '%P\0') | (cd "$tree" && xargs -0 -r chmod 0644)
 kernel=$(ls "$tree/usr/lib/modules")
 cp "$tree/boot/vmlinuz-$kernel" "$work/vmlinuz"
 # What a system that waits for Lanvoy needs no driver or firmware for.
