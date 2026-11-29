@@ -183,6 +183,29 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /machines/connect-interface:
+    post:
+      operationId: previewConnectInterface
+      summary: Preview connecting a machine's management interface
+      description: |
+        An access change, which an admin approves. Lanvoy signs in over
+        Redfish with the kept credentials once, to create its own account,
+        and trusts the certificate the interface shows now. A machine Lanvoy
+        knows already by its system UUID or serial number gains the
+        interface; any other becomes a new machine.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /machines/{machine}:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -616,10 +639,80 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /power-on:
+    post:
+      operationId: previewPowerOn
+      summary: Preview powering machines on through their management interfaces, one at a time
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MachinesRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /shut-down:
+    post:
+      operationId: previewShutDown
+      summary: Preview shutting machines down cleanly, one at a time
+      description: |
+        Through the operating system on a machine Lanvoy acts on over SSH;
+        otherwise by pressing the power button through the management
+        interface. Lanvoy never forces the power off on its own.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MachinesRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /force-off:
+    post:
+      operationId: previewForceOff
+      summary: Preview cutting machines' power through their management interfaces, one at a time
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MachinesRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /restart:
     post:
       operationId: previewRestart
       summary: Preview restarting machines, one at a time
+      description: |
+        Through the operating system on a machine Lanvoy acts on over SSH;
+        otherwise cleanly through the management interface.
       requestBody:
         required: true
         content:
@@ -2269,6 +2362,16 @@ components:
           items:
             type: integer
             format: int64
+    MachinesRequest:
+      type: object
+      additionalProperties: false
+      required: [machines]
+      properties:
+        machines:
+          type: array
+          items:
+            type: integer
+            format: int64
     MachineNetwork:
       description: The machine's network, once read; IPv4 only, without loopback and the interfaces guests and containers bring.
       type: object
@@ -2683,12 +2786,19 @@ components:
           description: Needed when the change is the approver's own.
     Machine:
       type: object
-      required: [id, systemUuid, address, state, connectedAt, readAt, hostName, distribution, version, kernel, startedAt, timeZone, products, approvalForEveryChange, localUsers, reachable, missedReads, readError]
+      description: |
+        A machine, reached through its operating system over SSH, through its
+        management interface, or both. Known through its interface alone, it
+        has no address and no system yet; its host name is the one the
+        interface reports, or else its serial number.
+      required: [id, systemUuid, serialNumber, address, state, connectedAt, osReached, hostName, distribution, version, kernel, timeZone, products, approvalForEveryChange, localUsers, reachable, missedReads, readError]
       properties:
         id:
           type: integer
           format: int64
         systemUuid:
+          type: string
+        serialNumber:
           type: string
         address:
           type: string
@@ -2698,10 +2808,15 @@ components:
         connectedAt:
           type: string
           format: date-time
+        osReached:
+          description: Lanvoy reaches its operating system over SSH.
+          type: boolean
         readAt:
           type: string
           format: date-time
-          description: When its facts were read; an unreachable machine keeps its last ones.
+          description: When its operating system's facts were read; an unreachable machine keeps its last ones. Absent until Lanvoy reaches one.
+        managementInterface:
+          $ref: "#/components/schemas/ManagementInterface"
         hostName:
           type: string
         distribution:
@@ -2713,6 +2828,7 @@ components:
         startedAt:
           type: string
           format: date-time
+          description: When its operating system started; absent until Lanvoy reaches one.
         timeZone:
           type: string
         products:
@@ -2741,6 +2857,166 @@ components:
         missedReads:
           type: integer
         readError:
+          type: string
+    ManagementInterface:
+      type: object
+      description: |
+        A machine's management interface: the power and health read each
+        round, and the hardware read every hour and after each change of
+        Lanvoy's.
+      required: [protocol, address, certificate, uuid, serialNumber, connectedAt, power, health, reachable, missedReads, readError, hardwareError]
+      properties:
+        protocol:
+          type: string
+          enum: [redfish]
+        address:
+          type: string
+        certificate:
+          description: The SHA-256 fingerprint of the one certificate Lanvoy trusts there.
+          type: string
+        uuid:
+          description: The system UUID, as the interface reports it.
+          type: string
+        serialNumber:
+          type: string
+        connectedAt:
+          type: string
+          format: date-time
+        readAt:
+          type: string
+          format: date-time
+        power:
+          description: On or Off, as the interface last reported it; empty until read.
+          type: string
+        health:
+          description: The whole system's health, in Redfish's words; empty when the interface gives none.
+          type: string
+        reachable:
+          type: boolean
+        missedReads:
+          type: integer
+        readError:
+          type: string
+        hardware:
+          $ref: "#/components/schemas/Hardware"
+        hardwareReadAt:
+          type: string
+          format: date-time
+        hardwareError:
+          description: Why the last full read failed, if it did.
+          type: string
+    Hardware:
+      type: object
+      required: [manufacturer, model, processors, memoryGiB, memory, disks, networkCards, firmware, sensors]
+      properties:
+        manufacturer:
+          type: string
+        model:
+          type: string
+        processors:
+          type: array
+          items:
+            $ref: "#/components/schemas/Processor"
+        memoryGiB:
+          type: number
+          format: double
+        memory:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemoryModule"
+        disks:
+          type: array
+          items:
+            $ref: "#/components/schemas/Disk"
+        networkCards:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkCard"
+        firmware:
+          type: array
+          items:
+            $ref: "#/components/schemas/Firmware"
+        sensors:
+          type: array
+          items:
+            $ref: "#/components/schemas/Sensor"
+    Processor:
+      type: object
+      required: [name, model, cores, threads, health]
+      properties:
+        name:
+          type: string
+        model:
+          type: string
+        cores:
+          type: integer
+        threads:
+          type: integer
+        health:
+          type: string
+    MemoryModule:
+      type: object
+      required: [name, capacityMiB, type, health]
+      properties:
+        name:
+          type: string
+        capacityMiB:
+          type: integer
+        type:
+          type: string
+        health:
+          type: string
+    Disk:
+      type: object
+      required: [name, model, serialNumber, capacityBytes, media, health]
+      properties:
+        name:
+          type: string
+        model:
+          type: string
+        serialNumber:
+          type: string
+        capacityBytes:
+          type: integer
+          format: int64
+        media:
+          type: string
+        health:
+          type: string
+    NetworkCard:
+      type: object
+      required: [name, mac, speedMbps, link, health]
+      properties:
+        name:
+          type: string
+        mac:
+          type: string
+        speedMbps:
+          type: integer
+        link:
+          type: string
+        health:
+          type: string
+    Firmware:
+      type: object
+      required: [name, version]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+    Sensor:
+      type: object
+      required: [kind, name, reading, health]
+      properties:
+        kind:
+          type: string
+          enum: [temperature, fan, power supply]
+        name:
+          type: string
+        reading:
+          type: string
+        health:
           type: string
     PlannedStep:
       type: object
@@ -3149,7 +3425,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, plan edit]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, plan edit]
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.

@@ -765,9 +765,18 @@ func (a *restartMachines) Targets() []string { return machineTargets(a.p.Machine
 
 func (a *restartMachines) Access() bool { return false }
 
+// Steps: each machine restarts through its operating system where Lanvoy
+// acts on it, and through its management interface otherwise.
 func (a *restartMachines) Steps(ctx context.Context) ([]changes.Step, error) {
 	steps := make([]changes.Step, 0, len(a.p.Machines))
 	for _, id := range a.p.Machines {
+		if m, err := a.s.Machine(ctx, id); err == nil && m.Management != nil && !throughOS(m) {
+			if m, err = a.s.switchable(ctx, id); err != nil {
+				return nil, err
+			}
+			steps = append(steps, &interfaceRestartStep{s: a.s, m: m})
+			continue
+		}
 		m, err := a.s.operable(ctx, id, true)
 		if err != nil {
 			return nil, err

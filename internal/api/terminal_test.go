@@ -26,7 +26,18 @@ func (f *fixture) adoptedMachine(t *testing.T, hostName string) int64 {
 		RETURNING id`, hostName).Scan(&id); err != nil {
 		t.Fatalf("add %s: %v", hostName, err)
 	}
+	f.connectedOverSSH(t, id)
 	return id
+}
+
+// connectedOverSSH records Lanvoy's access to a machine, as connecting it
+// does; the key is no key, since these tests never sign in.
+func (f *fixture) connectedOverSSH(t *testing.T, id int64) {
+	t.Helper()
+	if _, err := f.db.Superuser.Exec(t.Context(),
+		"INSERT INTO live.machine_access (machine_id, username, private_key, host_key) VALUES ($1, 'lanvoy', '\\x00', '')", id); err != nil {
+		t.Fatalf("record the access to machine %d: %v", id, err)
+	}
 }
 
 func TestATerminalSaysWhyItCannotOpenBeforeTheUpgrade(t *testing.T) {

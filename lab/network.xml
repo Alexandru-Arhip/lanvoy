@@ -3,7 +3,8 @@
   machine. lab.sh reads the machines from the host entries below, so this file
   alone names them: lab-1 and lab-2 are made from Debian's cloud image, lab-3
   from Ubuntu's, lab-pve from a disk with Proxmox VE and Proxmox Backup Server
-  that lab.sh builds once, and lab-image from the Lanvoy machine image.
+  that lab.sh builds once, lab-image from the Lanvoy machine image, and
+  lab-metal blank, reached through its management interface.
 -->
 <network>
   <name>lanvoy-lab</name>
@@ -18,6 +19,7 @@
       <host mac='52:54:00:4c:41:03' name='lab-image' ip='192.168.150.13'/>
       <host mac='52:54:00:4c:41:04' name='lab-pve' ip='192.168.150.14'/>
       <host mac='52:54:00:4c:41:05' name='lab-3' ip='192.168.150.15'/>
+      <host mac='52:54:00:4c:41:06' name='lab-metal' ip='192.168.150.16'/>
     </dhcp>
   </ip>
 </network>

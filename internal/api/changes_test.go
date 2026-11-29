@@ -161,6 +161,7 @@ func TestMachinesAreListedAndChecked(t *testing.T) {
 		RETURNING id`).Scan(&id); err != nil {
 		t.Fatalf("add a machine: %v", err)
 	}
+	f.connectedOverSSH(t, id)
 	_, body := f.do(t, http.MethodGet, "/machines", "")
 	if list := decode[[]Machine](t, body); len(list) != 1 || list[0].HostName != "lab-1" || list[0].Reachable {
 		t.Errorf("the machines are %+v, want lab-1, unreachable", list)

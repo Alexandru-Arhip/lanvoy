@@ -1,0 +1,49 @@
+<!--
+  lab-metal, a blank physical machine as Lanvoy finds one: an empty disk, no
+  operating system, reached through its management interface, which
+  sushy-tools emulates over libvirt. lab.sh fills in {{name}} and {{mac}}, and
+  leaves it powered off. libvirt gives each new machine a new system UUID, so
+  a machine created again is a new machine, as in real life.
+
+  It boots with UEFI, without Secure Boot, as the other lab machines do, and
+  its serial port carries its console.
+-->
+<domain type='kvm'>
+  <name>{{name}}</name>
+  <memory unit='GiB'>2</memory>
+  <vcpu>2</vcpu>
+  <os firmware='efi'>
+    <type arch='x86_64' machine='q35'>hvm</type>
+    <firmware>
+      <feature enabled='no' name='secure-boot'/>
+      <feature enabled='no' name='enrolled-keys'/>
+    </firmware>
+    <boot dev='hd'/>
+  </os>
+  <features>
+    <acpi/>
+    <apic/>
+  </features>
+  <cpu mode='host-passthrough'/>
+  <clock offset='utc'/>
+  <on_poweroff>destroy</on_poweroff>
+  <on_reboot>restart</on_reboot>
+  <on_crash>destroy</on_crash>
+  <devices>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2' discard='unmap'/>
+      <source file='/var/lib/libvirt/images/lanvoy-lab/{{name}}.qcow2'/>
+      <target dev='vda' bus='virtio'/>
+    </disk>
+    <interface type='network'>
+      <source network='lanvoy-lab'/>
+      <mac address='{{mac}}'/>
+      <model type='virtio'/>
+    </interface>
+    <serial type='pty'/>
+    <console type='pty'/>
+    <rng model='virtio'>
+      <backend model='random'>/dev/urandom</backend>
+    </rng>
+  </devices>
+</domain>

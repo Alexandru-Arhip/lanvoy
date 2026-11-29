@@ -51,6 +51,7 @@ Each kind is identified by something the infrastructure guarantees. Names and ad
 | Cluster                             | The platform's cluster ID                                 | Rename, members joining or leaving        |
 | Workload                            | The platform's name for it, within its machine or cluster | Restarts, scaling                         |
 
+- A physical machine is one machine however Lanvoy reaches it: a management interface and an operating system are the same machine when the system UUID matches, as written or with the bytes of its first three fields in the other order, since vendors write it both ways; failing that, when the serial number matches and is no placeholder, such as "To Be Filled By O.E.M.".
 - A replaced motherboard changes a physical machine's identity. Lanvoy asks the engineer whether it is the same machine, so its history and asset carry over.
 - A virtual machine deleted and created again is a new machine, even under the same name; its history starts anew.
 
@@ -59,7 +60,7 @@ Each kind is identified by something the infrastructure guarantees. Names and ad
 Things enter the model in three ways:
 
 - **Discovered:** connecting Lanvoy to a cluster reads in its members, virtual machines and workloads.
-- **Added:** an engineer adds a machine through its management interface or its operating system.
+- **Added:** an engineer adds a machine through its management interface or its operating system. Adding the other later joins it to the same machine; until then, a machine known through its interface alone has no address and no system, and its history starts with the interface.
 - **Created:** Lanvoy creates a virtual machine, or installs a physical machine from nothing.
 
 They leave in two ways, and their history stays in both:

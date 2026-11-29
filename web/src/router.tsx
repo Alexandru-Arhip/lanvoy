@@ -9,6 +9,7 @@ import {
 import { whenUnauthorized } from "./api/client";
 import { Change } from "./views/Change";
 import { Connect } from "./views/Connect";
+import { ConnectInterface } from "./views/ConnectInterface";
 import { Backups } from "./views/Backups";
 import { Certificate } from "./views/Certificate";
 import { EmergencyKeys } from "./views/EmergencyKeys";
@@ -74,6 +75,12 @@ const connectRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/connect",
   component: Connect,
+});
+
+const connectInterfaceRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/connect-interface",
+  component: ConnectInterface,
 });
 
 const keysRoute = createRoute({
@@ -205,6 +212,7 @@ export const routeTree = rootRoute.addChildren([
     machinesRoute,
     machineRoute,
     connectRoute,
+    connectInterfaceRoute,
     keysRoute,
     certificateRoute,
     backupsRoute,
