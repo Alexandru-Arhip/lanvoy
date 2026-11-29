@@ -1,0 +1,57 @@
+#!/bin/sh
+# Brings the network up with the address Lanvoy chose, without DHCP: on the
+# first card with a link from which the gateway answers, or Lanvoy itself
+# where no gateway stands between them. It says where it stands on the
+# screen and the serial console.
+set -u
+settings=/etc/lanvoy-boot/settings
+value() { sed -n "s/^$1=//p" "$settings" | head -n 1; }
+say() {
+	for tty in /dev/tty1 /dev/ttyS0; do
+		printf 'lanvoy: %s\r\n' "$*" >"$tty" 2>/dev/null || true
+	done
+}
+uptime() { cut -d. -f1 /proc/uptime; }
+
+address=$(value address)
+gateway=$(value gateway)
+probe=${gateway:-$(value lanvoy)}
+# An IPv6 address is usable at once, without the duplicate check, which
+# would hold it back while the probe runs; Lanvoy chose it from its plan.
+flags=
+case $address in
+*:*) flags=nodad ;;
+esac
+# answers reports whether the probe answers through card: ARP for IPv4,
+# which every host on the link answers, and ping for IPv6.
+answers() {
+	case $probe in
+	*:*) ping -6 -c 2 -W 2 -I "$1" "$probe" >/dev/null 2>&1 ;;
+	*) arping -c 2 -w 3 -I "$1" "$probe" >/dev/null 2>&1 ;;
+	esac
+}
+
+say "looking for a network card that reaches ${probe}"
+said=$(uptime)
+while :; do
+	# A card's link comes up a few seconds after the card.
+	for path in /sys/class/net/*; do
+		[ -e "$path/device" ] && ip link set "${path##*/}" up
+	done
+	for path in /sys/class/net/*; do
+		card=${path##*/}
+		[ -e "$path/device" ] && [ "$(cat "$path/carrier" 2>/dev/null)" = 1 ] || continue
+		ip address add "$address" dev "$card" ${flags:+"$flags"}
+		if answers "$card"; then
+			[ -n "$gateway" ] && ip route replace default via "$gateway" dev "$card"
+			say "${address} on ${card}; waiting for Lanvoy"
+			exit 0
+		fi
+		ip address del "$address" dev "$card"
+	done
+	if [ $(($(uptime) - said)) -ge 30 ]; then
+		say "no network card reaches ${probe} yet; trying again"
+		said=$(uptime)
+	fi
+	sleep 2
+done

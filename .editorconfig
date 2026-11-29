@@ -21,3 +21,7 @@ indent_style = tab
 # mkosi's scripts, which carry no extension either.
 [image/mkosi.*.chroot]
 indent_style = tab
+
+# The boot image's scripts, which carry no extension either.
+[boot/mkosi.extra/usr/lib/lanvoy-boot/*]
+indent_style = tab

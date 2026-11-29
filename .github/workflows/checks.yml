@@ -45,7 +45,7 @@ jobs:
   binary:
     name: Binary
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,8 +63,16 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       # The interface built into the binary, as make serve and releases build
-      # it, and the Debian package around it.
+      # it, and the Debian package around it, with Lanvoy's boot image.
       - run: make package
+      # The boot image, built again from nothing, gives the same bytes.
+      - run: |
+          built=$(cat bin/boot/lanvoy-boot.img.sha256)
+          rm -rf bin/boot bin/boot-cache
+          make boot-image
+          again=$(cat bin/boot/lanvoy-boot.img.sha256)
+          echo "first build $built, second build $again"
+          test "$built" = "$again"
 
   image:
     name: Image

@@ -1,0 +1,72 @@
+product_uuid=33ac388e-a0c1-4a53-9f4d-001ebb3b1cb8
+product_serial=33AC388EA0C14A539F4D001EBB3B1CB8
+sys_vendor=QEMU
+product_name=Ubuntu 24.04 PC (Q35 + ICH9, 2009)
+card=enp1s0 52:54:00:4c:41:06
+--- lsblk
+{
+   "blockdevices": [
+      {
+         "name": "sda",
+         "type": "disk",
+         "size": 118120448,
+         "model": "QEMU HARDDISK",
+         "serial": "1-0000:00:01.1:00.0-1",
+         "tran": "usb",
+         "rota": true,
+         "label": "LANVOY_BOOT",
+         "fstype": "iso9660",
+         "pttype": "gpt",
+         "children": [
+            {
+               "name": "sda1",
+               "type": "part",
+               "size": 32768,
+               "model": null,
+               "serial": null,
+               "tran": null,
+               "rota": true,
+               "label": null,
+               "fstype": null,
+               "pttype": "gpt"
+            },{
+               "name": "sda2",
+               "type": "part",
+               "size": 117710848,
+               "model": null,
+               "serial": null,
+               "tran": null,
+               "rota": true,
+               "label": "LANVOYBOOT",
+               "fstype": "vfat",
+               "pttype": "gpt"
+            },{
+               "name": "sda3",
+               "type": "part",
+               "size": 311296,
+               "model": null,
+               "serial": null,
+               "tran": null,
+               "rota": true,
+               "label": null,
+               "fstype": null,
+               "pttype": "gpt"
+            }
+         ]
+      },{
+         "name": "vda",
+         "type": "disk",
+         "size": 21474836480,
+         "model": null,
+         "serial": null,
+         "tran": "virtio",
+         "rota": true,
+         "label": null,
+         "fstype": null,
+         "pttype": null
+      }
+   ]
+}
+--- signatures
+sda iso9660 gpt gpt PMBR
+vda 

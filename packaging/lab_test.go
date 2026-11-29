@@ -190,9 +190,18 @@ func TestLabPackage(t *testing.T) {
 	if left != "0" {
 		t.Errorf("purging left %s of the database and its roles", left)
 	}
-	// agetty reads its terminal as its input, so ps names the terminal.
-	if prompts := m.run("", "ps -o tty= -C agetty || true"); !strings.Contains(prompts, "tty1") || !strings.Contains(prompts, "ttyS0") {
-		t.Errorf("after purging, the login prompts running are %q, want the screen's and the serial port's", prompts)
+	// agetty reads its terminal as its input, so ps names the terminal. The
+	// prompts start after purging returns, so they get 30 seconds.
+	both := func(prompts string) bool {
+		return strings.Contains(prompts, "tty1") && strings.Contains(prompts, "ttyS0")
+	}
+	prompts := m.run("", "ps -o tty= -C agetty || true")
+	for deadline := time.Now().Add(30 * time.Second); !both(prompts) && time.Now().Before(deadline); {
+		time.Sleep(2 * time.Second)
+		prompts = m.run("", "ps -o tty= -C agetty || true")
+	}
+	if !both(prompts) {
+		t.Errorf("30 seconds after purging, the login prompts running are %q, want the screen's and the serial port's", prompts)
 	}
 
 	out, err := m.try("sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q /var/tmp/lanvoy-first.deb 2>&1")
