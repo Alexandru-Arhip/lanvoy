@@ -1,0 +1,11 @@
+[Unit]
+Description=Lanvoy's SSH host key and key, from the image's settings
+Before=ssh.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/lanvoy-boot/keys
+
+[Install]
+WantedBy=multi-user.target

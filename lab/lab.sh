@@ -176,10 +176,12 @@ interfaces_said() {
 # create_metal creates the blank machine, with an empty disk, and leaves it
 # powered off, as a new server arrives.
 create_metal() {
-	local name mac address domain=lanvoy-$METAL_MACHINE
+	local name mac address domain=lanvoy-$METAL_MACHINE uuid
 	read -r name mac address < <(hosts | grep -E "^$METAL_MACHINE ")
+	uuid=$(cat /proc/sys/kernel/random/uuid)
 	virsh -q vol-create-as "$POOL" "$domain.qcow2" "$DISK_SIZE" --format qcow2 >/dev/null
 	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" -e "s|{{serial}}|$(serial_port "$METAL_MACHINE")|g" \
+		-e "s|{{uuid}}|$uuid|g" -e "s|{{serial_number}}|$(tr '[:lower:]' '[:upper:]' <<<"${uuid//-/}")|g" \
 		"$LAB/metal.xml" >"$WORK/metal.xml"
 	virsh -q define "$WORK/metal.xml" >/dev/null
 	say "created $domain, blank and powered off"

@@ -25,8 +25,14 @@ RELEASE     := bin/release/lanvoy
 # The tools that build the repository and the image, from image/Containerfile.
 IMAGE_TOOLS := lanvoy-image-tools
 
-# The Debian snapshot the repository is built from; move it on purpose.
+# The Debian snapshot the repository and the boot image are built from; move
+# it on purpose.
 SNAPSHOT := 20261125T000000Z
+
+# Lanvoy's boot image, which the package carries, and what it is built from;
+# it is built again when one of them changes.
+BOOT_IMAGE   := bin/boot/lanvoy-boot.img
+BOOT_SOURCES := $(shell find boot -type f) image/Containerfile bin/snapshot-$(SNAPSHOT)
 
 # Where machines made from the image find Lanvoy's repository: the lab's,
 # until the public one is chosen (#74).
@@ -51,6 +57,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 .DEFAULT_GOAL := help
 
 .PHONY: help fmt lint test build package repository image check clean generate serve web-dev db-up db-down create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
+	boot-image lab-boot \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
 
@@ -60,7 +67,7 @@ help: ## List the tasks
 fmt: web/node_modules ## Format the Go code, the interface and the shell scripts
 	$(TOOLS) golangci-lint fmt
 	$(NPM) run format
-	$(TOOLS) shfmt -w lab packaging image repository
+	$(TOOLS) shfmt -w lab packaging image repository boot
 
 lint: go-lint web-lint shell-lint ## Verify formatting, lint, check types and find known vulnerabilities
 
@@ -69,14 +76,26 @@ test: go-test web-test ## Run the tests
 build: web-build ## Build the interface and bin/lanvoy with it built in
 	go build -trimpath -tags $(TAGS),webui -ldflags "-X main.version=$(VERSION)" -o bin/lanvoy ./cmd/lanvoy
 
-package: web-build ## Build a release of Lanvoy and its Debian package, as bin/lanvoy_VERSION_amd64.deb
+package: web-build $(BOOT_IMAGE) ## Build a release of Lanvoy and its Debian package, with the boot image, as bin/lanvoy_VERSION_amd64.deb
 	go build -trimpath -tags webui -ldflags "-X main.version=$(VERSION)" -o $(RELEASE) ./cmd/lanvoy
-	packaging/build.sh '$(DEB_VERSION)' $(RELEASE) $(PACKAGE)
+	packaging/build.sh '$(DEB_VERSION)' $(RELEASE) $(BOOT_IMAGE) $(PACKAGE)
 
 repository: package $(REPOSITORY_GNUPG) ## Build Lanvoy's package repository, in bin/repository, signed with the development key
 	docker build --quiet --tag $(IMAGE_TOOLS) --file image/Containerfile image
 	rm -rf bin/repository
 	$(call in_tools,repository/build.sh $(SNAPSHOT) /src/$(PACKAGE) /src/$(REPOSITORY_GNUPG) /src/bin/repository /src/bin/repository-cache,/src/bin/repository /src/bin/repository-cache /src/$(REPOSITORY_GNUPG))
+
+boot-image: $(BOOT_IMAGE) ## Build Lanvoy's boot image from the Debian snapshot, as bin/boot/lanvoy-boot.img
+
+$(BOOT_IMAGE): $(BOOT_SOURCES)
+	docker build --quiet --tag $(IMAGE_TOOLS) --file image/Containerfile image
+	$(call in_tools,boot/build.sh $(SNAPSHOT) /src/bin/boot /src/bin/boot-cache,/src/bin/boot /src/bin/boot-cache)
+
+# Marks the snapshot builds come from, so moving it builds them again.
+bin/snapshot-%:
+	mkdir -p bin
+	rm -f bin/snapshot-*
+	touch $@
 
 image: repository ## Build the Lanvoy machine image from the repository, as bin/image/lanvoy.raw and lanvoy.qcow2
 	$(call in_tools,image/build.sh $(REPOSITORY_URL),/src/bin/image /src/bin/image-trees /src/bin/image-cache)
@@ -132,6 +151,9 @@ lab-e2e: db-up build ## Walk the done condition in a browser on the lab; run mak
 	cd web && LANVOY_DATABASE_URL='$(E2E_DATABASE_URL)' LANVOY_DEV_KEY_FILE=../$(DEV_KEY_FILE) \
 		LANVOY_TLS_CERT=../$(DEV_TLS_CERT) LANVOY_TLS_KEY=../$(DEV_TLS_KEY) npx playwright test
 
+lab-boot: $(BOOT_IMAGE) ## Start the boot image on lab-metal from a USB stick, with Secure Boot, and as virtual media; run make lab-up first
+	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab' -count=1 -timeout 15m -v -run '^TestLabBoot' ./internal/boot/
+
 lab-image: image ## Boot the image in the lab, set it up through its serial console, and check it
 	@# A run that failed leaves its machine, to look at; the next starts anew.
 	lab/lab.sh image-down
@@ -141,9 +163,10 @@ lab-image: image ## Boot the image in the lab, set it up through its serial cons
 	lab/lab.sh image-down
 
 shell-lint:
-	$(TOOLS) shfmt -d lab packaging image repository internal/machines/netconf.sh
+	$(TOOLS) shfmt -d lab packaging image repository boot internal/machines/netconf.sh
 	docker run --rm --volume "$(CURDIR):/mnt:ro" --workdir /mnt $(SHELLCHECK) \
-		lab/lab.sh lab/proxmox.sh lab/proxmox-network.sh lab/ipmi/chassis.sh lab/ipmi/start.sh internal/machines/netconf.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
+		lab/lab.sh lab/proxmox.sh lab/proxmox-network.sh lab/ipmi/chassis.sh lab/ipmi/start.sh internal/machines/netconf.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh \
+		boot/build.sh boot/mkosi.extra/usr/lib/lanvoy-boot/keys boot/mkosi.extra/usr/lib/lanvoy-boot/network packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
 
 # A signing key for development builds of the repository, made in the tools'
 # container.

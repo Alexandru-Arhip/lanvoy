@@ -1,0 +1,26 @@
+product_uuid=4C4C4544-0042-3510-8051-B4C04F4E3232
+product_serial=B5QN22
+sys_vendor=Dell Inc.
+product_name=PowerEdge R650
+card=eno1 B0:7B:25:A1:00:01
+card=eno2 B0:7B:25:A1:00:02
+--- lsblk
+{
+   "blockdevices": [
+      {"name": "sr0", "type": "rom", "size": 118120448, "model": "Virtual CD", "serial": null, "tran": "usb", "rota": false, "label": "LANVOY_BOOT", "fstype": "iso9660", "pttype": "gpt"},
+      {"name": "sda", "type": "disk", "size": 4000787030016, "model": "ST4000NM000A", "serial": "WS20ABCD", "tran": "sas", "rota": "1", "label": null, "fstype": null, "pttype": null},
+      {"name": "sdb", "type": "disk", "size": 960197124096, "model": "MZ7LH960", "serial": "S45NNE0M", "tran": "sata", "rota": "0", "label": null, "fstype": "LVM2_member", "pttype": null},
+      {"name": "sdc", "type": "disk", "size": 960197124096, "model": "MZ7LH960", "serial": "S45NNE0N", "tran": "sata", "rota": false, "label": null, "fstype": null, "pttype": null},
+      {"name": "nvme0n1", "type": "disk", "size": 1920383410176, "model": "Dell Ent NVMe P5600 MU U.2 1.6TB ", "serial": "PHAB1234", "tran": "nvme", "rota": false, "label": null, "fstype": null, "pttype": "gpt",
+         "children": [
+            {"name": "nvme0n1p1", "type": "part", "size": 536870912, "model": null, "serial": null, "tran": null, "rota": false, "label": null, "fstype": "vfat", "pttype": "gpt"}
+         ]
+      },
+      {"name": "loop0", "type": "loop", "size": 1048576, "model": null, "serial": null, "tran": null, "rota": false, "label": null, "fstype": null, "pttype": null}
+   ]
+}
+--- signatures
+sda
+sdb LVM2_member
+sdc ?
+nvme0n1 gpt PMBR

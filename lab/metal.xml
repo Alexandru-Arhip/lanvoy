@@ -2,9 +2,11 @@
   lab-metal, a blank physical machine as Lanvoy finds one: an empty disk, no
   operating system, reached through its management interfaces, which
   sushy-tools and ipmi_sim emulate over libvirt. lab.sh fills in {{name}},
-  {{mac}} and {{serial}}, and leaves it powered off. libvirt gives each new
-  machine a new system UUID, so a machine created again is a new machine, as
-  in real life.
+  {{mac}}, {{serial}}, {{uuid}} and {{serial_number}}, and leaves it powered
+  off. lab.sh gives each new machine a new system UUID, so a machine created
+  again is a new machine, as in real life, and its firmware reports the
+  serial number its management interfaces report: the UUID in capitals,
+  without dashes.
 
   It boots with UEFI, without Secure Boot, as the other lab machines do. Its
   serial port, which carries its console, listens on TCP port {{serial}} on
@@ -12,8 +14,14 @@
 -->
 <domain type='kvm'>
   <name>{{name}}</name>
+  <uuid>{{uuid}}</uuid>
   <memory unit='GiB'>2</memory>
   <vcpu>2</vcpu>
+  <sysinfo type='smbios'>
+    <system>
+      <entry name='serial'>{{serial_number}}</entry>
+    </system>
+  </sysinfo>
   <os firmware='efi'>
     <type arch='x86_64' machine='q35'>hvm</type>
     <firmware>
@@ -25,6 +33,7 @@
          ipmi_sim takes to attach to the serial port, so a console opened
          before lab-metal starts shows its start. -->
     <bootmenu enable='yes' timeout='15000'/>
+    <smbios mode='sysinfo'/>
   </os>
   <features>
     <acpi/>

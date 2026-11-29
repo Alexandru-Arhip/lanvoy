@@ -25,9 +25,20 @@ Installs, powers, watches and wipes physical machines.
 ## Installing
 
 - **Over Redfish:** Lanvoy attaches an installation image it serves itself as virtual media and boots the machine from it. Some vendors sell virtual media as a license, so Lanvoy checks that the machine offers it before offering this way.
-- **From a USB stick:** on a machine without usable virtual media, the engineer downloads a stick image from Lanvoy, valid for one installation and for a limited time, and boots the machine from it once. Lanvoy carries out the rest and identifies the machine by its hardware when the stick starts.
+- **From a USB stick:** on a machine without usable virtual media, the engineer downloads a copy of [Lanvoy's boot image](#lanvoys-boot-image) for the stick, valid for one installation and a limited time, and boots the machine from it once. Lanvoy carries out the rest and identifies the machine by its hardware when the stick starts.
 - **IPMI** serves power, the console and health only; it installs nothing.
-- The stick image and the wipe image are Lanvoy's own, built from official sources and shipped in its signed packages.
+
+## Lanvoy's boot image
+
+One image of Lanvoy's own serves the USB stick and the wipe, and also starts as virtual media.
+
+- It is Debian 13, built from official sources at one dated snapshot of Debian's archive, the same bytes at every build, and shipped in Lanvoy's signed package.
+- Debian's signed boot loader and kernel start it, so Secure Boot may stay on. The whole system runs from memory and writes nothing to the machine's disks. It needs UEFI.
+- One file starts as a CD, the way virtual media shows it, and from a USB stick.
+- Each copy carries the settings of one use: the machine's address, the gateway, Lanvoy's own address and key, and an SSH host key made for that copy alone.
+- It needs no DHCP: it puts the address on the first network card with a link from which the gateway answers, or Lanvoy itself where both are on one subnet. Its screen and serial console show the address and that it waits for Lanvoy; it offers no login.
+- Lanvoy tries to reach it over SSH every few seconds, trusts only the host key of that copy, and signs in as root with its own, the only one the image takes. A different host key at that address means another system answers, and Lanvoy stops.
+- Through it Lanvoy reads the hardware identity, matched as [the model](../concepts/model.md#identity) says: system UUID, serial number, maker and product name. With it come each network card's MAC address, and each disk's name, model, serial number, size, kind (NVMe, SSD or HDD) and whether it is empty: with no partition table and no signature of a file system or other format. A disk the image cannot read is not empty. The medium the image started from is left out.
 
 ## An installation
 
@@ -51,7 +62,7 @@ Installing erases the chosen disk, so it counts as destroying data and needs app
 | Shut down | Ask the operating system to shut down where Lanvoy acts on it, and otherwise press the power button through the management interface; confirm the power is off               | Stops what runs on it                                                  |
 | Force off | Cut the power through the management interface; never a shutdown that escalates on its own                                                                                   | Stops what runs on it; unsaved data may be lost                        |
 | Restart   | Restart cleanly through the operating system where Lanvoy acts on it, and otherwise through the management interface                                                         | Stops what runs on it, briefly                                         |
-| Wipe      | Boot the wipe image, erase every disk, report the method used per disk                                                                                                       | Destroys all data; cannot be undone                                    |
+| Wipe      | Boot Lanvoy's boot image, erase every disk, report the method used per disk                                                                                                  | Destroys all data; cannot be undone                                    |
 
 - Lanvoy acts on an operating system that is adopted or built and answers over SSH, as [the model](../concepts/model.md#observed-adopted-and-built) says. Shutting down and restarting go through it there, since whether a system heeds the power button depends on its own settings, while SSH tells plainly whether it accepted.
 - A machine may take 10 minutes to switch its power and come up, since a server's own checks at start can take several. A shutdown not finished by then fails: Lanvoy never forces the power off on its own.
@@ -69,7 +80,7 @@ The console in the first version is the text console: the machine's serial port,
 
 ## Wipe
 
-- Lanvoy boots the machine into a wipe image it serves, over Redfish or from the stick.
+- Lanvoy boots the machine into [its boot image](#lanvoys-boot-image), over Redfish or from the stick.
 - Each disk is erased with the strongest method it supports: its own secure erase where it has one, otherwise one full overwrite.
 - The report lists the method used for each disk.
 - Afterwards, the engineer marks the machine's asset as spare or retired.

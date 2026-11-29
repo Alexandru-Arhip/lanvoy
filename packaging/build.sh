@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
-# Builds Lanvoy's Debian package from a release build of Lanvoy and the files
-# beside this script. See CONTRIBUTING.md.
+# Builds Lanvoy's Debian package from a release build of Lanvoy, Lanvoy's boot
+# image and the files beside this script. See CONTRIBUTING.md.
 #
-#   build.sh VERSION BINARY OUTPUT.deb
+#   build.sh VERSION BINARY BOOT_IMAGE OUTPUT.deb
 
 set -euo pipefail
 
-if [ $# -ne 3 ]; then
-	printf 'usage: %s VERSION BINARY OUTPUT.deb\n' "$0" >&2
+if [ $# -ne 4 ]; then
+	printf 'usage: %s VERSION BINARY BOOT_IMAGE OUTPUT.deb\n' "$0" >&2
 	exit 2
 fi
 version=$1
 binary=$2
-output=$3
+boot_image=$3
+output=$4
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 [ -x "$binary" ] || {
 	printf 'build.sh: %s is missing\n' "$binary" >&2
+	exit 1
+}
+[ -f "$boot_image" ] || {
+	printf 'build.sh: %s is missing\n' "$boot_image" >&2
 	exit 1
 }
 
@@ -37,6 +42,7 @@ install -D -m 0644 "$here/lanvoy-update.socket" "$root/usr/lib/systemd/system/la
 install -D -m 0644 "$here/lanvoy-update@.service" "$root/usr/lib/systemd/system/lanvoy-update@.service"
 install -D -m 0644 "$here/lanvoy-prepare.service" "$root/usr/lib/systemd/system/lanvoy-prepare.service"
 install -D -m 0755 "$here/prepare" "$root/usr/lib/lanvoy/prepare"
+install -D -m 0644 "$boot_image" "$root/usr/lib/lanvoy/boot.img"
 for console in getty@tty1 serial-getty@ttyS0; do
 	install -D -m 0644 "$here/lanvoy-console.conf" "$root/usr/lib/systemd/system/$console.service.d/lanvoy-console.conf"
 done

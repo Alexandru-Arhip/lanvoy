@@ -1,0 +1,13 @@
+[Unit]
+Description=The address Lanvoy chose, on the card that reaches it
+After=systemd-udevd.service lanvoy-boot-keys.service
+Requires=lanvoy-boot-keys.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=infinity
+ExecStart=/usr/lib/lanvoy-boot/network
+
+[Install]
+WantedBy=multi-user.target
