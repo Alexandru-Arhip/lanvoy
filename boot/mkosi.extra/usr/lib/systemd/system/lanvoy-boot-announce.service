@@ -1,0 +1,13 @@
+[Unit]
+Description=Tell Lanvoy that a USB stick's boot image has started
+After=lanvoy-boot-network.service ssh.service
+Requires=lanvoy-boot-network.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=infinity
+ExecStart=/usr/lib/lanvoy-boot/announce
+
+[Install]
+WantedBy=multi-user.target

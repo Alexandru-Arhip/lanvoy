@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -118,6 +119,7 @@ const (
 	EntryKindSetupCode                EntryKind = "setup code"
 	EntryKindSignInLock               EntryKind = "sign-in lock"
 	EntryKindTerminalSession          EntryKind = "terminal session"
+	EntryKindUSBStick                 EntryKind = "USB stick"
 	EntryKindUpdate                   EntryKind = "update"
 )
 
@@ -165,6 +167,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindSignInLock:
 		return true
 	case EntryKindTerminalSession:
+		return true
+	case EntryKindUSBStick:
 		return true
 	case EntryKindUpdate:
 		return true
@@ -1189,6 +1193,9 @@ type Machine struct {
 	// Updates The machine's updates, once read.
 	Updates *MachineUpdates `json:"updates,omitempty"`
 	Version string          `json:"version"`
+
+	// WaitingStick A USB stick's copy of Lanvoy's boot image, made for one installation.
+	WaitingStick *Stick `json:"waitingStick,omitempty"`
 }
 
 // MachineState defines model for Machine.State.
@@ -1758,6 +1765,31 @@ type StepReport struct {
 // StepReportResult defines model for StepReport.Result.
 type StepReportResult string
 
+// Stick A USB stick's copy of Lanvoy's boot image, made for one installation.
+type Stick struct {
+	// Address The address it carries, which the plan holds for it.
+	Address string `json:"address"`
+
+	// ExpiresAt When it stops being valid, unless an installation's run has begun.
+	ExpiresAt time.Time `json:"expiresAt"`
+	Id        int64     `json:"id"`
+
+	// Machine The machine it last started on; absent until it starts.
+	Machine     *int64     `json:"machine,omitempty"`
+	MachineName *string    `json:"machineName,omitempty"`
+	MadeAt      time.Time  `json:"madeAt"`
+	MadeBy      int64      `json:"madeBy"`
+	MadeByName  string     `json:"madeByName"`
+	StartedAt   *time.Time `json:"startedAt,omitempty"`
+	Subnet      int64      `json:"subnet"`
+}
+
+// StickRequest defines model for StickRequest.
+type StickRequest struct {
+	// Subnet The plan's subnet whose next free address the stick carries; untagged, since the boot image takes no VLAN.
+	Subnet int64 `json:"subnet"`
+}
+
 // SubnetFields defines model for SubnetFields.
 type SubnetFields struct {
 	DnsServers []string `json:"dnsServers"`
@@ -1891,6 +1923,9 @@ type MachineID = int64
 
 // PersonID defines model for PersonID.
 type PersonID = int64
+
+// StickID defines model for StickID.
+type StickID = int64
 
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
@@ -2062,6 +2097,9 @@ type StartSetupJSONRequestBody = SetupStart
 // PreviewShutDownJSONRequestBody defines body for PreviewShutDown for application/json ContentType.
 type PreviewShutDownJSONRequestBody = MachinesRequest
 
+// MakeStickJSONRequestBody defines body for MakeStick for application/json ContentType.
+type MakeStickJSONRequestBody = StickRequest
+
 // PreviewTimeServersJSONRequestBody defines body for PreviewTimeServers for application/json ContentType.
 type PreviewTimeServersJSONRequestBody = TimeServersRequest
 
@@ -2175,7 +2213,7 @@ type ServerInterface interface {
 	// PreviewInspect Preview inspecting a machine through Lanvoy's boot image, started as virtual media
 	// (POST /machines/{machine}/inspect)
 	PreviewInspect(w http.ResponseWriter, r *http.Request, machine MachineID)
-	// PreviewInstall Preview installing a system of the catalog on a machine over Redfish
+	// PreviewInstall Preview installing a system of the catalog on a machine, over Redfish or a USB stick
 	// (POST /machines/{machine}/install)
 	PreviewInstall(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// PreviewRename Preview renaming a machine
@@ -2310,6 +2348,15 @@ type ServerInterface interface {
 	// PreviewShutDown Preview shutting machines down cleanly, one at a time
 	// (POST /shut-down)
 	PreviewShutDown(w http.ResponseWriter, r *http.Request)
+	// ListSticks The USB sticks still waiting
+	// (GET /sticks)
+	ListSticks(w http.ResponseWriter, r *http.Request)
+	// MakeStick Make a USB stick for installing a machine without virtual media
+	// (POST /sticks)
+	MakeStick(w http.ResponseWriter, r *http.Request)
+	// DownloadStick Download a USB stick's image, to write onto a stick with any image writer
+	// (GET /sticks/{stick}/image)
+	DownloadStick(w http.ResponseWriter, r *http.Request, stick StickID)
 	// PreviewTimeServers Preview setting the time servers of machines
 	// (POST /time-servers)
 	PreviewTimeServers(w http.ResponseWriter, r *http.Request)
@@ -3991,6 +4038,60 @@ func (siw *ServerInterfaceWrapper) PreviewShutDown(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ListSticks operation middleware
+func (siw *ServerInterfaceWrapper) ListSticks(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSticks(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MakeStick operation middleware
+func (siw *ServerInterfaceWrapper) MakeStick(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MakeStick(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadStick operation middleware
+func (siw *ServerInterfaceWrapper) DownloadStick(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "stick" -------------
+	var stick StickID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "stick", r.PathValue("stick"), &stick, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "stick", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadStick(w, r, stick)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewTimeServers operation middleware
 func (siw *ServerInterfaceWrapper) PreviewTimeServers(w http.ResponseWriter, r *http.Request) {
 
@@ -4218,6 +4319,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/shut-down", wrapper.PreviewShutDown)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/force-off", wrapper.PreviewForceOff)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/restart", wrapper.PreviewRestart)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/sticks", wrapper.ListSticks)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/sticks", wrapper.MakeStick)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/sticks/{stick}/image", wrapper.DownloadStick)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/plan", wrapper.GetPlan)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/plan/vlans", wrapper.AddVlan)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/plan/vlans/{vlan}", wrapper.RemoveVlan)
@@ -9371,6 +9475,203 @@ func (response PreviewShutDown422JSONResponse) VisitPreviewShutDownResponse(w ht
 	return err
 }
 
+type ListSticksRequestObject struct {
+}
+
+type ListSticksResponseObject interface {
+	VisitListSticksResponse(w http.ResponseWriter) error
+}
+
+type ListSticks200JSONResponse []Stick
+
+func (response ListSticks200JSONResponse) VisitListSticksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSticks401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListSticks401JSONResponse) VisitListSticksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MakeStickRequestObject struct {
+	Body *MakeStickJSONRequestBody
+}
+
+type MakeStickResponseObject interface {
+	VisitMakeStickResponse(w http.ResponseWriter) error
+}
+
+type MakeStick201JSONResponse Stick
+
+func (response MakeStick201JSONResponse) VisitMakeStickResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MakeStick400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response MakeStick400JSONResponse) VisitMakeStickResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MakeStick401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response MakeStick401JSONResponse) VisitMakeStickResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MakeStick422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response MakeStick422JSONResponse) VisitMakeStickResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadStickRequestObject struct {
+	Stick StickID `json:"stick"`
+}
+
+type DownloadStickResponseObject interface {
+	VisitDownloadStickResponse(w http.ResponseWriter) error
+}
+
+type DownloadStick200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type DownloadStick200ApplicationoctetStreamResponse struct {
+	Body          io.Reader
+	Headers       DownloadStick200ResponseHeaders
+	ContentLength int64
+}
+
+func (response DownloadStick200ApplicationoctetStreamResponse) VisitDownloadStickResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type DownloadStick401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DownloadStick401JSONResponse) VisitDownloadStickResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadStick403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response DownloadStick403JSONResponse) VisitDownloadStickResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadStick404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DownloadStick404JSONResponse) VisitDownloadStickResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadStick422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response DownloadStick422JSONResponse) VisitDownloadStickResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewTimeServersRequestObject struct {
 	Body *PreviewTimeServersJSONRequestBody
 }
@@ -9787,7 +10088,7 @@ type StrictServerInterface interface {
 	// PreviewInspect Preview inspecting a machine through Lanvoy's boot image, started as virtual media
 	// (POST /machines/{machine}/inspect)
 	PreviewInspect(ctx context.Context, request PreviewInspectRequestObject) (PreviewInspectResponseObject, error)
-	// PreviewInstall Preview installing a system of the catalog on a machine over Redfish
+	// PreviewInstall Preview installing a system of the catalog on a machine, over Redfish or a USB stick
 	// (POST /machines/{machine}/install)
 	PreviewInstall(ctx context.Context, request PreviewInstallRequestObject) (PreviewInstallResponseObject, error)
 	// PreviewRename Preview renaming a machine
@@ -9922,6 +10223,15 @@ type StrictServerInterface interface {
 	// PreviewShutDown Preview shutting machines down cleanly, one at a time
 	// (POST /shut-down)
 	PreviewShutDown(ctx context.Context, request PreviewShutDownRequestObject) (PreviewShutDownResponseObject, error)
+	// ListSticks The USB sticks still waiting
+	// (GET /sticks)
+	ListSticks(ctx context.Context, request ListSticksRequestObject) (ListSticksResponseObject, error)
+	// MakeStick Make a USB stick for installing a machine without virtual media
+	// (POST /sticks)
+	MakeStick(ctx context.Context, request MakeStickRequestObject) (MakeStickResponseObject, error)
+	// DownloadStick Download a USB stick's image, to write onto a stick with any image writer
+	// (GET /sticks/{stick}/image)
+	DownloadStick(ctx context.Context, request DownloadStickRequestObject) (DownloadStickResponseObject, error)
 	// PreviewTimeServers Preview setting the time servers of machines
 	// (POST /time-servers)
 	PreviewTimeServers(ctx context.Context, request PreviewTimeServersRequestObject) (PreviewTimeServersResponseObject, error)
@@ -12257,6 +12567,87 @@ func (sh *strictHandler) PreviewShutDown(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewShutDownResponseObject); ok {
 		if err := validResponse.VisitPreviewShutDownResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSticks operation middleware
+func (sh *strictHandler) ListSticks(w http.ResponseWriter, r *http.Request) {
+	var request ListSticksRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListSticks(ctx, request.(ListSticksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSticks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSticksResponseObject); ok {
+		if err := validResponse.VisitListSticksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MakeStick operation middleware
+func (sh *strictHandler) MakeStick(w http.ResponseWriter, r *http.Request) {
+	var request MakeStickRequestObject
+
+	var body MakeStickJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.MakeStick(ctx, request.(MakeStickRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MakeStick")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MakeStickResponseObject); ok {
+		if err := validResponse.VisitMakeStickResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadStick operation middleware
+func (sh *strictHandler) DownloadStick(w http.ResponseWriter, r *http.Request, stick StickID) {
+	var request DownloadStickRequestObject
+
+	request.Stick = stick
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DownloadStick(ctx, request.(DownloadStickRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadStick")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadStickResponseObject); ok {
+		if err := validResponse.VisitDownloadStickResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

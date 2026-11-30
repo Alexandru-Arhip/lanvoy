@@ -1,0 +1,51 @@
+#!/bin/sh
+# Tells Lanvoy that a USB stick's copy of its boot image has started, once
+# the address is up: Lanvoy then reaches the image over SSH. A stick used
+# already, or past its time, is refused; the screen and the serial console
+# say why for a minute, then the machine switches off. Only Lanvoy's own
+# public key is trusted, by its SHA-256. A copy started as virtual media
+# carries no token, and Lanvoy reaches it unasked.
+set -u
+settings=/etc/lanvoy-boot/settings
+value() { sed -n "s/^$1=//p" "$settings" | head -n 1; }
+say() {
+	for tty in /dev/tty1 /dev/ttyS0; do
+		printf 'lanvoy: %s\r\n' "$*" >"$tty" 2>/dev/null || true
+	done
+}
+uptime() { cut -d. -f1 /proc/uptime; }
+
+token=$(value token)
+[ -n "$token" ] || exit 0
+lanvoy=$(value lanvoy)
+case $lanvoy in
+*:*) host="[$lanvoy]" ;;
+*) host=$lanvoy ;;
+esac
+url="https://${host}:$(value lanvoy_port)/boot/announce"
+answer=/run/lanvoy-boot/answer
+mkdir -p /run/lanvoy-boot
+
+said=0
+while :; do
+	code=$(curl --silent --insecure --pinnedpubkey "sha256//$(value lanvoy_pin)" --max-time 20 \
+		--output "$answer" --write-out '%{http_code}' --data-urlencode "token=${token}" "$url" 2>/dev/null)
+	case $code in
+	202)
+		say "Lanvoy accepted this stick; it connects shortly"
+		exit 0
+		;;
+	403)
+		say "$(head -c 400 "$answer" | tr -d '\r\n')"
+		say "this machine switches off in a minute"
+		sleep 60
+		systemctl poweroff
+		exit 0
+		;;
+	esac
+	if [ $(($(uptime) - said)) -ge 30 ]; then
+		say "Lanvoy does not answer at ${host} yet; trying again"
+		said=$(uptime)
+	fi
+	sleep 5
+done

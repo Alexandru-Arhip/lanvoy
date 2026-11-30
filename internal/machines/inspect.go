@@ -143,30 +143,14 @@ type bootNetwork struct {
 // take, on its card iface where it keeps it, and that the machine reaches
 // Lanvoy from there.
 func (s *Service) bootNetwork(ctx context.Context, m Machine, subnet int64, address netip.Addr, iface string) (bootNetwork, error) {
-	if s.addresses == nil {
-		return bootNetwork{}, errors.New("this Lanvoy keeps no address plan")
-	}
-	facts, err := s.addresses.SubnetFor(ctx, subnet)
+	n, err := s.networkIn(ctx, subnet, address)
 	if err != nil {
 		return bootNetwork{}, err
-	}
-	if !facts.Network.Contains(address) {
-		return bootNetwork{}, fmt.Errorf("%s lies outside %s", address, facts.Network)
-	}
-	if facts.VLAN != 0 {
-		return bootNetwork{}, fmt.Errorf("%s is VLAN %d's; Lanvoy's boot image takes untagged addresses alone", facts.Network, facts.VLAN)
 	}
 	if err := s.addresses.Usable(ctx, address, m.ID, iface); err != nil {
 		return bootNetwork{}, err
 	}
-	lanvoy, err := media.LocalAddress(address)
-	if err != nil {
-		return bootNetwork{}, err
-	}
-	if !facts.Gateway.IsValid() && !facts.Network.Contains(lanvoy) {
-		return bootNetwork{}, fmt.Errorf("%s has no gateway in the plan, and Lanvoy, at %s, is outside it", facts.Network, lanvoy)
-	}
-	return bootNetwork{Address: netip.PrefixFrom(address, facts.Network.Bits()), Gateway: facts.Gateway, Lanvoy: lanvoy, Subnet: facts}, nil
+	return n, nil
 }
 
 // offSteps switch a machine off before it starts from an image of Lanvoy's:

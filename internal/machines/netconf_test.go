@@ -338,6 +338,44 @@ func (a *fakeAddresses) Follow(_ context.Context, _, machine int64, from, to str
 	return nil
 }
 
+func (a *fakeAddresses) Hold(_ context.Context, _ int64, address netip.Addr, holder, _ string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.assigned[address]; ok {
+		return fmt.Errorf("%s is assigned already", address)
+	}
+	a.assigned[address] = "device " + holder
+	a.log = append(a.log, fmt.Sprintf("hold %s for %s", address, holder))
+	return nil
+}
+
+func (a *fakeAddresses) Release(_ context.Context, _ int64, address netip.Addr, holder string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.assigned[address] == "device "+holder {
+		delete(a.assigned, address)
+		a.log = append(a.log, fmt.Sprintf("release %s from %s", address, holder))
+	}
+	return nil
+}
+
+func (a *fakeAddresses) Holds(_ context.Context, address netip.Addr, holder string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.assigned[address] == "device "+holder, nil
+}
+
+func (a *fakeAddresses) Hand(_ context.Context, _ int64, address netip.Addr, holder string, machine int64, iface string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.assigned[address] != "device "+holder {
+		return fmt.Errorf("%s is no longer held for %s", address, holder)
+	}
+	a.assigned[address] = fmt.Sprintf("%d/%s", machine, iface)
+	a.log = append(a.log, fmt.Sprintf("hand %s to %s", address, iface))
+	return nil
+}
+
 func (a *fakeAddresses) entries() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()

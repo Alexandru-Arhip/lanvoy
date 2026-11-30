@@ -51,6 +51,10 @@ type Machine interface {
 	// printed to its standard error.
 	Run(ctx context.Context, script string, stdin []byte) ([]byte, error)
 
+	// Stream runs script as Run does, reading its stdin from r as it goes,
+	// for input too large to hold, such as an image.
+	Stream(ctx context.Context, script string, r io.Reader) ([]byte, error)
+
 	// HostKey returns the host key the machine showed.
 	HostKey() ssh.PublicKey
 
@@ -180,13 +184,17 @@ type machine struct {
 }
 
 func (m *machine) Run(ctx context.Context, script string, stdin []byte) ([]byte, error) {
+	return m.Stream(ctx, script, bytes.NewReader(stdin))
+}
+
+func (m *machine) Stream(ctx context.Context, script string, r io.Reader) ([]byte, error) {
 	session, err := m.client.NewSession()
 	if err != nil {
 		return nil, fmt.Errorf("open a session: %w", err)
 	}
 	defer func() { _ = session.Close() }()
 	var stdout, stderr bytes.Buffer
-	session.Stdin = bytes.NewReader(stdin)
+	session.Stdin = r
 	session.Stdout = &stdout
 	session.Stderr = &stderr
 

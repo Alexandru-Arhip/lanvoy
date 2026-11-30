@@ -422,12 +422,15 @@ paths:
       - $ref: "#/components/parameters/MachineID"
     post:
       operationId: previewInstall
-      summary: Preview installing a system of the catalog on a machine over Redfish
+      summary: Preview installing a system of the catalog on a machine, over Redfish or a USB stick
       description: |
         On a disk the machine's last inspection found, with the next free
         address of the chosen subnet, which the plan offers. A disk that is
         not empty is erased, which needs approval; an empty one is confirmed
-        empty again before anything is written.
+        empty again before anything is written. On a machine without
+        virtual media, where a USB stick waits, the installer goes over the
+        stick, at the address it carries, which must be of the chosen
+        subnet.
       requestBody:
         required: true
         content:
@@ -843,6 +846,74 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /sticks:
+    get:
+      operationId: listSticks
+      summary: The USB sticks still waiting
+      responses:
+        "200":
+          description: The sticks that may still start and serve an installation, the newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Stick"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: makeStick
+      summary: Make a USB stick for installing a machine without virtual media
+      description: |
+        A copy of Lanvoy's boot image for one installation, at the next free
+        address of the chosen subnet, which the plan holds for it. It stays
+        valid for 24 hours, until an installation's run begins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StickRequest"
+      responses:
+        "201":
+          description: The stick, ready to download.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Stick"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /sticks/{stick}/image:
+    parameters:
+      - $ref: "#/components/parameters/StickID"
+    get:
+      operationId: downloadStick
+      summary: Download a USB stick's image, to write onto a stick with any image writer
+      description: Only the person who made the stick downloads it, since it carries the stick's keys.
+      responses:
+        "200":
+          description: The stick's image.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -1865,6 +1936,13 @@ components:
         type: string
     MachineID:
       name: machine
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    StickID:
+      name: stick
       in: path
       required: true
       schema:
@@ -2950,6 +3028,8 @@ components:
           $ref: "#/components/schemas/ManagementInterface"
         inspection:
           $ref: "#/components/schemas/Inspection"
+        waitingStick:
+          $ref: "#/components/schemas/Stick"
         hostName:
           type: string
         distribution:
@@ -3111,6 +3191,49 @@ components:
           description: The plan's subnet whose next free address the boot image takes.
           type: integer
           format: int64
+    StickRequest:
+      type: object
+      required: [subnet]
+      properties:
+        subnet:
+          description: The plan's subnet whose next free address the stick carries; untagged, since the boot image takes no VLAN.
+          type: integer
+          format: int64
+    Stick:
+      type: object
+      description: A USB stick's copy of Lanvoy's boot image, made for one installation.
+      required: [id, madeBy, madeByName, madeAt, expiresAt, subnet, address]
+      properties:
+        id:
+          type: integer
+          format: int64
+        madeBy:
+          type: integer
+          format: int64
+        madeByName:
+          type: string
+        madeAt:
+          type: string
+          format: date-time
+        expiresAt:
+          description: When it stops being valid, unless an installation's run has begun.
+          type: string
+          format: date-time
+        subnet:
+          type: integer
+          format: int64
+        address:
+          description: The address it carries, which the plan holds for it.
+          type: string
+        machine:
+          description: The machine it last started on; absent until it starts.
+          type: integer
+          format: int64
+        machineName:
+          type: string
+        startedAt:
+          type: string
+          format: date-time
     InstallRequest:
       type: object
       required: [release, disk, name, subnet]
@@ -3663,7 +3786,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, plan edit]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, plan edit, USB stick]
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.

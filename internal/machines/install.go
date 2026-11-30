@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -49,7 +50,8 @@ const (
 // a disk the machine's last inspection found, with a name and an address the
 // plan offers in a subnet, and, for Proxmox, the repository the company
 // chooses. RequestedBy is the person who asks, whom the plan's history
-// names.
+// names. Stick is the USB stick waiting on the machine the installer goes
+// over, with the address it carries; zero over Redfish.
 type InstallParameters struct {
 	Machine     int64      `json:"machine"`
 	Release     string     `json:"release"`
@@ -59,13 +61,28 @@ type InstallParameters struct {
 	Address     netip.Addr `json:"address"`
 	Repository  string     `json:"repository,omitempty"`
 	RequestedBy int64      `json:"requestedBy,omitempty"`
+	Stick       int64      `json:"stick,omitempty"`
 }
 
 // Images gives the catalog's images, checked against their publishers'
-// signatures before each use, and the company's proxy.
+// signatures before each use, their sizes unchecked, and the company's
+// proxy.
 type Images interface {
 	Path(ctx context.Context, id string) (string, error)
+	Size(ctx context.Context, id string) (int64, error)
 	Proxy(ctx context.Context) (string, error)
+}
+
+// copyRoom is what a copy of an installer adds to its image, at most: its
+// answer, and the session that carries it.
+const copyRoom = 16 << 20
+
+// offersVirtualMedia reports whether Lanvoy starts a machine from its images
+// as virtual media: through a Redfish interface whose last full read found
+// a CD.
+func (s *Service) offersVirtualMedia(m Machine) bool {
+	i := m.Management
+	return s.media != nil && i != nil && i.Protocol == Redfish && i.VirtualMedia != nil && *i.VirtualMedia
 }
 
 // UseImages has installations take their images from images. Set it before
@@ -75,10 +92,29 @@ func (s *Service) UseImages(images Images) {
 }
 
 // InstallParametersFor gives an installation the next free address of
-// subnet, which the plan offers, for person, who asks.
+// subnet, which the plan offers, for person, who asks. On a machine without
+// virtual media, where a USB stick waits, the installation goes over the
+// stick, at the address it carries.
 func (s *Service) InstallParametersFor(ctx context.Context, machine, person int64, release, disk, name string, subnet int64, repository string) (InstallParameters, error) {
 	if s.addresses == nil {
 		return InstallParameters{}, errors.New("this Lanvoy keeps no address plan")
+	}
+	m, err := s.Machine(ctx, machine)
+	if err != nil {
+		return InstallParameters{}, err
+	}
+	if !s.offersVirtualMedia(m) {
+		k, err := s.waitingStick(ctx, machine)
+		if err != nil {
+			return InstallParameters{}, err
+		}
+		if k != nil {
+			if subnet != 0 && subnet != k.Subnet {
+				return InstallParameters{}, fmt.Errorf("USB stick %d, waiting on %s, carries %s, of another subnet; install in that one", k.ID, m.HostName, k.Address)
+			}
+			return InstallParameters{Machine: machine, Release: release, Disk: disk, Name: name, Subnet: k.Subnet, Address: k.Address,
+				Repository: repository, RequestedBy: person, Stick: k.ID}, nil
+		}
 	}
 	address, err := s.addresses.Offer(ctx, subnet)
 	if err != nil {
@@ -121,6 +157,10 @@ type planned struct {
 	repository string
 	keys       []string
 	person     int64
+	// uuid is the system UUID the installed system must read.
+	uuid string
+	// stick is the USB stick the installer goes over; nil over Redfish.
+	stick *Stick
 }
 
 func (a *installation) Steps(ctx context.Context) ([]changes.Step, error) {
@@ -128,14 +168,34 @@ func (a *installation) Steps(ctx context.Context) ([]changes.Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	steps, err := a.s.offSteps(ctx, p.m)
-	if err != nil {
-		return nil, err
+	// A stick's boot image runs on the machine already.
+	var steps []changes.Step
+	if p.stick == nil {
+		if steps, err = a.s.offSteps(ctx, p.m); err != nil {
+			return nil, err
+		}
 	}
 	if p.disk.Empty {
 		steps = append(steps, &confirmEmptyStep{s: a.s, p: p})
 	}
 	steps = append(steps, &installStep{s: a.s, p: p, name: a.p.Name})
+	// A machine a stick brought in, which no change connected, is in no
+	// one's scope; the installation, approved for that, gives it to the
+	// person who asks.
+	var unclaimed bool
+	if err := a.s.db.QueryRow(ctx, `
+		SELECT connected_by IS NULL AND NOT EXISTS (SELECT FROM accounts.scopes WHERE machine_id = $1)
+		FROM live.machines WHERE id = $1`, p.m.ID).Scan(&unclaimed); err != nil {
+		return nil, err
+	}
+	if unclaimed && a.p.RequestedBy != 0 {
+		var person string
+		if err := a.s.db.QueryRow(ctx, "SELECT name FROM accounts.people WHERE id = $1", a.p.RequestedBy).Scan(&person); err != nil {
+			return nil, fmt.Errorf("find who asks: %w", err)
+		}
+		steps = append(steps, &scopeStep{s: a.s, person: a.p.RequestedBy, name: person, machine: a.p.Name,
+			find: func(context.Context) (int64, error) { return p.m.ID, nil }})
+	}
 	// What adopting a machine adds, on the machine as it is once installed.
 	if a.s.terminalAuthority != nil {
 		key, err := a.s.terminalAuthority(ctx)
@@ -167,8 +227,26 @@ func (a *installation) Steps(ctx context.Context) ([]changes.Step, error) {
 // inspection, the catalog and the plan.
 func (a *installation) plan(ctx context.Context) (planned, error) {
 	s, p := a.s, a.p
-	m, err := s.startable(ctx, p.Machine)
-	if err != nil {
+	var m Machine
+	var stick *Stick
+	var err error
+	if p.Stick != 0 {
+		if m, err = s.Machine(ctx, p.Machine); err != nil {
+			return planned{}, err
+		}
+		k, err := s.Stick(ctx, p.Stick)
+		switch {
+		case err != nil:
+			return planned{}, err
+		case k.Machine != m.ID:
+			return planned{}, fmt.Errorf("USB stick %d waits on another machine than %s", k.ID, m.HostName)
+		case !k.Waiting(s.now()):
+			return planned{}, fmt.Errorf("USB stick %d has ended; make another, and start %s from it", k.ID, m.HostName)
+		case k.Address != p.Address || k.Subnet != p.Subnet:
+			return planned{}, fmt.Errorf("USB stick %d carries %s, not %s", k.ID, k.Address, p.Address)
+		}
+		stick = &k
+	} else if m, err = s.startable(ctx, p.Machine); err != nil {
 		return planned{}, err
 	}
 	if s.images == nil {
@@ -214,7 +292,14 @@ func (a *installation) plan(ctx context.Context) (planned, error) {
 	if card == nil {
 		return planned{}, fmt.Errorf("%s's last inspection names no network card that reached the gateway", m.HostName)
 	}
-	n, err := s.bootNetwork(ctx, m, p.Subnet, p.Address, card.Name)
+	var n bootNetwork
+	uuid := inspection.Report.UUID
+	if stick == nil {
+		n, err = s.bootNetwork(ctx, m, p.Subnet, p.Address, card.Name)
+		uuid = m.Management.UUID
+	} else {
+		n, err = s.stickInstall(ctx, *stick, inspection.Report, r)
+	}
 	if err != nil {
 		return planned{}, err
 	}
@@ -225,7 +310,29 @@ func (a *installation) plan(ctx context.Context) (planned, error) {
 	if len(keys) == 0 {
 		return planned{}, errors.New("the company's emergency keys must be registered before Lanvoy installs a machine")
 	}
-	return planned{m: m, release: r, disk: *disk, card: *card, n: n, repository: repository, keys: keys, person: p.RequestedBy}, nil
+	return planned{m: m, release: r, disk: *disk, card: *card, n: n, repository: repository, keys: keys, person: p.RequestedBy,
+		uuid: uuid, stick: stick}, nil
+}
+
+// stickInstall checks that an installer goes over a stick: the machine's
+// boot image started from it, the plan still holds its address for it, and
+// the installer, where its image is kept, fits on it.
+func (s *Service) stickInstall(ctx context.Context, k Stick, read boot.Report, r catalog.Release) (bootNetwork, error) {
+	if read.Medium == nil || !read.Medium.Stick {
+		return bootNetwork{}, fmt.Errorf("Lanvoy's boot image did not start from USB stick %d", k.ID) //nolint:staticcheck // Lanvoy is a name.
+	}
+	if size, err := s.images.Size(ctx, r.ID); err == nil && size+copyRoom > read.Medium.SizeBytes {
+		return bootNetwork{}, fmt.Errorf("the stick holds %s, and the installer of %s needs %s; use a stick of at least %s",
+			boot.Size(read.Medium.SizeBytes), r.Name, boot.Size(size+copyRoom), boot.Size(size+copyRoom))
+	}
+	held, err := s.addresses.Holds(ctx, k.Address, stickHolder(k.ID))
+	if err != nil {
+		return bootNetwork{}, err
+	}
+	if !held {
+		return bootNetwork{}, fmt.Errorf("the plan no longer holds %s for USB stick %d", k.Address, k.ID)
+	}
+	return s.networkIn(ctx, k.Subnet, k.Address)
 }
 
 // inspectedDisk names a disk the boot image read as an engineer recognizes it.
@@ -279,6 +386,10 @@ type confirmEmptyStep struct {
 }
 
 func (st *confirmEmptyStep) Name() string {
+	if k := st.p.stick; k != nil {
+		return fmt.Sprintf("Confirm through Lanvoy's boot image, running from USB stick %d at %s, that %s's disk %s is still empty",
+			k.ID, k.Address, st.p.m.HostName, inspectedDisk(st.p.disk))
+	}
 	return fmt.Sprintf("Start %s from Lanvoy's boot image as virtual media, at %s, and confirm that its disk %s is still empty",
 		st.p.m.HostName, st.p.n.Address, inspectedDisk(st.p.disk))
 }
@@ -288,7 +399,13 @@ func (st *confirmEmptyStep) Effects() changes.Effects { return changes.Effects{U
 func (st *confirmEmptyStep) Done(context.Context) (bool, error) { return false, nil }
 
 func (st *confirmEmptyStep) Do(ctx context.Context) error {
-	report, err := st.s.runBootImage(ctx, st.p.m, st.p.n)
+	var report boot.Report
+	var err error
+	if k := st.p.stick; k != nil {
+		report, err = st.s.readThroughStick(ctx, *k)
+	} else {
+		report, err = st.s.runBootImage(ctx, st.p.m, st.p.n)
+	}
 	if err != nil {
 		return err
 	}
@@ -307,7 +424,21 @@ func (st *confirmEmptyStep) Do(ctx context.Context) error {
 }
 
 func (st *confirmEmptyStep) Check(ctx context.Context) error {
+	if st.p.stick != nil {
+		return nil
+	}
 	return st.s.settlePower(ctx, st.p.m)
+}
+
+// readThroughStick reads a machine again through the boot image waiting on
+// it from a stick.
+func (s *Service) readThroughStick(ctx context.Context, k Stick) (boot.Report, error) {
+	image, err := s.dialStick(ctx, k)
+	if err != nil {
+		return boot.Report{}, err
+	}
+	defer func() { _ = image.Close() }()
+	return boot.Read(ctx, image)
 }
 
 // installStep installs the system and waits until it answers over SSH.
@@ -325,9 +456,54 @@ func (st *installStep) fqdn() string {
 }
 
 func (st *installStep) Name() string {
+	if k := st.p.stick; k != nil {
+		return fmt.Sprintf("Install %s on %s's disk %s, as %s at %s on %s: write its installer, from a copy of its image with "+
+			"Lanvoy's answer, over USB stick %d, start it once, then wait until %s answers over SSH",
+			st.p.release.Name, st.p.m.HostName, inspectedDisk(st.p.disk), st.fqdn(), st.p.n.Address, st.p.card.Name, k.ID, st.name)
+	}
 	return fmt.Sprintf("Install %s on %s's disk %s, as %s at %s on %s: start its installer as virtual media, "+
 		"from a copy of its image with Lanvoy's answer, then start it from its disk and wait until %s answers over SSH",
 		st.p.release.Name, st.p.m.HostName, inspectedDisk(st.p.disk), st.fqdn(), st.p.n.Address, st.p.card.Name, st.name)
+}
+
+// installKeys are the keys an installation makes: Lanvoy's own into the
+// installed system, and the system's host key.
+type installKeys struct {
+	lanvoy, host             ed25519.PrivateKey
+	lanvoyPublic, hostPublic ssh.PublicKey
+}
+
+func newInstallKeys() (installKeys, error) {
+	_, lanvoy, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return installKeys{}, err
+	}
+	host, err := boot.NewHostKey()
+	if err != nil {
+		return installKeys{}, err
+	}
+	lanvoySigner, err := ssh.NewSignerFromKey(lanvoy)
+	if err != nil {
+		return installKeys{}, err
+	}
+	hostSigner, err := ssh.NewSignerFromKey(host)
+	if err != nil {
+		return installKeys{}, err
+	}
+	return installKeys{lanvoy: lanvoy, host: host, lanvoyPublic: lanvoySigner.PublicKey(), hostPublic: hostSigner.PublicKey()}, nil
+}
+
+// answer is the installation's unattended answer.
+func (st *installStep) answer(keys installKeys, proxy string) install.Answer {
+	p := st.p
+	return install.Answer{
+		Release: p.release, HostName: st.name, Domain: p.n.Subnet.Domain,
+		Address: p.n.Address, Gateway: p.n.Gateway, DNSServers: p.n.Subnet.DNSServers,
+		Card:      install.Card{Name: p.card.Name, MAC: p.card.MAC},
+		Disk:      install.Disk{Name: p.disk.Name, SerialNumber: p.disk.SerialNumber, SizeBytes: p.disk.SizeBytes},
+		LanvoyKey: keys.lanvoyPublic, EmergencyKeys: p.keys, HostKey: keys.host,
+		Repository: p.repository, Proxy: proxy, Restart: p.stick != nil,
+	}
 }
 
 // Effects: on a disk that is not empty, the data on it is lost for good.
@@ -351,21 +527,12 @@ func (st *installStep) Do(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, lanvoyKey, err := ed25519.GenerateKey(rand.Reader)
+	keys, err := newInstallKeys()
 	if err != nil {
 		return err
 	}
-	hostKey, err := boot.NewHostKey()
-	if err != nil {
-		return err
-	}
-	lanvoySigner, err := ssh.NewSignerFromKey(lanvoyKey)
-	if err != nil {
-		return err
-	}
-	hostSigner, err := ssh.NewSignerFromKey(hostKey)
-	if err != nil {
-		return err
+	if p.stick != nil {
+		return st.overStick(ctx, src, keys, proxy)
 	}
 	if err := s.addresses.Give(ctx, p.person, p.n.Address.Addr(), p.m.ID, p.card.Name); err != nil {
 		return err
@@ -382,14 +549,7 @@ func (st *installStep) Do(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = s.media.Remove(c) }()
-	if err := s.writeInstaller(ctx, src, c.File, install.Answer{
-		Release: p.release, HostName: st.name, Domain: p.n.Subnet.Domain,
-		Address: p.n.Address, Gateway: p.n.Gateway, DNSServers: p.n.Subnet.DNSServers,
-		Card:      install.Card{Name: p.card.Name, MAC: p.card.MAC},
-		Disk:      install.Disk{Name: p.disk.Name, SerialNumber: p.disk.SerialNumber, SizeBytes: p.disk.SizeBytes},
-		LanvoyKey: lanvoySigner.PublicKey(), EmergencyKeys: p.keys, HostKey: hostKey,
-		Repository: p.repository, Proxy: proxy,
-	}); err != nil {
+	if err := s.writeInstaller(ctx, src, c.File, st.answer(keys, proxy)); err != nil {
 		return err
 	}
 	client, err := s.dialInterface(ctx, p.m.Management)
@@ -431,17 +591,145 @@ func (st *installStep) Do(ctx context.Context) error {
 	if err := client.Switch(ctx, powerUp); err != nil {
 		return err
 	}
-	key := pem.EncodeToMemory(mustBlock(lanvoyKey))
-	reached, err := s.waitInstalled(limit, p.n.Address.Addr().String(), key, hostSigner.PublicKey())
+	key := pem.EncodeToMemory(mustBlock(keys.lanvoy))
+	reached, err := s.waitInstalled(limit, p.n.Address.Addr().String(), key, keys.hostPublic)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, tail())
 	}
 	defer func() { _ = reached.Close() }()
-	if err := s.recordBuilt(ctx, p, st.name, reached, key, hostSigner.PublicKey()); err != nil {
+	if err := s.recordBuilt(ctx, p, st.name, reached, key, keys.hostPublic); err != nil {
 		return err
 	}
 	installed = true
 	return nil
+}
+
+// overStick installs over the USB stick waiting on the machine: Lanvoy
+// writes the installer over the stick, through the boot image running from
+// memory, which then restarts into it once; the installer restarts the
+// machine when done, and the stick, which no longer starts, leaves it to
+// its disk. The stick serves this installation alone, whatever happens.
+func (st *installStep) overStick(ctx context.Context, src string, keys installKeys, proxy string) error {
+	s, p, k := st.s, st.p, *st.p.stick
+	if s.media == nil {
+		return errors.New("this Lanvoy keeps no room for copies of images")
+	}
+	if err := s.useStick(ctx, k, fmt.Sprintf("by the installation of %s as %s on %s", p.release.Name, st.name, p.m.HostName)); err != nil {
+		return err
+	}
+	k.UsedAt = s.now()
+	defer func() { _ = s.endStick(context.WithoutCancel(ctx), k, "", "") }()
+	if err := s.addresses.Hand(ctx, p.person, p.n.Address.Addr(), stickHolder(k.ID), p.m.ID, p.card.Name); err != nil {
+		_ = s.addresses.Release(context.WithoutCancel(ctx), p.person, p.n.Address.Addr(), stickHolder(k.ID))
+		return err
+	}
+	installed := false
+	defer func() {
+		if !installed {
+			_ = s.addresses.TakeBack(context.WithoutCancel(ctx), p.person, p.n.Address.Addr(), p.m.ID)
+		}
+	}()
+
+	c, err := s.media.NewCopy(p.release.ID + ".iso")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.media.Remove(c) }()
+	if err := s.writeInstaller(ctx, src, c.File, st.answer(keys, proxy)); err != nil {
+		return err
+	}
+	tail, stop := s.holdConsole(ctx, p.m, fmt.Sprintf("the installation of %s as %s", p.release.Name, st.name))
+	defer stop()
+	if err := s.diskWritten(ctx, p.m.ID, p.disk); err != nil {
+		return err
+	}
+	if err := s.writeOverStick(ctx, k, c.File); err != nil {
+		return err
+	}
+	limit, cancel := context.WithTimeout(ctx, s.installTimeout)
+	defer cancel()
+	if err := s.waitStickGone(limit, k); err != nil {
+		return fmt.Errorf("%w\n%s", err, tail())
+	}
+	key := pem.EncodeToMemory(mustBlock(keys.lanvoy))
+	reached, err := s.waitInstalled(limit, p.n.Address.Addr().String(), key, keys.hostPublic)
+	if err != nil {
+		return fmt.Errorf("%w\n%s", err, tail())
+	}
+	defer func() { _ = reached.Close() }()
+	if err := s.recordBuilt(ctx, p, st.name, reached, key, keys.hostPublic); err != nil {
+		return err
+	}
+	installed = true
+	return nil
+}
+
+// writeOverStick writes the copy at path over the stick its boot image runs
+// from, and restarts the machine into it once.
+func (s *Service) writeOverStick(ctx context.Context, k Stick, path string) error {
+	image, err := s.dialStick(ctx, k)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = image.Close() }()
+	read, err := boot.Read(ctx, image)
+	if err != nil {
+		return err
+	}
+	if read.Medium == nil || !read.Medium.Stick {
+		return fmt.Errorf("Lanvoy's boot image at %s no longer runs from a USB stick", k.Address) //nolint:staticcheck // Lanvoy is a name.
+	}
+	f, err := os.Open(path) //nolint:gosec // Lanvoy's own copy.
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if err := boot.WriteStick(ctx, image, *read.Medium, f, info.Size()); err != nil {
+		return err
+	}
+	return boot.StartOnceFromStick(ctx, image, *read.Medium)
+}
+
+// waitStickGone waits until the boot image on a stick no longer answers, as
+// the machine restarts into the installer, so its host key is never taken
+// for another system's at the address both hold.
+func (s *Service) waitStickGone(ctx context.Context, k Stick) error {
+	for {
+		image, err := s.dialStick(ctx, k)
+		if ctx.Err() != nil {
+			return fmt.Errorf("Lanvoy's boot image on USB stick %d still answers at %s: the machine did not restart into the installer", k.ID, k.Address) //nolint:staticcheck // Lanvoy is a name.
+		}
+		if err != nil {
+			return nil
+		}
+		_ = image.Close()
+		select {
+		case <-ctx.Done():
+		case <-time.After(s.installPoll):
+		}
+	}
+}
+
+// useStick has a stick serve one installation, which it then alone does: a
+// stick past its time, or used already, fails.
+func (s *Service) useStick(ctx context.Context, k Stick, detail string) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		now := s.now()
+		tag, err := tx.Exec(ctx, `
+			UPDATE live.sticks SET used_at = $2
+			WHERE id = $1 AND used_at IS NULL AND ended_at IS NULL AND expires_at > $2`, k.ID, now)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("USB stick %d expired, or served another installation; make another, and start the machine from it", k.ID)
+		}
+		return s.stickEvent(ctx, tx, k, k.Machine, "used", detail)
+	})
 }
 
 func mustBlock(key ed25519.PrivateKey) *pem.Block {
@@ -502,8 +790,8 @@ func (s *Service) recordBuilt(ctx context.Context, p planned, name string, m ssh
 	if err != nil {
 		return fmt.Errorf("read the installed system: %w", err)
 	}
-	if !sameSystem(f.SystemUUID, p.m.Management.UUID) {
-		return fmt.Errorf("the installed system reads system UUID %s, not %s's %s", f.SystemUUID, p.m.HostName, p.m.Management.UUID)
+	if !sameSystem(f.SystemUUID, p.uuid) {
+		return fmt.Errorf("the installed system reads system UUID %s, not %s's %s", f.SystemUUID, p.m.HostName, p.uuid)
 	}
 	if f.HostName != name {
 		return fmt.Errorf("the installed system is called %s, not %s", f.HostName, name)
@@ -666,6 +954,11 @@ func (st *builtStep) Check(ctx context.Context) error {
 // there are none. While it holds the console, opening it names what holds
 // it.
 func (s *Service) holdConsole(ctx context.Context, m Machine, what string) (tail func() string, stop func()) {
+	if m.Management == nil {
+		return func() string {
+			return fmt.Sprintf("The console's last output is not at hand: %s has no management interface Lanvoy reaches.", m.HostName)
+		}, func() {}
+	}
 	if m.Management.Console == nil || m.Management.Console.Note != "" {
 		note := "its management interface has not said"
 		if m.Management.Console != nil {

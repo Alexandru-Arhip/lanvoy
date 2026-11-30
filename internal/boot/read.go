@@ -10,15 +10,17 @@ import (
 
 // readScript tells, as root in the started image: the hardware identity,
 // from the firmware's tables; the card that reached the gateway, or Lanvoy,
-// and each network card's port; the disks, as
-// lsblk sees them; and the signatures wipefs lists on each, or a question
-// mark where it cannot read the disk.
+// which holds the image's address, by its name now, since udev may rename a
+// card after it came up; each network card's port; the disks, as lsblk
+// sees them; and the signatures wipefs lists on each, or a question mark
+// where it cannot read the disk.
 const readScript = `set -eu
 dmi=/sys/class/dmi/id
 for field in product_uuid product_serial sys_vendor product_name; do
 	printf '%s=%s\n' "$field" "$(tr -d '\n' <"$dmi/$field" 2>/dev/null || true)"
 done
-printf 'reached=%s\n' "$(cat /run/lanvoy-boot/card 2>/dev/null || true)"
+address=$(sed -n 's/^address=//p' /etc/lanvoy-boot/settings | head -n 1)
+printf 'reached=%s\n' "$(` + reachedScript + `)"
 for path in /sys/class/net/*; do
 	[ -e "$path/device" ] || continue
 	printf 'card=%s %s\n' "${path##*/}" "$(cat "$path/address")"
@@ -34,6 +36,9 @@ for disk in $(lsblk --nodeps --noheadings --output NAME,TYPE | awk '$2 == "disk"
 	fi
 done
 `
+
+// reachedScript prints the card that holds $address, the image's.
+const reachedScript = `ip -o address show | awk -v a="${address%/*}" '{ split($4, p, "/"); if (p[1] == a) { print $2; exit } }'`
 
 // bootLabels are the image's own labels: the hybrid image's, on a USB
 // stick's whole disk, and its boot partition's.
@@ -125,7 +130,11 @@ func parse(out string) (Report, error) {
 		return Report{}, fmt.Errorf("read the disks Lanvoy's boot image lists: %w", err)
 	}
 	for _, d := range devices.Blockdevices {
-		if d.Type != "disk" || d.bootMedium() {
+		if d.bootMedium() {
+			r.Medium = &Medium{Name: d.Name, SizeBytes: d.Size, Stick: d.Type == "disk"}
+			continue
+		}
+		if d.Type != "disk" {
 			continue
 		}
 		kind := "SSD"

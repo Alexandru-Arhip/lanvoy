@@ -25,6 +25,7 @@ A scope is a cluster or a machine, at one of three levels, read downward along *
 - A change whose preview reaches outside the person's scopes needs approval from an admin whose scopes cover what is affected. When no active admin's scopes cover a machine, any admin approves changes reaching it, so that no machine becomes one no one can change.
 - A cluster or machine can be marked so that every change reaching it needs approval, not only risky ones, whoever asks.
 - Connecting a machine gives the person who asked for it the whole scope on it. Every other scope is given or removed by an admin.
+- A machine a USB stick brings into the model is in no one's scope until it is installed. Installing on it reaches outside every scope, so it needs an admin's approval, which also covers giving the person who asked the whole scope on it once it is built.
 - Lanvoy's own settings, such as its backups, updates and certificate, the emergency keys and the people's accounts, are on no cluster or machine: only admins change them, whatever their scopes.
 
 ## Admins

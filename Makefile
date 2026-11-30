@@ -155,9 +155,9 @@ lab-e2e: db-up build $(BOOT_IMAGE) ## Walk the done condition in a browser on th
 lab-boot: $(BOOT_IMAGE) ## Start the boot image on lab-metal from a USB stick, with Secure Boot, and as virtual media; run make lab-up first
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab' -count=1 -timeout 15m -v -run '^TestLabBoot' ./internal/boot/
 
-lab-install: $(BOOT_IMAGE) ## Inspect lab-metal over Redfish, then install each system of the catalog on it; run make lab-up first
+lab-install: $(BOOT_IMAGE) ## Install each system of the catalog on lab-metal over Redfish, and Debian from a USB stick; run make lab-up first
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 180m -v \
-		-run '^TestLab(LabMetalGetsEachSystem|AnInstallationThatDoesNotFinish)' ./internal/machines/
+		-run '^TestLab(LabMetalGetsEachSystem|AnInstallationThatDoesNotFinish|LabMetalGetsDebianFromAUSBStick)' ./internal/machines/
 
 lab-image: image ## Boot the image in the lab, set it up through its serial console, and check it
 	@# A run that failed leaves its machine, to look at; the next starts anew.
@@ -171,7 +171,7 @@ shell-lint:
 	$(TOOLS) shfmt -d lab packaging image repository boot internal/machines/netconf.sh
 	docker run --rm --volume "$(CURDIR):/mnt:ro" --workdir /mnt $(SHELLCHECK) \
 		lab/lab.sh lab/proxmox.sh lab/proxmox-network.sh lab/ipmi/chassis.sh lab/ipmi/start.sh internal/machines/netconf.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh \
-		boot/build.sh boot/mkosi.extra/usr/lib/lanvoy-boot/keys boot/mkosi.extra/usr/lib/lanvoy-boot/network packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
+		boot/build.sh boot/mkosi.extra/usr/lib/lanvoy-boot/keys boot/mkosi.extra/usr/lib/lanvoy-boot/network boot/mkosi.extra/usr/lib/lanvoy-boot/announce packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
 
 # A signing key for development builds of the repository, made in the tools'
 # container.

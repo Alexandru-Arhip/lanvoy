@@ -128,6 +128,15 @@ type Addresses interface {
 	Follow(ctx context.Context, person, machine int64, from, to string) error
 	// SubnetFor returns what the plan holds of a subnet.
 	SubnetFor(ctx context.Context, subnet int64) (SubnetFacts, error)
+	// Hold assigns address to a device named holder, such as a USB stick
+	// that carries it, probed first; Release removes that assignment, if
+	// any; Holds reports whether holder holds address.
+	Hold(ctx context.Context, person int64, address netip.Addr, holder, note string) error
+	Release(ctx context.Context, person int64, address netip.Addr, holder string) error
+	Holds(ctx context.Context, address netip.Addr, holder string) (bool, error)
+	// Hand moves holder's assignment of address to the machine's interface,
+	// unprobed, since the machine answers there already.
+	Hand(ctx context.Context, person int64, address netip.Addr, holder string, machine int64, iface string) error
 }
 
 // SubnetFacts is what the plan holds of a subnet a machine takes an address

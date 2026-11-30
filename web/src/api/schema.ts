@@ -398,11 +398,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Preview installing a system of the catalog on a machine over Redfish
+         * Preview installing a system of the catalog on a machine, over Redfish or a USB stick
          * @description On a disk the machine's last inspection found, with the next free
          *     address of the chosen subnet, which the plan offers. A disk that is
          *     not empty is erased, which needs approval; an empty one is confirmed
-         *     empty again before anything is written.
+         *     empty again before anything is written. On a machine without
+         *     virtual media, where a USB stick waits, the installer goes over the
+         *     stick, at the address it carries, which must be of the chosen
+         *     subnet.
          */
         post: operations["previewInstall"];
         delete?: never;
@@ -757,6 +760,51 @@ export interface paths {
          *     otherwise cleanly through the management interface.
          */
         post: operations["previewRestart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sticks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The USB sticks still waiting */
+        get: operations["listSticks"];
+        put?: never;
+        /**
+         * Make a USB stick for installing a machine without virtual media
+         * @description A copy of Lanvoy's boot image for one installation, at the next free
+         *     address of the chosen subnet, which the plan holds for it. It stays
+         *     valid for 24 hours, until an installation's run begins.
+         */
+        post: operations["makeStick"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sticks/{stick}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stick: components["parameters"]["StickID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Download a USB stick's image, to write onto a stick with any image writer
+         * @description Only the person who made the stick downloads it, since it carries the stick's keys.
+         */
+        get: operations["downloadStick"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2187,6 +2235,7 @@ export interface components {
             readAt?: string;
             managementInterface?: components["schemas"]["ManagementInterface"];
             inspection?: components["schemas"]["Inspection"];
+            waitingStick?: components["schemas"]["Stick"];
             hostName: string;
             distribution: string;
             version: string;
@@ -2283,6 +2332,40 @@ export interface components {
              * @description The plan's subnet whose next free address the boot image takes.
              */
             subnet: number;
+        };
+        StickRequest: {
+            /**
+             * Format: int64
+             * @description The plan's subnet whose next free address the stick carries; untagged, since the boot image takes no VLAN.
+             */
+            subnet: number;
+        };
+        /** @description A USB stick's copy of Lanvoy's boot image, made for one installation. */
+        Stick: {
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            madeBy: number;
+            madeByName: string;
+            /** Format: date-time */
+            madeAt: string;
+            /**
+             * Format: date-time
+             * @description When it stops being valid, unless an installation's run has begun.
+             */
+            expiresAt: string;
+            /** Format: int64 */
+            subnet: number;
+            /** @description The address it carries, which the plan holds for it. */
+            address: string;
+            /**
+             * Format: int64
+             * @description The machine it last started on; absent until it starts.
+             */
+            machine?: number;
+            machineName?: string;
+            /** Format: date-time */
+            startedAt?: string;
         };
         InstallRequest: {
             /** @description The catalog's release, such as debian-13. */
@@ -2570,7 +2653,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "plan edit";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "plan edit" | "USB stick";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -2671,6 +2754,7 @@ export interface components {
         /** @description The local user's name. */
         LocalUsername: string;
         MachineID: number;
+        StickID: number;
         PersonID: number;
         ChangeID: number;
     };
@@ -3512,6 +3596,81 @@ export interface operations {
             201: components["responses"]["Previewed"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    listSticks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sticks that may still start and serve an installation, the newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Stick"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    makeStick: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StickRequest"];
+            };
+        };
+        responses: {
+            /** @description The stick, ready to download. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Stick"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    downloadStick: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stick: components["parameters"]["StickID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stick's image. */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
         };

@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -450,6 +451,14 @@ type pretendSession struct {
 	machine  *pretendMachine
 	username string
 	hostKey  ssh.PublicKey
+}
+
+func (s *pretendSession) Stream(ctx context.Context, script string, r io.Reader) ([]byte, error) {
+	stdin, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	return s.Run(ctx, script, stdin)
 }
 
 func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) ([]byte, error) {

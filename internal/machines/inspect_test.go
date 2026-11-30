@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -141,6 +142,13 @@ type bootSession struct {
 
 func (s *bootSession) Run(context.Context, string, []byte) ([]byte, error) {
 	return []byte(s.answer), nil
+}
+func (s *bootSession) Stream(ctx context.Context, script string, r io.Reader) ([]byte, error) {
+	stdin, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	return s.Run(ctx, script, stdin)
 }
 func (s *bootSession) HostKey() ssh.PublicKey { return s.hostKey }
 func (s *bootSession) Shell(context.Context, int, int) (sshconn.Shell, error) {

@@ -10,6 +10,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
@@ -18,6 +20,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -49,7 +52,25 @@ type Settings struct {
 	// AuthorizedKey is Lanvoy's own key, the only one the image's SSH
 	// takes.
 	AuthorizedKey ssh.PublicKey
+	// Token is a USB stick's, which the image tells Lanvoy once it has
+	// started, over HTTPS at Lanvoy's address and Port, trusting only the
+	// public key Pin names. A copy started as virtual media carries none,
+	// since Lanvoy started it.
+	Token string
+	Port  int
+	Pin   string
 }
+
+// PinOf names a certificate's public key as the image trusts it: the
+// SHA-256 of the key, in base64, as curl's --pinnedpubkey takes it.
+func PinOf(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// tokenPattern is what a stick's token may hold, since the image's shell
+// reads it; empty for a copy without one.
+var tokenPattern = regexp.MustCompile(`^[A-Za-z0-9]{0,128}$`)
 
 // NewHostKey makes a host key for one use of the image.
 func NewHostKey() (ed25519.PrivateKey, error) {
@@ -68,6 +89,10 @@ func (s Settings) encode() ([]byte, error) {
 		return nil, errors.New("the boot image needs a gateway, or Lanvoy's address on its subnet")
 	case len(s.HostKey) == 0 || s.AuthorizedKey == nil:
 		return nil, errors.New("the boot image needs its host key and Lanvoy's key")
+	case s.Token != "" && (!s.Lanvoy.IsValid() || s.Port <= 0 || s.Pin == ""):
+		return nil, errors.New("a stick's boot image needs Lanvoy's address, port and public key to tell it has started")
+	case !tokenPattern.MatchString(s.Token):
+		return nil, errors.New("a stick's token is letters and digits alone")
 	}
 	block, err := ssh.MarshalPrivateKey(s.HostKey, "")
 	if err != nil {
@@ -83,6 +108,9 @@ func (s Settings) encode() ([]byte, error) {
 	}
 	fmt.Fprintf(&b, "host_key=%s\n", base64.StdEncoding.EncodeToString(pem.EncodeToMemory(block)))
 	fmt.Fprintf(&b, "authorized_key=%s\n", base64.StdEncoding.EncodeToString(ssh.MarshalAuthorizedKey(s.AuthorizedKey)))
+	if s.Token != "" {
+		fmt.Fprintf(&b, "token=%s\nlanvoy_port=%d\nlanvoy_pin=%s\n", s.Token, s.Port, s.Pin)
+	}
 	if b.Len() > areaSize {
 		return nil, fmt.Errorf("the settings take %d bytes, more than the %d the image holds", b.Len(), areaSize)
 	}
@@ -171,6 +199,17 @@ type Report struct {
 	Reached      string
 	NetworkCards []NetworkCard
 	Disks        []Disk
+	// Medium is what the image started from; nil where it finds none.
+	Medium *Medium `json:",omitempty"`
+}
+
+// Medium is what the image started from: a USB stick, or a CD as virtual
+// media.
+type Medium struct {
+	Name      string
+	SizeBytes int64
+	// Stick: a disk, as a USB stick is, not a CD.
+	Stick bool
 }
 
 // NetworkCard is one network card's port.
