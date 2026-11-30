@@ -6,6 +6,8 @@ import (
 	"net/netip"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 )
 
 // The address plan as network changes use it, as design/features/network.md
@@ -48,6 +50,20 @@ func (s *Service) subnetWith(ctx context.Context, id int64, address netip.Addr) 
 		return Subnet{}, ErrNotFound
 	}
 	return Subnet{}, invalid("%s lies in none of the plan's subnets", address)
+}
+
+// SubnetFor returns what the plan holds of a subnet, for a machine Lanvoy
+// installs or inspects there.
+func (s *Service) SubnetFor(ctx context.Context, id int64) (machines.SubnetFacts, error) {
+	sn, err := s.subnetWith(ctx, id, netip.Addr{})
+	if err != nil {
+		return machines.SubnetFacts{}, err
+	}
+	facts := machines.SubnetFacts{Network: sn.Network, Gateway: sn.Gateway, DNSServers: sn.DNSServers, Domain: sn.Domain}
+	if sn.VLAN != nil {
+		facts.VLAN = sn.VLAN.VLANID
+	}
+	return facts, nil
 }
 
 // Offer returns the next address of a subnet Lanvoy would hand out that

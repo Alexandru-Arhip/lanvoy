@@ -24,7 +24,7 @@ Installs, powers, watches and wipes physical machines.
 
 ## Installing
 
-- **Over Redfish:** Lanvoy attaches an installation image it serves itself as virtual media and boots the machine from it. Some vendors sell virtual media as a license, so Lanvoy checks that the machine offers it before offering this way.
+- **Over Redfish:** Lanvoy attaches a copy of the installer's image, carrying its answer, as virtual media it serves itself, and starts the machine from it once. Some vendors sell virtual media as a license, so Lanvoy offers this way only where the interface's full read finds a CD it offers as virtual media.
 - **From a USB stick:** on a machine without usable virtual media, the engineer downloads a copy of [Lanvoy's boot image](#lanvoys-boot-image) for the stick, valid for one installation and a limited time, and boots the machine from it once. Lanvoy carries out the rest and identifies the machine by its hardware when the stick starts.
 - **IPMI** serves power, the console and health only; it installs nothing.
 
@@ -40,29 +40,46 @@ One image of Lanvoy's own serves the USB stick and the wipe, and also starts as 
 - Lanvoy tries to reach it over SSH every few seconds, trusts only the host key of that copy, and signs in as root with its own, the only one the image takes. A different host key at that address means another system answers, and Lanvoy stops.
 - Through it Lanvoy reads the hardware identity, matched as [the model](../concepts/model.md#identity) says: system UUID, serial number, maker and product name. With it come each network card's MAC address, and each disk's name, model, serial number, size, kind (NVMe, SSD or HDD) and whether it is empty: with no partition table and no signature of a file system or other format. A disk the image cannot read is not empty. The medium the image started from is left out.
 
+## Inspecting
+
+Inspecting starts the machine from Lanvoy's boot image as virtual media, at the next free address of a subnet the engineer chooses, reads what the image reads, and switches the machine off. A machine that is on is shut down first, through its operating system where Lanvoy acts on it, and otherwise forced off. Lanvoy keeps each machine's last inspection, whose disks the install form offers.
+
 ## An installation
 
 The engineer chooses:
 
 - the operating system and its version, from the catalog;
-- the disk to install on;
+- the disk to install on, among those the machine's last inspection found;
 - the name;
-- the address, offered by Lanvoy as the next free one in the chosen subnet of the address plan.
+- the address, offered by Lanvoy as the next free one in the chosen subnet of the address plan;
+- for Proxmox, its enterprise or no-subscription repository, since a subscription is the company's choice.
 
-Lanvoy writes the unattended installation itself, with the address and the name, its own account and key, and the company's emergency keys. When the installation finishes, Lanvoy signs in over SSH with its own account to check it. The machine enters the model, identified by its hardware, and its asset is created or linked.
+Lanvoy writes the unattended installation itself, as each publisher reads it, into a copy of the installer's image. The publisher's signed boot loader and kernel stay as they are, so Secure Boot may stay on. The installed system gets:
 
-Installing erases the chosen disk, so it counts as destroying data and needs approval, unless Lanvoy can confirm the disk is empty. The USB stick can read the disk; Redfish usually cannot.
+- Lanvoy's own account and key, and the emergency account with the company's keys, both with sudo, as connecting and adopting create them. Nobody signs in with a password: root has none, or one nobody keeps where the installer requires it.
+- An SSH host key Lanvoy made for it, the only one Lanvoy trusts there.
+- The address, without DHCP, on the network card through which the inspection reached the gateway, known by its MAC address, with the subnet's gateway, DNS servers and domain.
+- The whole chosen disk, in the publisher's default layout for one disk; other disks stay untouched.
+- UTC, C.UTF-8 and a US keyboard, the distribution's own time servers, and its console on the screen and the first serial port.
+- For Debian, its minimal system with SSH, fetched from Debian's mirrors, through the company's proxy where there is one. Ubuntu installs from its image, with the security updates its mirrors offer where they answer. Proxmox installs from its image, then fetches sudo, which it ships without, from Debian's mirrors on its first start. Both go through the same proxy, which their package managers keep.
+
+Lanvoy serves the copy over HTTPS, at an address with a random token, to the management interface's own address alone, until the installation ends. The installer switches the machine off once done; Lanvoy then ejects the copy and powers the machine on from its disk, so the installer never runs twice, whatever boot order the interface keeps. Where the console is offered, Lanvoy holds it while the installation runs, so the report keeps its last lines; opening it meanwhile is refused, naming the installation.
+
+When the system answers over SSH and sudo works there, Lanvoy checks both accounts, the system on the chosen disk and the address on the chosen card. The machine enters the model as built, identified by its hardware, its address is assigned in the plan, and its asset is created or linked. Whatever happens, the media is ejected and the copy deleted.
+
+Installing erases the chosen disk, so it counts as destroying data and needs approval, unless the machine's last inspection found the disk empty. Lanvoy then starts the boot image once more and confirms that it still is before writing anything. A disk an installation has started on no longer counts as empty, whether that installation finished or not.
 
 ## Actions
 
-| Action    | Steps                                                                                                                                                                        | Effects                                                                |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Install   | Attach the image or start from the stick, write the unattended installation, boot, wait, sign in to check                                                                    | On a disk that is not empty, destroys its data, which cannot be undone |
-| Power on  | Power on through the management interface; wait until the operating system answers over SSH where Lanvoy reaches one, and otherwise until the interface reports the power on | None; shutting down undoes it                                          |
-| Shut down | Ask the operating system to shut down where Lanvoy acts on it, and otherwise press the power button through the management interface; confirm the power is off               | Stops what runs on it                                                  |
-| Force off | Cut the power through the management interface; never a shutdown that escalates on its own                                                                                   | Stops what runs on it; unsaved data may be lost                        |
-| Restart   | Restart cleanly through the operating system where Lanvoy acts on it, and otherwise through the management interface                                                         | Stops what runs on it, briefly                                         |
-| Wipe      | Boot Lanvoy's boot image, erase every disk, report the method used per disk                                                                                                  | Destroys all data; cannot be undone                                    |
+| Action    | Steps                                                                                                                                                                                    | Effects                                                                |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Inspect   | Start Lanvoy's boot image as virtual media, read the hardware, network cards and disks, switch the machine off                                                                           | None on a machine that is off; stops what runs on one that is on       |
+| Install   | Confirm an empty disk is still empty, start the copy once, wait until the installer switches the machine off, eject the copy, power on, wait until the system answers over SSH, check it | On a disk that is not empty, destroys its data, which cannot be undone |
+| Power on  | Power on through the management interface; wait until the operating system answers over SSH where Lanvoy reaches one, and otherwise until the interface reports the power on             | None; shutting down undoes it                                          |
+| Shut down | Ask the operating system to shut down where Lanvoy acts on it, and otherwise press the power button through the management interface; confirm the power is off                           | Stops what runs on it                                                  |
+| Force off | Cut the power through the management interface; never a shutdown that escalates on its own                                                                                               | Stops what runs on it; unsaved data may be lost                        |
+| Restart   | Restart cleanly through the operating system where Lanvoy acts on it, and otherwise through the management interface                                                                     | Stops what runs on it, briefly                                         |
+| Wipe      | Boot Lanvoy's boot image, erase every disk, report the method used per disk                                                                                                              | Destroys all data; cannot be undone                                    |
 
 - Lanvoy acts on an operating system that is adopted or built and answers over SSH, as [the model](../concepts/model.md#observed-adopted-and-built) says. Shutting down and restarting go through it there, since whether a system heeds the power button depends on its own settings, while SSH tells plainly whether it accepted.
 - A machine may take 10 minutes to switch its power and come up, since a server's own checks at start can take several. A shutdown not finished by then fails: Lanvoy never forces the power off on its own.
@@ -104,7 +121,7 @@ IPMI keeps no health of the whole system, so each round over IPMI reads every se
 ## What it needs
 
 - The management interface's address, and an account on it that Lanvoy uses once to create its own; the given credentials are then forgotten.
-- For installing over Redfish: virtual media, and a path from the management interface to the Lanvoy machine to fetch the image.
+- For installing over Redfish: virtual media, and a path from the management interface to the Lanvoy machine to fetch the copy over HTTPS, from its own address, with Lanvoy's certificate trusted or unchecked.
 - For installing from a USB stick: someone at the machine once. The stick carries the address chosen for the installation, so it needs no DHCP.
 - For the console: serial-over-LAN switched on, and on an interface connected over Redfish, IPMI over the network as well, which some vendors ship switched off. Systems Lanvoy installs send their console to it.
 
@@ -112,5 +129,6 @@ IPMI keeps no health of the whole system, so each round over IPMI reads every se
 
 - A management interface that cannot be reached, that shows another certificate than the one Lanvoy trusts, or whose replies fail the session's integrity check: actions through it do not start.
 - Virtual media missing or unlicensed: installing over Redfish is not offered, and the USB stick is.
-- An installation that does not finish in time, or a machine Lanvoy cannot sign in to afterwards: the step fails, with the console's last output in the report. Retrying starts the installation again on the same disk.
+- An installation whose system does not answer within 60 minutes, or that Lanvoy cannot sign in to: the step fails, with the console's last 200 lines in the report where the console is offered. The media is ejected, the copy deleted and the address given back to the plan; the machine stays on, so its console shows where it stopped. Retrying starts the installation again on the same disk, which then needs approval.
+- A management interface that asks for the copy from another address than its own is refused, and the report names the address seen. One that refuses Lanvoy's certificate fails the step with its own message.
 - A disk that refuses its secure erase is overwritten instead, and the report says so. A disk that fails during a wipe stops the change, and the report names it as not wiped.

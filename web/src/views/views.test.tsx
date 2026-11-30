@@ -535,6 +535,193 @@ describe("a machine", () => {
     });
   });
 
+  describe("inspecting and installing", () => {
+    const disk = (
+      name: string,
+      model: string,
+      sizeBytes: number,
+      kind: string,
+      empty: boolean,
+    ) => ({
+      name,
+      model,
+      serialNumber: name === "nvme0n1" ? "PN0001" : "",
+      sizeBytes,
+      kind,
+      transport: kind === "NVMe" ? "nvme" : "sas",
+      empty,
+    });
+    const inspected = {
+      ...metal,
+      managementInterface: { ...metal.managementInterface, virtualMedia: true },
+      inspection: {
+        inspectedAt: "2026-11-29T10:00:00Z",
+        uuid: metal.systemUuid,
+        serialNumber: "B51QN12",
+        manufacturer: "Dell Inc.",
+        model: "PowerEdge R650",
+        reached: "eno1",
+        networkCards: [
+          { name: "eno1", mac: "b4:96:91:aa:bb:01" },
+          { name: "eno2", mac: "b4:96:91:aa:bb:02" },
+        ],
+        disks: [
+          disk("nvme0n1", "Dell Ent NVMe", 960197124096, "NVMe", true),
+          disk("sdb", "ST4000NM000A", 4000787030016, "HDD", false),
+        ],
+      },
+    };
+    const plan = {
+      vlans: [],
+      subnets: [
+        {
+          id: 8,
+          network: "192.168.150.0/24",
+          gateway: "192.168.150.1",
+          dnsServers: [],
+          domain: "lab.example",
+          purpose: "lab",
+          reserved: [],
+          assignments: [],
+          nextFree: "192.168.150.20",
+          scanning: false,
+          unknown: [],
+        },
+      ],
+      suggestions: [],
+    };
+    const release = (id: string, name: string) => ({
+      id,
+      name,
+      until: "2028-08-09",
+      offered: true,
+      state: "checked",
+      file: "",
+      size: 0,
+      reason: "",
+    });
+    const catalog = {
+      proxy: "",
+      releases: [
+        release("debian-13", "Debian 13"),
+        release("proxmox-ve-9", "Proxmox VE 9"),
+      ],
+    };
+    const routes = (machine: object) => [
+      session,
+      { method: "GET", path: "/machines/5", status: 200, body: machine },
+      { method: "GET", path: "/history", status: 200, body: [] },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      { method: "GET", path: "/catalog", status: 200, body: catalog },
+      {
+        method: "POST",
+        path: "/machines/5/inspect",
+        status: 201,
+        body: { change: 30 },
+      },
+      {
+        method: "POST",
+        path: "/machines/5/install",
+        status: 201,
+        body: { change: 31 },
+      },
+      { method: "GET", path: "/changes/30", status: 200, body: report },
+      { method: "GET", path: "/changes/31", status: 200, body: report },
+    ];
+
+    test("an inspected machine shows its disks, and inspecting it again is previewed", async () => {
+      const requests = renderApp("/machines/5", routes(inspected));
+      expect((await screen.findByTestId("inspected-disks")).textContent).toBe(
+        "nvme0n1 (Dell Ent NVMe, 960 GB NVMe, serial number PN0001), empty; sdb (ST4000NM000A, 4001 GB HDD), holds data",
+      );
+      expect(screen.getByTestId("inspected-cards").textContent).toBe(
+        "eno1 b4:96:91:aa:bb:01, reaches the gateway; eno2 b4:96:91:aa:bb:02",
+      );
+      await screen.findAllByRole("option", { name: "192.168.150.0/24, lab" });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Preview inspecting" }),
+      );
+      await waitFor(() => {
+        expect(requests).toContainEqual({
+          method: "POST",
+          path: "/api/v1/machines/5/inspect",
+          body: { subnet: 8 },
+        });
+      });
+    });
+
+    test("installing on a chosen disk is previewed as a change", async () => {
+      const requests = renderApp("/machines/5", routes(inspected));
+      await screen.findByRole("option", { name: "Debian 13" });
+      fireEvent.change(screen.getByLabelText("Disk"), {
+        target: { value: "sdb" },
+      });
+      fireEvent.change(screen.getByLabelText("Name"), {
+        target: { value: "web-1" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Preview installing" }),
+      );
+      await waitFor(() => {
+        expect(requests).toContainEqual({
+          method: "POST",
+          path: "/api/v1/machines/5/install",
+          body: { release: "debian-13", disk: "sdb", name: "web-1", subnet: 8 },
+        });
+      });
+    });
+
+    test("installing Proxmox asks which repository the company takes", async () => {
+      const requests = renderApp("/machines/5", routes(inspected));
+      await screen.findByRole("option", { name: "Proxmox VE 9" });
+      expect(screen.queryByLabelText("Proxmox repository")).toBeNull();
+      fireEvent.change(screen.getByLabelText("System"), {
+        target: { value: "proxmox-ve-9" },
+      });
+      fireEvent.change(screen.getByLabelText("Proxmox repository"), {
+        target: { value: "no-subscription" },
+      });
+      fireEvent.change(screen.getByLabelText("Name"), {
+        target: { value: "pve-1" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Preview installing" }),
+      );
+      await waitFor(() => {
+        expect(requests).toContainEqual({
+          method: "POST",
+          path: "/api/v1/machines/5/install",
+          body: {
+            release: "proxmox-ve-9",
+            disk: "nvme0n1",
+            name: "pve-1",
+            subnet: 8,
+            repository: "no-subscription",
+          },
+        });
+      });
+    });
+
+    test("an interface without virtual media says why nothing installs", async () => {
+      renderApp(
+        "/machines/5",
+        routes({
+          ...metal,
+          managementInterface: {
+            ...metal.managementInterface,
+            virtualMedia: false,
+          },
+        }),
+      );
+      expect((await screen.findByTestId("install")).textContent).toContain(
+        "offers no CD as virtual media, which some vendors sell as a license",
+      );
+      expect(
+        screen.queryByRole("button", { name: "Preview inspecting" }),
+      ).toBeNull();
+    });
+  });
+
   test("the list says it answers through its management interface", async () => {
     renderApp("/", [
       session,

@@ -126,6 +126,19 @@ type Addresses interface {
 	TakeBack(ctx context.Context, person int64, address netip.Addr, machine int64) error
 	// Follow moves the machine's assignments from one interface to another.
 	Follow(ctx context.Context, person, machine int64, from, to string) error
+	// SubnetFor returns what the plan holds of a subnet.
+	SubnetFor(ctx context.Context, subnet int64) (SubnetFacts, error)
+}
+
+// SubnetFacts is what the plan holds of a subnet a machine takes an address
+// in: its range, gateway, DNS servers, DNS domain and VLAN, zero when
+// untagged.
+type SubnetFacts struct {
+	Network    netip.Prefix
+	Gateway    netip.Addr // Invalid when it has none.
+	DNSServers []netip.Addr
+	Domain     string
+	VLAN       int
 }
 
 // UseAddresses has network changes take addresses from the plan. Set it

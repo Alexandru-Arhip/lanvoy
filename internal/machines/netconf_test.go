@@ -258,14 +258,20 @@ type fakeAddresses struct {
 type fakeSubnet struct {
 	network netip.Prefix
 	vlan    int
+	gateway netip.Addr
+	dns     []netip.Addr
+	domain  string
 }
 
 func newFakeAddresses() *fakeAddresses {
 	return &fakeAddresses{
 		next: netip.MustParseAddr("10.20.0.5"),
 		subnets: map[int64]fakeSubnet{
-			1: {network: netip.MustParsePrefix("10.20.0.0/24"), vlan: 20},
+			1: {network: netip.MustParsePrefix("10.20.0.0/24"), vlan: 20, gateway: netip.MustParseAddr("10.20.0.1")},
 			2: {network: netip.MustParsePrefix("192.168.150.0/24")},
+			// Lanvoy's own, where machines in tests take their addresses
+			// without a gateway.
+			3: {network: netip.MustParsePrefix("127.0.0.0/8"), dns: []netip.Addr{netip.MustParseAddr("127.0.0.53")}, domain: "lab.example"},
 		},
 		assigned: map[netip.Addr]string{},
 	}
@@ -277,6 +283,14 @@ func (a *fakeAddresses) SubnetForNetwork(_ context.Context, id int64) (netip.Pre
 		return netip.Prefix{}, 0, errors.New("the address plan has no such part")
 	}
 	return sn.network, sn.vlan, nil
+}
+
+func (a *fakeAddresses) SubnetFor(_ context.Context, id int64) (SubnetFacts, error) {
+	sn, ok := a.subnets[id]
+	if !ok {
+		return SubnetFacts{}, errors.New("the address plan has no such part")
+	}
+	return SubnetFacts{Network: sn.network, Gateway: sn.gateway, DNSServers: sn.dns, Domain: sn.domain, VLAN: sn.vlan}, nil
 }
 
 func (a *fakeAddresses) Offer(context.Context, int64) (netip.Addr, error) {

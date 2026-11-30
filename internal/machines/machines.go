@@ -23,9 +23,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/boot"
 	"github.com/Alexandru-Arhip/lanvoy/internal/catalog"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/install"
+	"github.com/Alexandru-Arhip/lanvoy/internal/media"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 )
@@ -99,6 +102,22 @@ type Service struct {
 	// terminalAuthority returns the public key of the authority adopted
 	// machines trust for terminals; nil skips it.
 	terminalAuthority func(context.Context) (string, error)
+	// media serves copies of images to management interfaces; nil until
+	// set. bootImage is Lanvoy's boot image, and bootTimeout bounds a
+	// start from it; tests change them.
+	media       *media.Server
+	bootImage   string
+	bootTimeout time.Duration
+	// images are the catalog's; nil until set. installTimeout bounds an
+	// installation and installPoll paces its waits; tests shorten them.
+	images                      Images
+	installTimeout, installPoll time.Duration
+	// writeInstaller writes the copy of an installer with its answer;
+	// tests read the answer back from it.
+	writeInstaller func(ctx context.Context, src, dst string, a install.Answer) error
+	// consoleHolders says, per machine, what of Lanvoy's own holds its
+	// console, as an installation does.
+	consoleHolders sync.Map
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it
@@ -127,6 +146,8 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 		readInterval: ReadInterval, readTimeout: ReadTimeout,
 		restartTimeout: restartTimeout, restartPoll: 5 * time.Second,
 		powerTimeout: powerTimeout, powerPoll: 5 * time.Second,
+		bootImage: boot.ImagePath, bootTimeout: bootImageTimeout,
+		installTimeout: installTimeout, installPoll: installPoll, writeInstaller: install.Write,
 		releases: catalog.Releases,
 		netTimer: RevertAfter, netSettle: 5 * time.Second, netMargin: 10 * time.Second,
 		netGrace: time.Minute, netPoll: 3 * time.Second, netTry: 15 * time.Second,
@@ -153,6 +174,8 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		UpdatesKind:     s.updatesAction,
 		RestartKind:     s.restartAction,
 
+		InspectKind:  s.inspectAction,
+		InstallKind:  s.installAction,
 		PowerOnKind:  s.powerOnAction,
 		ShutDownKind: s.shutDownAction,
 		ForceOffKind: s.forceOffAction,
@@ -274,6 +297,9 @@ type Machine struct {
 	OSReached bool
 	// Management is its management interface; nil without one.
 	Management *ManagementInterface
+	// Inspection is what Lanvoy's boot image last read of it; nil until
+	// inspected.
+	Inspection *Inspection
 
 	Reachable   bool
 	MissedReads int
@@ -353,6 +379,9 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 		m.Users[i].Local = slices.Contains(local, m.Users[i].Name)
 	}
 	if m.Management, err = s.machineInterface(ctx, m.ID); err != nil {
+		return Machine{}, err
+	}
+	if m.Inspection, err = s.Inspection(ctx, m.ID); err != nil {
 		return Machine{}, err
 	}
 	return m, nil

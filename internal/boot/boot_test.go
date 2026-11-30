@@ -212,7 +212,7 @@ func TestReadLeavesTheBootStickOut(t *testing.T) {
 	}
 	want := Report{
 		UUID: "33ac388e-a0c1-4a53-9f4d-001ebb3b1cb8", SerialNumber: "33AC388EA0C14A539F4D001EBB3B1CB8",
-		Manufacturer: "QEMU", Model: "Ubuntu 24.04 PC (Q35 + ICH9, 2009)",
+		Manufacturer: "QEMU", Model: "Ubuntu 24.04 PC (Q35 + ICH9, 2009)", Reached: "enp1s0",
 		NetworkCards: []NetworkCard{{Name: "enp1s0", MAC: "52:54:00:4c:41:06"}},
 		Disks:        []Disk{{Name: "vda", SizeBytes: 20 << 30, Kind: "HDD", Transport: "virtio", Empty: true}},
 	}
@@ -232,6 +232,7 @@ func TestReadTellsKindsAndWhatIsNotEmpty(t *testing.T) {
 	}
 	want := Report{
 		UUID: "4c4c4544-0042-3510-8051-b4c04f4e3232", SerialNumber: "B5QN22", Manufacturer: "Dell Inc.", Model: "PowerEdge R650",
+		Reached:      "eno2",
 		NetworkCards: []NetworkCard{{Name: "eno1", MAC: "b0:7b:25:a1:00:01"}, {Name: "eno2", MAC: "b0:7b:25:a1:00:02"}},
 		Disks: []Disk{
 			{Name: "sda", Model: "ST4000NM000A", SerialNumber: "WS20ABCD", SizeBytes: 4000787030016, Kind: "HDD", Transport: "sas", Empty: true},

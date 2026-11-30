@@ -57,7 +57,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 .DEFAULT_GOAL := help
 
 .PHONY: help fmt lint test build package repository image check clean generate serve web-dev db-up db-down create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
-	boot-image lab-boot \
+	boot-image lab-boot lab-install \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
 
@@ -143,16 +143,21 @@ lab-test: db-up repository ## Prove the connector, people's accounts, the packag
 	LANVOY_PACKAGE=$(abspath $(PACKAGE)) LANVOY_REPOSITORY=$(abspath bin/repository) \
 		go test -tags '$(TAGS) lab' -count=1 -p 1 -timeout 45m -v -run '^TestLab' ./internal/machines/ ./internal/access/ ./internal/terminal/ ./internal/plan/ ./internal/catalog/ ./packaging/
 
-lab-e2e: db-up build ## Walk the done condition in a browser on the lab; run make lab-up first
+lab-e2e: db-up build $(BOOT_IMAGE) ## Walk the done condition in a browser on the lab; run make lab-up first
 	echo "DROP DATABASE IF EXISTS lanvoy_e2e WITH (FORCE)" | docker compose exec -T postgres psql --quiet --username=postgres
 	echo "CREATE DATABASE lanvoy_e2e" | docker compose exec -T postgres psql --quiet --username=postgres
 	LANVOY_MIGRATION_DATABASE_URL='$(E2E_MIGRATION_URL)' bin/lanvoy migrate
 	cd web && npx playwright install chromium
 	cd web && LANVOY_DATABASE_URL='$(E2E_DATABASE_URL)' LANVOY_DEV_KEY_FILE=../$(DEV_KEY_FILE) \
-		LANVOY_TLS_CERT=../$(DEV_TLS_CERT) LANVOY_TLS_KEY=../$(DEV_TLS_KEY) npx playwright test
+		LANVOY_TLS_CERT=../$(DEV_TLS_CERT) LANVOY_TLS_KEY=../$(DEV_TLS_KEY) \
+		LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) STATE_DIRECTORY=$(abspath .dev/e2e) npx playwright test
 
 lab-boot: $(BOOT_IMAGE) ## Start the boot image on lab-metal from a USB stick, with Secure Boot, and as virtual media; run make lab-up first
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab' -count=1 -timeout 15m -v -run '^TestLabBoot' ./internal/boot/
+
+lab-install: $(BOOT_IMAGE) ## Inspect lab-metal over Redfish, then install each system of the catalog on it; run make lab-up first
+	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 180m -v \
+		-run '^TestLab(LabMetalGetsEachSystem|AnInstallationThatDoesNotFinish)' ./internal/machines/
 
 lab-image: image ## Boot the image in the lab, set it up through its serial console, and check it
 	@# A run that failed leaves its machine, to look at; the next starts anew.

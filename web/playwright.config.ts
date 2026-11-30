@@ -1,7 +1,9 @@
 import { defineConfig } from "@playwright/test";
 
-// make lab-e2e runs this, with a fresh database, after make lab-up.
-const address = "127.0.0.1:8444";
+// make lab-e2e runs this, with a fresh database, after make lab-up. Lanvoy
+// serves on the lab network's address, where lab-metal's interface fetches
+// the copies of images Lanvoy makes for it.
+const address = "192.168.150.1:8444";
 
 export default defineConfig({
   testDir: "e2e",

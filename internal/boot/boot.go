@@ -166,6 +166,9 @@ type Report struct {
 	SerialNumber string
 	Manufacturer string
 	Model        string
+	// Reached is the network card through which the image reached the
+	// gateway, or Lanvoy: the one an installed system takes its address on.
+	Reached      string
 	NetworkCards []NetworkCard
 	Disks        []Disk
 }

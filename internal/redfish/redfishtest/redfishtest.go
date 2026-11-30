@@ -1,7 +1,7 @@
 // Package redfishtest is a pretend management interface for tests: a
 // Redfish service over HTTPS, with a certificate of its own, that manages
-// one system with the hardware a test gives it, keeps accounts, and switches
-// the power as asked.
+// one system with the hardware a test gives it, keeps accounts, switches the
+// power as asked, and starts the system from a virtual CD.
 package redfishtest
 
 import (
@@ -47,6 +47,19 @@ type System struct {
 	// which listens on IPMIPort; zero for IPMI over the network off.
 	SerialOverIPMI bool
 	IPMIPort       int
+	// NoVirtualMedia: the interface offers no CD; MediaUnderManager lists
+	// it under the manager, as older interfaces do; MediaAsProperty takes
+	// an image as a property, without the InsertMedia action.
+	NoVirtualMedia, MediaUnderManager, MediaAsProperty bool
+	// CD is the address of the image in the virtual CD; empty for none.
+	CD string
+	// BootOnceFromCD: the next start is from the CD. KeepsCDFirst starts
+	// the system from its CD each time once asked, as sushy-tools does.
+	BootOnceFromCD, KeepsCDFirst bool
+	// SwitchesOff, where set, is given the address of each image the system
+	// starts from, and reports whether what the image runs switches the
+	// system off as it ends, as an installer does.
+	SwitchesOff func(image string) bool
 	// Fail answers the paths it holds with their status.
 	Fail map[string]int
 }
@@ -66,6 +79,7 @@ type Interface struct {
 	accounts []*account
 	requests []string
 	resets   []string
+	starts   []string
 }
 
 // New starts a pretend interface whose system has hw, powered off and
@@ -176,6 +190,32 @@ func (f *Interface) Resets() []string {
 	return slices.Clone(f.resets)
 }
 
+// Starts returns what the system started from, each time it started: the
+// address of the CD's image, or nothing for its disk.
+func (f *Interface) Starts() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.starts)
+}
+
+// start starts the system: from its CD once, if asked, and otherwise from
+// its disk. It leaves the system on, unless what the CD's image runs
+// switches it off at once.
+func (f *Interface) start() {
+	from := ""
+	if f.system.BootOnceFromCD && f.system.CD != "" {
+		from = f.system.CD
+	}
+	if !f.system.KeepsCDFirst {
+		f.system.BootOnceFromCD = false
+	}
+	f.starts = append(f.starts, from)
+	f.system.Power = management.PowerOn
+	if from != "" && f.system.SwitchesOff != nil && f.system.SwitchesOff(from) {
+		f.system.Power = management.PowerOff
+	}
+}
+
 func (f *Interface) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -245,6 +285,7 @@ const (
 	system  = systems + "/1"
 	chassis = "/redfish/v1/Chassis/1"
 	manager = "/redfish/v1/Managers/1"
+	cd      = "/VirtualMedia/Cd"
 	accts   = "/redfish/v1/AccountService/Accounts"
 	firmw   = "/redfish/v1/UpdateService/FirmwareInventory"
 )
@@ -307,6 +348,26 @@ func (f *Interface) resource(path string) (any, bool) {
 			}
 		}
 		return map[string]any{"PowerSupplies": supplies}, true
+	case system + "/VirtualMedia", manager + "/VirtualMedia":
+		if f.mediaAt() != strings.TrimSuffix(path, "/VirtualMedia") {
+			return nil, false
+		}
+		return map[string]any{"@odata.id": path, "Members": []map[string]string{link(path + "/Floppy"), link(path + "/Cd")}}, true
+	case system + "/VirtualMedia/Floppy", manager + "/VirtualMedia/Floppy":
+		return map[string]any{"@odata.id": path, "MediaTypes": []string{"Floppy", "USBStick"}, "Inserted": false}, true
+	case system + cd, manager + cd:
+		if f.mediaAt()+cd != path {
+			return nil, false
+		}
+		m := map[string]any{"@odata.id": path, "MediaTypes": []string{"CD", "DVD"}, "Image": f.system.CD,
+			"Inserted": f.system.CD != "", "WriteProtected": true}
+		if !f.system.MediaAsProperty {
+			m["Actions"] = map[string]any{
+				"#VirtualMedia.InsertMedia": map[string]string{"target": path + "/Actions/VirtualMedia.InsertMedia"},
+				"#VirtualMedia.EjectMedia":  map[string]string{"target": path + "/Actions/VirtualMedia.EjectMedia"},
+			}
+		}
+		return m, true
 	case manager:
 		types := []string{"SSH"}
 		if f.system.SerialOverIPMI {
@@ -316,6 +377,9 @@ func (f *Interface) resource(path string) (any, bool) {
 			"SerialConsole": map[string]any{"ServiceEnabled": true, "ConnectTypesSupported": types}}
 		if f.system.NoInventory {
 			m["FirmwareVersion"] = f.firmware("Management interface")
+		}
+		if f.mediaAt() == manager {
+			m["VirtualMedia"] = link(manager + "/VirtualMedia")
 		}
 		return m, true
 	case manager + "/NetworkProtocol":
@@ -361,6 +425,17 @@ func (f *Interface) resource(path string) (any, bool) {
 	return nil, false
 }
 
+// mediaAt returns where the interface lists virtual media, or nothing.
+func (f *Interface) mediaAt() string {
+	switch {
+	case f.system.NoVirtualMedia:
+		return ""
+	case f.system.MediaUnderManager:
+		return manager
+	}
+	return system
+}
+
 func (f *Interface) firmware(name string) string {
 	for _, fw := range f.system.Hardware.Firmware {
 		if fw.Name == name {
@@ -389,6 +464,15 @@ func (f *Interface) systemResource() map[string]any {
 	if f.system.NoInventory {
 		s["BiosVersion"] = f.firmware("BIOS")
 	}
+	if f.mediaAt() == system {
+		s["VirtualMedia"] = link(system + "/VirtualMedia")
+	}
+	target, enabled := "None", "Disabled"
+	if f.system.BootOnceFromCD {
+		target, enabled = "Cd", "Once"
+	}
+	s["Boot"] = map[string]any{"BootSourceOverrideTarget": target, "BootSourceOverrideEnabled": enabled,
+		"BootSourceOverrideTarget@Redfish.AllowableValues": []string{"None", "Pxe", "Cd", "Hdd"}}
 	return s
 }
 
@@ -404,7 +488,9 @@ func (f *Interface) post(w http.ResponseWriter, r *http.Request, path string) {
 		f.resets = append(f.resets, kind)
 		switch kind {
 		case redfish.On:
-			f.system.Power = management.PowerOn
+			if f.system.Power != management.PowerOn {
+				f.start()
+			}
 		case redfish.ForceOff:
 			f.system.Power = management.PowerOff
 		case redfish.GracefulShutdown:
@@ -412,6 +498,9 @@ func (f *Interface) post(w http.ResponseWriter, r *http.Request, path string) {
 				f.system.Power = management.PowerOff
 			}
 		case redfish.GracefulRestart:
+			if f.system.Power == management.PowerOn && f.system.Listens {
+				f.start()
+			}
 		default:
 			fail(w, http.StatusBadRequest, "unknown reset "+kind)
 			return
@@ -432,20 +521,50 @@ func (f *Interface) post(w http.ResponseWriter, r *http.Request, path string) {
 		f.accounts = append(f.accounts, &account{user: user, password: password, role: role, enabled: true})
 		w.Header().Set("Location", fmt.Sprintf("%s/%d", accts, len(f.accounts)-1))
 		w.WriteHeader(http.StatusCreated)
+	case f.mediaAt() + cd + "/Actions/VirtualMedia.InsertMedia":
+		image, _ := body["Image"].(string)
+		if image == "" {
+			fail(w, http.StatusBadRequest, "Image is required")
+			return
+		}
+		f.system.CD = image
+		w.WriteHeader(http.StatusNoContent)
+	case f.mediaAt() + cd + "/Actions/VirtualMedia.EjectMedia":
+		f.system.CD = ""
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
 
 func (f *Interface) patch(w http.ResponseWriter, r *http.Request, path string) {
-	i, ok := index(path, accts)
-	if !ok || i >= len(f.accounts) {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
 	var body map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		fail(w, http.StatusBadRequest, "no JSON body")
+		return
+	}
+	switch {
+	case path == system:
+		boot, _ := body["Boot"].(map[string]any)
+		if boot["BootSourceOverrideTarget"] != "Cd" || boot["BootSourceOverrideEnabled"] != "Once" {
+			fail(w, http.StatusBadRequest, "the pretend interface starts once from its CD alone")
+			return
+		}
+		f.system.BootOnceFromCD = true
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case f.system.MediaAsProperty && path == f.mediaAt()+cd:
+		image, _ := body["Image"].(string)
+		f.system.CD = image
+		if inserted, ok := body["Inserted"].(bool); ok && !inserted {
+			f.system.CD = ""
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	i, ok := index(path, accts)
+	if !ok || i >= len(f.accounts) {
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	a := f.accounts[i]

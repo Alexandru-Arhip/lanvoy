@@ -3,9 +3,12 @@ package machines
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
@@ -296,13 +299,15 @@ func (st *shutDownStep) Done(ctx context.Context) (bool, error) {
 	return power == management.PowerOff, err
 }
 
-// poweroffScript has systemd shut the machine down once the command has
-// returned, so the connection ends cleanly.
+// poweroffScript has systemd shut the machine down without waiting for it.
 const poweroffScript = "sudo -n systemctl poweroff --no-block"
 
 func (st *shutDownStep) Do(ctx context.Context) error {
 	if st.throughOS {
-		if _, err := st.s.runAsLanvoy(ctx, st.m, poweroffScript, nil); err != nil {
+		// SSH may stop before the command's status leaves, as the machine
+		// goes down; the power, read after, tells then.
+		var missing *ssh.ExitMissingError
+		if _, err := st.s.runAsLanvoy(ctx, st.m, poweroffScript, nil); err != nil && !errors.As(err, &missing) {
 			return fmt.Errorf("ask %s's operating system to shut down: %w", st.m.HostName, err)
 		}
 	} else if err := st.s.switchPower(ctx, st.m, powerButton); err != nil {

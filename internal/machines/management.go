@@ -58,8 +58,19 @@ type managementClient interface {
 	// Console reads where the system's serial-over-LAN answers, or why it
 	// is not offered.
 	Console(ctx context.Context) (string, error)
+	// VirtualMedia reports whether the interface offers a CD as virtual
+	// media; InsertCD, InsertedCD and EjectCD work it, and BootOnceFromCD
+	// has the system start from it once.
+	VirtualMedia(ctx context.Context) (bool, error)
+	InsertCD(ctx context.Context, address string) error
+	InsertedCD(ctx context.Context) (string, error)
+	EjectCD(ctx context.Context) error
+	BootOnceFromCD(ctx context.Context) error
 	Close()
 }
+
+// errIPMIMedia: IPMI has no virtual media; it installs nothing.
+var errIPMIMedia = errors.New("IPMI offers no virtual media; connect the machine's interface over Redfish")
 
 type redfishClient struct {
 	c       *redfish.Client
@@ -95,6 +106,24 @@ func (r redfishClient) Console(ctx context.Context) (string, error) {
 		host = h
 	}
 	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
+func (r redfishClient) VirtualMedia(ctx context.Context) (bool, error) {
+	return r.c.VirtualMedia(ctx, r.path)
+}
+
+func (r redfishClient) InsertCD(ctx context.Context, address string) error {
+	return r.c.InsertCD(ctx, r.path, address)
+}
+
+func (r redfishClient) InsertedCD(ctx context.Context) (string, error) {
+	return r.c.InsertedCD(ctx, r.path)
+}
+
+func (r redfishClient) EjectCD(ctx context.Context) error { return r.c.EjectCD(ctx, r.path) }
+
+func (r redfishClient) BootOnceFromCD(ctx context.Context) error {
+	return r.c.BootOnceFromCD(ctx, r.path)
 }
 
 func (r redfishClient) Close() { r.c.Close() }
@@ -151,5 +180,15 @@ func (i ipmiClient) SignsIn(context.Context) (bool, error) { return true, nil }
 func (i ipmiClient) Console(ctx context.Context) (string, error) {
 	return i.address, i.c.ConsoleState(ctx)
 }
+
+func (i ipmiClient) VirtualMedia(context.Context) (bool, error) { return false, nil }
+
+func (i ipmiClient) InsertCD(context.Context, string) error { return errIPMIMedia }
+
+func (i ipmiClient) InsertedCD(context.Context) (string, error) { return "", nil }
+
+func (i ipmiClient) EjectCD(context.Context) error { return nil }
+
+func (i ipmiClient) BootOnceFromCD(context.Context) error { return errIPMIMedia }
 
 func (i ipmiClient) Close() { i.c.Close() }

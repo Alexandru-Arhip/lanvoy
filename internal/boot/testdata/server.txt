@@ -2,6 +2,7 @@ product_uuid=4C4C4544-0042-3510-8051-B4C04F4E3232
 product_serial=B5QN22
 sys_vendor=Dell Inc.
 product_name=PowerEdge R650
+reached=eno2
 card=eno1 B0:7B:25:A1:00:01
 card=eno2 B0:7B:25:A1:00:02
 --- lsblk

@@ -557,6 +557,25 @@ func TestAnAdoptedMachineShutsDownAndRestartsThroughItsOperatingSystem(t *testin
 	}
 }
 
+func TestAShutdownWhoseConnectionEndsBeforeItsStatusSucceeds(t *testing.T) {
+	f := interfaceFixture(t)
+	f.connect(t, f.debianKey())
+	i := newInterface(t, f.lab1.facts.SystemUUID, "")
+	f.lab1.powered(i)
+	f.lab1.dropsAtPoweroff = true
+	m := f.connectInterface(t, i)
+	if _, err := f.db.Superuser.Exec(t.Context(), "UPDATE live.machines SET state = 'adopted' WHERE id = $1", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.observe(t)
+	if _, report := f.previewAndRun(t, ShutDownKind, PowerParameters{Machines: []int64{m.ID}}); report.State != changes.Succeeded {
+		t.Fatalf("shut down: %+v", report.Steps)
+	}
+	if system := i.System(); system.Power != management.PowerOff || len(i.Resets()) != 0 {
+		t.Errorf("power %s, resets %q", system.Power, i.Resets())
+	}
+}
+
 func TestAnObservedMachineRestartsThroughItsInterface(t *testing.T) {
 	f := interfaceFixture(t)
 	f.connect(t, f.debianKey())

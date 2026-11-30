@@ -147,8 +147,8 @@ func labReach(t *testing.T, hostKey ssh.PublicKey, key []byte) {
 	if serial := strings.ToUpper(strings.ReplaceAll(uuid, "-", "")); r.SerialNumber != serial {
 		t.Errorf("serial number %q, the management interfaces' %q", r.SerialNumber, serial)
 	}
-	if len(r.NetworkCards) != 1 || r.NetworkCards[0].MAC != labMAC {
-		t.Errorf("network cards: %+v", r.NetworkCards)
+	if len(r.NetworkCards) != 1 || r.NetworkCards[0].MAC != labMAC || r.Reached != r.NetworkCards[0].Name {
+		t.Errorf("network cards: %+v, reached through %q", r.NetworkCards, r.Reached)
 	}
 	if len(r.Disks) != 1 || r.Disks[0].SizeBytes != 20<<30 || !r.Disks[0].Empty {
 		t.Errorf("disks: %+v", r.Disks)

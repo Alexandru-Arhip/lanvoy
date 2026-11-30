@@ -179,6 +179,7 @@ func (s *Service) readHardware(ctx context.Context, id int64) error {
 		return err
 	}
 	var console ConsoleAccess
+	var virtualMedia *bool
 	read := func() (management.Hardware, management.State, error) {
 		ctx, cancel := context.WithTimeout(ctx, hardwareTimeout)
 		defer cancel()
@@ -193,6 +194,9 @@ func (s *Service) readHardware(ctx context.Context, id int64) error {
 		}
 		if err == nil {
 			console = consoleAccess(client.Console(ctx))
+			if offered, err := client.VirtualMedia(ctx); err == nil {
+				virtualMedia = &offered
+			}
 		}
 		return hw, state, err
 	}
@@ -226,9 +230,9 @@ func (s *Service) readHardware(ctx context.Context, id int64) error {
 		}
 		_, err := tx.Exec(ctx, `
 			UPDATE live.machine_interfaces SET hardware = $3, hardware_read_at = $4, hardware_error = '', health = $5,
-			                                   console_note = $6, console_address = $7
+			                                   console_note = $6, console_address = $7, virtual_media = $8
 			WHERE machine_id = $1 AND protocol = $2`,
-			id, m.Management.Protocol, hw, s.now(), string(state.Health), console.Note, console.Address)
+			id, m.Management.Protocol, hw, s.now(), string(state.Health), console.Note, console.Address, virtualMedia)
 		return err
 	})
 	if err != nil {

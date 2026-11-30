@@ -127,7 +127,8 @@ func New(address, username, password, pin string) *Client {
 		TLSHandshakeTimeout: 15 * time.Second,
 		IdleConnTimeout:     30 * time.Second,
 	}
-	c.http = &http.Client{Transport: c.transport, Timeout: RequestTimeout}
+	// Each request is bounded by its own context.
+	c.http = &http.Client{Transport: c.transport}
 	return c
 }
 
@@ -157,7 +158,7 @@ func Fingerprint(der []byte) string {
 
 // get reads the resource at path into v.
 func (c *Client) get(ctx context.Context, path string, v any) error {
-	body, _, err := c.do(ctx, http.MethodGet, path, nil, true)
+	body, _, err := c.do(ctx, http.MethodGet, path, nil, true, RequestTimeout)
 	if err != nil {
 		return err
 	}
@@ -170,13 +171,13 @@ func (c *Client) get(ctx context.Context, path string, v any) error {
 // send sends a request with a JSON body and returns where the interface says
 // the result is, if it says.
 func (c *Client) send(ctx context.Context, method, path string, body any) (string, error) {
-	_, location, err := c.do(ctx, method, path, body, true)
+	_, location, err := c.do(ctx, method, path, body, true, RequestTimeout)
 	return location, err
 }
 
-// do sends one request. Only paths on the interface are followed: a link the
-// interface gives is a path, never another host.
-func (c *Client) do(ctx context.Context, method, path string, body any, signIn bool) ([]byte, string, error) {
+// do sends one request, within timeout. Only paths on the interface are
+// followed: a link the interface gives is a path, never another host.
+func (c *Client) do(ctx context.Context, method, path string, body any, signIn bool, timeout time.Duration) ([]byte, string, error) {
 	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
 		return nil, "", fmt.Errorf("the management interface links to %q, which is no path on it", path)
 	}
@@ -188,7 +189,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, signIn b
 		}
 		reader = bytes.NewReader(b)
 	}
-	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
 	if err != nil {

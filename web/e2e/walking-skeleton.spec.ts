@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
 
@@ -65,8 +67,35 @@ async function startAndSucceed(page: Page) {
   });
 }
 
+const labMetal = "lanvoy-lab-metal";
+
+/** Runs virsh on the lab's libvirt and returns what it prints. */
+function virsh(...args: string[]): string {
+  return execFileSync("virsh", ["--connect", "qemu:///system", ...args], {
+    encoding: "utf8",
+  });
+}
+
+// lab-metal's definition: sushy-tools rewrites its boot order when the
+// inspection starts it from its CD, so the walk gives it back afterwards,
+// with firmware variables of its own, as make lab-up leaves it.
+let metalDefinition = "";
+
+test.beforeAll(() => {
+  metalDefinition = virsh("dumpxml", "--inactive", labMetal);
+});
+
 test.afterAll(() => {
   byHand("Etc/UTC");
+  if (virsh("domstate", labMetal).trim() !== "shut off") {
+    virsh("destroy", labMetal);
+  }
+  const folder = mkdtempSync(join(tmpdir(), "lanvoy-e2e-"));
+  writeFileSync(join(folder, "lab-metal.xml"), metalDefinition);
+  virsh("define", join(folder, "lab-metal.xml"));
+  rmSync(folder, { recursive: true });
+  virsh("start", "--paused", "--reset-nvram", labMetal);
+  virsh("destroy", labMetal);
 });
 
 /** Waits for the step after `after`, since each code works once. */
@@ -543,6 +572,39 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await startAndSucceed(page);
   await toMetal();
   await expect(power).toHaveText("off");
+
+  // lab-metal's inspection: Lanvoy starts it from its boot image as virtual
+  // media, at the plan's next free address, reads its card and its empty
+  // disk, and switches it off. The install form then offers that disk, and
+  // its preview the plan's next address; make lab-install runs the
+  // installations themselves.
+  await page.getByRole("button", { name: "Preview inspecting" }).click();
+  await expect(
+    page.getByText(
+      /from Lanvoy's boot image as virtual media, at 192\.168\.150\.\d+\/24, read its hardware/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByTestId("state")).toHaveText("succeeded", {
+    timeout: 10 * 60_000,
+  });
+  await toMetal();
+  await expect(page.getByTestId("inspected-disks")).toHaveText(
+    "vda (21 GB HDD), empty",
+  );
+  await expect(page.getByTestId("inspected-cards")).toContainText(
+    "enp1s0 52:54:00:4c:41:06, reaches the gateway",
+  );
+  await expect(power).toHaveText("off");
+  const installForm = page.getByTestId("install");
+  await installForm.getByLabel("Name", { exact: true }).fill("metal-debian");
+  await installForm.getByRole("button", { name: "Preview installing" }).click();
+  await expect(
+    page.getByText(
+      /Install Debian 13 on .*'s disk vda \(21 GB HDD\), as metal-debian\.lab at 192\.168\.150\.\d+\/24 on enp1s0/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("This change needs no approval.")).toBeVisible();
 
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.
