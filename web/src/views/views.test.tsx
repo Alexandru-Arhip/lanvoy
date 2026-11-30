@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 
+import { when } from "../format";
 import { renderApp, session } from "../test-app";
 
 const report = {
@@ -713,12 +714,171 @@ describe("a machine", () => {
           },
         }),
       );
-      expect((await screen.findByTestId("install")).textContent).toContain(
-        "offers no CD as virtual media, which some vendors sell as a license",
+      const install = (await screen.findByTestId("install")).textContent;
+      expect(install).toContain(
+        "offers no CD as virtual media, which some vendors sell as a license, so this machine installs from a USB stick",
       );
+      expect(install).toContain("start this machine from it once");
       expect(
         screen.queryByRole("button", { name: "Preview inspecting" }),
       ).toBeNull();
+    });
+
+    const stick = {
+      id: 3,
+      madeBy: 1,
+      madeByName: "Grace Example",
+      madeAt: "2026-11-30T10:00:00Z",
+      expiresAt: "2026-12-01T10:00:00Z",
+      subnet: 8,
+      address: "192.168.150.41",
+      machine: 5,
+      machineName: "B51QN12",
+      startedAt: "2026-11-30T10:20:00Z",
+    };
+
+    test("a machine a USB stick waits on installs over it, at the address it carries", async () => {
+      const requests = renderApp(
+        "/machines/5",
+        routes({
+          ...inspected,
+          managementInterface: {
+            ...metal.managementInterface,
+            virtualMedia: false,
+          },
+          waitingStick: stick,
+        }),
+      );
+      expect((await screen.findByTestId("waiting-stick")).textContent).toBe(
+        `USB stick 3, made by Grace Example, waits on this machine at 192.168.150.41, valid until ${when(stick.expiresAt)}. The installation writes the installer over it.`,
+      );
+      expect(screen.getByTestId("inspected-disks").textContent).toContain(
+        "nvme0n1 (Dell Ent NVMe, 960 GB NVMe, serial number PN0001), empty",
+      );
+      expect(screen.queryByLabelText("Subnet")).toBeNull();
+      expect(screen.getByTestId("install").textContent).toContain(
+        "at 192.168.150.41, which the stick carries",
+      );
+      await screen.findByRole("option", { name: "Debian 13" });
+      fireEvent.change(screen.getByLabelText("Name"), {
+        target: { value: "web-1" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Preview installing" }),
+      );
+      await waitFor(() => {
+        expect(requests).toContainEqual({
+          method: "POST",
+          path: "/api/v1/machines/5/install",
+          body: {
+            release: "debian-13",
+            disk: "nvme0n1",
+            name: "web-1",
+            subnet: 8,
+          },
+        });
+      });
+    });
+
+    test("a machine a USB stick brought in, without an interface, installs too", async () => {
+      renderApp(
+        "/machines/5",
+        routes({
+          ...inspected,
+          managementInterface: undefined,
+          waitingStick: stick,
+        }),
+      );
+      expect((await screen.findByTestId("install")).textContent).toContain(
+        "This machine has no management interface Lanvoy reaches, so it installs from a USB stick.",
+      );
+      expect(
+        await screen.findByRole("button", { name: "Preview installing" }),
+      ).toBeDefined();
+    });
+  });
+
+  test("the list makes USB sticks in untagged subnets and lists those waiting", async () => {
+    const waiting = (id: number, madeBy: number, madeByName: string) => ({
+      id,
+      madeBy,
+      madeByName,
+      madeAt: "2026-11-30T10:00:00Z",
+      expiresAt: "2026-12-01T10:00:00Z",
+      subnet: 8,
+      address: `192.168.150.${String(40 + id)}`,
+    });
+    const subnet = (id: number, network: string, vlan?: object) => ({
+      id,
+      network,
+      gateway: "",
+      dnsServers: [],
+      domain: "",
+      purpose: "",
+      reserved: [],
+      assignments: [],
+      nextFree: "",
+      scanning: false,
+      unknown: [],
+      ...(vlan ? { vlan } : {}),
+    });
+    const requests = renderApp("/", [
+      session,
+      { method: "GET", path: "/machines", status: 200, body: [metal] },
+      {
+        method: "GET",
+        path: "/plan",
+        status: 200,
+        body: {
+          vlans: [],
+          subnets: [
+            subnet(7, "10.20.0.0/24", { id: 1, vlanId: 20, name: "data" }),
+            subnet(8, "192.168.150.0/24"),
+          ],
+          suggestions: [],
+        },
+      },
+      {
+        method: "GET",
+        path: "/sticks",
+        status: 200,
+        body: [
+          {
+            ...waiting(4, 1, "Grace Example"),
+            machine: 5,
+            machineName: "B51QN12",
+          },
+          waiting(3, 2, "Ada Example"),
+        ],
+      },
+      {
+        method: "POST",
+        path: "/sticks",
+        status: 201,
+        body: waiting(5, 1, "Grace Example"),
+      },
+    ]);
+    const mine = await screen.findByTestId("stick-4");
+    expect(mine.textContent).toContain("192.168.150.44");
+    expect(mine.textContent).toContain("B51QN12");
+    expect(
+      screen.getByRole("link", { name: "Download" }).getAttribute("href"),
+    ).toBe("/api/v1/sticks/4/image");
+    expect(screen.getByTestId("stick-3").textContent).toContain(
+      "not started yet",
+    );
+    expect(screen.getByTestId("stick-3").textContent).toContain(
+      "Ada Example's to download",
+    );
+    expect(screen.queryByRole("option", { name: "10.20.0.0/24" })).toBeNull();
+    await screen.findByRole("option", { name: "192.168.150.0/24" });
+    fireEvent.click(screen.getByRole("button", { name: "Make a USB stick" }));
+    await waitFor(() => {
+      expect(requests).toContainEqual({
+        method: "POST",
+        path: "/api/v1/sticks",
+        body: { subnet: 8 },
+      });
     });
   });
 

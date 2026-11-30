@@ -49,8 +49,9 @@ func (s *fakeShell) Close() error {
 
 type fakeConn struct{ shell *fakeShell }
 
-func (c *fakeConn) Run(context.Context, string, []byte) ([]byte, error) { return nil, nil }
-func (c *fakeConn) HostKey() ssh.PublicKey                              { return nil }
+func (c *fakeConn) Run(context.Context, string, []byte) ([]byte, error)       { return nil, nil }
+func (c *fakeConn) Stream(context.Context, string, io.Reader) ([]byte, error) { return nil, nil }
+func (c *fakeConn) HostKey() ssh.PublicKey                                    { return nil }
 func (c *fakeConn) Shell(context.Context, int, int) (sshconn.Shell, error) {
 	return c.shell, nil
 }

@@ -44,9 +44,6 @@ while :; do
 		ip address add "$address" dev "$card" ${flags:+"$flags"}
 		if answers "$card"; then
 			[ -n "$gateway" ] && ip route replace default via "$gateway" dev "$card"
-			# The card the installed system takes the address on.
-			mkdir -p /run/lanvoy-boot
-			printf '%s\n' "$card" >/run/lanvoy-boot/card
 			say "${address} on ${card}; waiting for Lanvoy"
 			exit 0
 		fi

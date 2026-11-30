@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -147,6 +148,18 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	// still running, which end interrupted.
 	background, stop := context.WithCancel(context.WithoutCancel(ctx))
 	defer stop()
+	// A USB stick's boot image tells Lanvoy it has started at the port it
+	// serves on, trusting the public key of the certificate it serves.
+	mach.UseSticks(background, listener.Addr().(*net.TCPAddr).Port, func() (*x509.Certificate, error) {
+		cert, err := certs.GetCertificate(nil)
+		if err != nil {
+			return nil, err
+		}
+		if cert.Leaf != nil {
+			return cert.Leaf, nil
+		}
+		return x509.ParseCertificate(cert.Certificate[0])
+	})
 	apiServer := api.New(api.Options{
 		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term, Plan: addresses,
 		Catalog: images, Engine: engine, Events: broker, Background: background,
@@ -154,6 +167,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	routes := http.NewServeMux()
 	routes.Handle(api.BasePath+"/", apiServer.Handler())
 	routes.Handle(media.Path, copies)
+	routes.Handle(machines.AnnouncePath, mach.AnnounceHandler())
 	routes.Handle("/", webui.Handler(web.Files()))
 	server := &http.Server{
 		Handler:           routes,

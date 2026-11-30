@@ -606,6 +606,21 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("This change needs no approval.")).toBeVisible();
 
+  // A USB stick, for a machine without virtual media: made on the machines
+  // list for the lab's subnet, it waits there, its image ready to download;
+  // make lab-install starts lab-metal from one.
+  await page.getByRole("link", { name: "Machines" }).click();
+  const sticks = page.getByTestId("sticks");
+  await sticks.getByRole("button", { name: "Make a USB stick" }).click();
+  const made = sticks.getByTestId("sticks-waiting").getByRole("row").nth(1);
+  await expect(made).toContainText(/192\.168\.150\.\d+/);
+  await expect(made).toContainText("not started yet");
+  const download = page.waitForEvent("download");
+  await made.getByRole("link", { name: "Download" }).click();
+  expect((await download).suggestedFilename()).toMatch(
+    /^lanvoy-stick-\d+\.img$/,
+  );
+
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.
   await page.getByRole("link", { name: "People" }).click();

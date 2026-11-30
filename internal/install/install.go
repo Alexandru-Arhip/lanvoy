@@ -98,6 +98,10 @@ type Answer struct {
 	// Proxy is the company's HTTPS proxy, which Debian's installer fetches
 	// through; empty for none.
 	Proxy string
+	// Restart has the installer restart the machine when done, as from a
+	// USB stick, which then starts nothing; otherwise it switches the
+	// machine off, so Lanvoy ejects the virtual media first.
+	Restart bool
 }
 
 var (
@@ -321,7 +325,11 @@ func (a Answer) preseed() string {
 	line("d-i time/zone string Etc/UTC")
 	line("d-i clock-setup/ntp boolean true")
 	disk := strings.NewReplacer("{serial}", a.Disk.SerialNumber, "{name}", a.Disk.Name, "{size}", strconv.FormatInt(a.Disk.SizeBytes, 10)).Replace(findDisk)
-	line(`d-i partman/early_command string disk=$(%s); [ -n "$disk" ] || { echo "Lanvoy: the chosen disk is missing" >&2; exit 1; }; debconf-set partman-auto/disk "$disk"`, disk)
+	// GRUB goes on the chosen disk too: the installer's own choice may be
+	// another disk, or the USB stick it started from, whose table it fails
+	// to read.
+	line(`d-i partman/early_command string disk=$(%s); [ -n "$disk" ] || { echo "Lanvoy: the chosen disk is missing" >&2; exit 1; }; `+
+		`debconf-set partman-auto/disk "$disk"; debconf-set grub-installer/bootdev "$disk"`, disk)
 	line("d-i partman-auto/method string regular")
 	line("d-i partman-auto/choose_recipe select atomic")
 	line("d-i partman-auto/purge_lvm_from_device boolean true")
@@ -344,11 +352,12 @@ func (a Answer) preseed() string {
 	line("d-i pkgsel/upgrade select none")
 	line("popularity-contest popularity-contest/participate boolean false")
 	line("d-i grub-installer/only_debian boolean true")
-	line("d-i grub-installer/bootdev string default")
 	line("d-i preseed/late_command string cp /cdrom/lanvoy/finish.sh /target/root/lanvoy-finish.sh && " +
 		"in-target sh -c 'update-locale LANG=C.UTF-8; sh /root/lanvoy-finish.sh' && rm /target/root/lanvoy-finish.sh")
 	line("d-i finish-install/reboot_in_progress note")
-	line("d-i debian-installer/exit/poweroff boolean true")
+	if !a.Restart {
+		line("d-i debian-installer/exit/poweroff boolean true")
+	}
 	return b.String()
 }
 
@@ -377,6 +386,10 @@ func (a Answer) userData() ([]byte, error) {
 	if serial := a.Disk.SerialNumber; serial != "" {
 		match = []map[string]string{{"serial": serial}, {"serial": "*_" + serial}}
 	}
+	shutdown := "poweroff"
+	if a.Restart {
+		shutdown = "reboot"
+	}
 	apt := map[string]any{"geoip": false, "fallback": "offline-install"}
 	if a.Proxy != "" {
 		apt["proxy"] = a.Proxy
@@ -402,7 +415,7 @@ func (a Answer) userData() ([]byte, error) {
 			"curtin in-target --target=/target -- sh /root/lanvoy-finish.sh",
 			"rm /target/root/lanvoy-finish.sh",
 		},
-		"shutdown": "poweroff",
+		"shutdown": shutdown,
 	}}
 	body, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
@@ -428,7 +441,11 @@ func (a Answer) answerTOML(rootPassword string) string {
 	line("mailto = %s", tomlString("root@"+a.fqdn()))
 	line(`timezone = "UTC"`)
 	line("root-password = %s", tomlString(rootPassword))
-	line(`reboot-mode = "power-off"`)
+	if a.Restart {
+		line(`reboot-mode = "reboot"`)
+	} else {
+		line(`reboot-mode = "power-off"`)
+	}
 	line("")
 	line("[network]")
 	line(`source = "from-answer"`)

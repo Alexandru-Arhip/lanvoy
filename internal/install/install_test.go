@@ -158,10 +158,14 @@ func TestDebianInstallsFromItsPreseedFile(t *testing.T) {
 		"d-i netcfg/get_domain string lab.example", "d-i passwd/root-password-crypted password *\n",
 		`[ "$s" = "PN0001" ]`, "\ntasksel tasksel/first multiselect ssh-server\n", "\npopularity-contest popularity-contest/participate boolean false\n", "cp /cdrom/lanvoy/finish.sh",
 		"d-i time/zone string Etc/UTC", "update-locale LANG=C.UTF-8", "d-i debian-installer/exit/poweroff boolean true",
+		`debconf-set partman-auto/disk "$disk"; debconf-set grub-installer/bootdev "$disk"`,
 	} {
 		if !strings.Contains(preseed, want) {
 			t.Errorf("the preseed file lacks %q", want)
 		}
+	}
+	if strings.Contains(preseed, "grub-installer/bootdev string") {
+		t.Error("GRUB goes on a disk the installer chooses")
 	}
 	menu := string(f["/boot/grub/grub.cfg"])
 	if !strings.Contains(menu, "auto=true priority=critical preseed/file=/cdrom/lanvoy/preseed.cfg console=tty0 console=ttyS0,115200 ---") ||
@@ -272,6 +276,29 @@ func TestUbuntuMatchesItsDiskBySerialAloneOrByPath(t *testing.T) {
 		var got bytes.Buffer
 		if err := json.Compact(&got, config.Autoinstall.Storage.Layout.Match); err != nil || got.String() != want {
 			t.Errorf("serial %q: %s, not %s", serial, got.String(), want)
+		}
+	}
+}
+
+// TestFromAStickEachInstallerRestartsAtItsEnd: nothing ejects a stick, which
+// then starts nothing, so the machine goes on to its disk.
+func TestFromAStickEachInstallerRestartsAtItsEnd(t *testing.T) {
+	for id, check := range map[string]func(map[string][]byte) bool{
+		"debian-13": func(f map[string][]byte) bool {
+			preseed := string(f["/lanvoy/preseed.cfg"])
+			return !strings.Contains(preseed, "exit/poweroff") && strings.Contains(preseed, "finish-install/reboot_in_progress note")
+		},
+		"ubuntu-24.04": func(f map[string][]byte) bool {
+			return bytes.Contains(f["/lanvoy/user-data"], []byte(`"shutdown": "reboot"`))
+		},
+		"proxmox-ve-9": func(f map[string][]byte) bool {
+			return strings.Contains(string(f["/answer.toml"]), `reboot-mode = "reboot"`)
+		},
+	} {
+		a := answer(t, id)
+		a.Restart = true
+		if f := files(t, a); !check(f) {
+			t.Errorf("%s does not restart at its end", id)
 		}
 	}
 }

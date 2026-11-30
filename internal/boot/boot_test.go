@@ -215,6 +215,7 @@ func TestReadLeavesTheBootStickOut(t *testing.T) {
 		Manufacturer: "QEMU", Model: "Ubuntu 24.04 PC (Q35 + ICH9, 2009)", Reached: "enp1s0",
 		NetworkCards: []NetworkCard{{Name: "enp1s0", MAC: "52:54:00:4c:41:06"}},
 		Disks:        []Disk{{Name: "vda", SizeBytes: 20 << 30, Kind: "HDD", Transport: "virtio", Empty: true}},
+		Medium:       &Medium{Name: "sda", SizeBytes: 118120448, Stick: true},
 	}
 	if !reflect.DeepEqual(r, want) {
 		t.Errorf("read %+v\nwant %+v", r, want)
@@ -242,6 +243,8 @@ func TestReadTellsKindsAndWhatIsNotEmpty(t *testing.T) {
 			{Name: "sdc", Model: "MZ7LH960", SerialNumber: "S45NNE0N", SizeBytes: 960197124096, Kind: "SSD", Transport: "sata"},
 			{Name: "nvme0n1", Model: "Dell Ent NVMe P5600 MU U.2 1.6TB", SerialNumber: "PHAB1234", SizeBytes: 1920383410176, Kind: "NVMe", Transport: "nvme"},
 		},
+		// Virtual media's CD, apart from the disks.
+		Medium: &Medium{Name: "sr0", SizeBytes: 118120448},
 	}
 	if !reflect.DeepEqual(r, want) {
 		t.Errorf("read %+v\nwant %+v", r, want)

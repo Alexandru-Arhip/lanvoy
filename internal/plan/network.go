@@ -148,6 +148,59 @@ func (s *Service) TakeBack(ctx context.Context, person int64, address netip.Addr
 	return s.Unassign(ctx, person, id)
 }
 
+// Hold assigns address to a device named holder, such as a USB stick that
+// carries it, probed first.
+func (s *Service) Hold(ctx context.Context, person int64, address netip.Addr, holder, note string) error {
+	_, err := s.Assign(ctx, person, AssignmentInput{Address: address, Device: holder, Note: note})
+	return err
+}
+
+// Release removes holder's assignment of address, if it has one.
+func (s *Service) Release(ctx context.Context, person int64, address netip.Addr, holder string) error {
+	var id int64
+	err := s.db.QueryRow(ctx, "SELECT id FROM facts.assignments WHERE address = $1 AND device = $2", address, holder).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.Unassign(ctx, person, id)
+}
+
+// Holds reports whether holder holds address.
+func (s *Service) Holds(ctx context.Context, address netip.Addr, holder string) (bool, error) {
+	var held bool
+	err := s.db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM facts.assignments WHERE address = $1 AND device = $2)", address, holder).Scan(&held)
+	return held, err
+}
+
+// Hand moves holder's assignment of address to the machine's interface,
+// unprobed, since the machine answers there already.
+func (s *Service) Hand(ctx context.Context, person int64, address netip.Addr, holder string, machine int64, iface string) error {
+	err := s.edit(ctx, func(tx pgx.Tx) error {
+		var hostName string
+		if err := tx.QueryRow(ctx, "SELECT host_name FROM live.machines WHERE id = $1", machine).Scan(&hostName); err != nil {
+			return notFound(err)
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE facts.assignments SET machine_id = $3, interface = $4, device = '', note = ''
+			WHERE address = $1 AND device = $2`, address, holder, machine, iface)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return invalid("%s is no longer held for %s", address, holder)
+		}
+		return record(ctx, tx, person, machine, "address "+address.String(), "device "+holder,
+			assignmentText(AssignmentInput{Machine: machine, Interface: iface}, hostName))
+	})
+	if err == nil {
+		s.checkSoon(machine)
+	}
+	return err
+}
+
 // Follow moves the machine's assignments from one of its interfaces to
 // another, as its addresses moved, each move entering the history.
 func (s *Service) Follow(ctx context.Context, person, machine int64, from, to string) error {

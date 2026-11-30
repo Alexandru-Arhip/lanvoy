@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 
 import { $api, message } from "../api/client";
 import { answers, powerText, system, when } from "../format";
+import { Sticks } from "./Sticks";
 
 export function Machines() {
   const machines = $api.useQuery("get", "/machines");
@@ -61,6 +62,7 @@ export function Machines() {
           </tbody>
         </table>
       )}
+      <Sticks />
     </>
   );
 }

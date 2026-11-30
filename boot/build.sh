@@ -85,7 +85,7 @@ ln -sf /dev/null "$tree/etc/systemd/system/getty.target"
 mkdir -p "$tree/etc/systemd/system-generators"
 ln -sf /dev/null "$tree/etc/systemd/system-generators/systemd-ssh-generator"
 mkdir -p "$tree/etc/systemd/system/multi-user.target.wants"
-for unit in lanvoy-boot-keys lanvoy-boot-network; do
+for unit in lanvoy-boot-keys lanvoy-boot-network lanvoy-boot-announce; do
 	ln -sf "/usr/lib/systemd/system/$unit.service" "$tree/etc/systemd/system/multi-user.target.wants/$unit.service"
 done
 cp "$work/mkosi/lanvoy-boot.manifest" "$output/lanvoy-boot.manifest.json"

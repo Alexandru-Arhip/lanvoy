@@ -201,11 +201,12 @@ export function Machine() {
       {m.managementInterface && (
         <MachineInterface machine={id} mi={m.managementInterface} />
       )}
-      {m.managementInterface && (
+      {(m.managementInterface ?? m.inspection ?? m.waitingStick) && (
         <MachineInstall
           machine={id}
           mi={m.managementInterface}
           inspection={m.inspection}
+          stick={m.waitingStick}
         />
       )}
 

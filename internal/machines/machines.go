@@ -118,6 +118,13 @@ type Service struct {
 	// consoleHolders says, per machine, what of Lanvoy's own holds its
 	// console, as an installation does.
 	consoleHolders sync.Map
+
+	// sticks are how a USB stick's boot image reaches Lanvoy; nil until
+	// set. stickLifetime bounds a stick, which tests shorten.
+	sticks        *stickServing
+	stickLifetime time.Duration
+	// stickReaches holds the sticks Lanvoy is reaching, one reach each.
+	stickReaches sync.Map
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it
@@ -148,8 +155,9 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 		powerTimeout: powerTimeout, powerPoll: 5 * time.Second,
 		bootImage: boot.ImagePath, bootTimeout: bootImageTimeout,
 		installTimeout: installTimeout, installPoll: installPoll, writeInstaller: install.Write,
-		releases: catalog.Releases,
-		netTimer: RevertAfter, netSettle: 5 * time.Second, netMargin: 10 * time.Second,
+		stickLifetime: StickLifetime,
+		releases:      catalog.Releases,
+		netTimer:      RevertAfter, netSettle: 5 * time.Second, netMargin: 10 * time.Second,
 		netGrace: time.Minute, netPoll: 3 * time.Second, netTry: 15 * time.Second,
 	}
 }
@@ -300,6 +308,9 @@ type Machine struct {
 	// Inspection is what Lanvoy's boot image last read of it; nil until
 	// inspected.
 	Inspection *Inspection
+	// WaitingStick is the USB stick whose boot image waits on it, for an
+	// installation; nil without one.
+	WaitingStick *Stick
 
 	Reachable   bool
 	MissedReads int
@@ -382,6 +393,9 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 		return Machine{}, err
 	}
 	if m.Inspection, err = s.Inspection(ctx, m.ID); err != nil {
+		return Machine{}, err
+	}
+	if m.WaitingStick, err = s.waitingStick(ctx, m.ID); err != nil {
 		return Machine{}, err
 	}
 	return m, nil

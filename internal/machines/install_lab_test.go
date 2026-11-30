@@ -10,12 +10,15 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -44,15 +47,17 @@ type labImages struct {
 
 func (i labImages) Proxy(context.Context) (string, error) { return i.proxy, nil }
 
-// labServeMedia serves copies over HTTPS on the lab network, with a
-// certificate of its own, as Lanvoy serves them on its address.
-func labServeMedia(t *testing.T) *media.Server {
+// labServe serves, over HTTPS on the lab network, with a certificate of its
+// own, what Lanvoy serves machines on its address: the copies of images, to
+// lab-metal's interface, and the call of a USB stick's boot image.
+func labServe(t *testing.T, svc *Service) {
 	t.Helper()
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", labGateway+":0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := media.New(filepath.Join(t.TempDir(), "media"), listener.Addr().(*net.TCPAddr).Port)
+	port := listener.Addr().(*net.TCPAddr).Port
+	server, err := media.New(filepath.Join(t.TempDir(), "media"), port)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,11 +71,54 @@ func labServeMedia(t *testing.T) *media.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	https := &http.Server{Handler: server, ReadHeaderTimeout: 10 * time.Second,
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := http.NewServeMux()
+	routes.Handle(media.Path, server)
+	routes.Handle(AnnouncePath, svc.AnnounceHandler())
+	https := &http.Server{Handler: routes, ReadHeaderTimeout: 10 * time.Second,
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}}
 	go func() { _ = https.ServeTLS(listener, "", "") }()
 	t.Cleanup(func() { _ = https.Close() })
-	return server
+	svc.UseMedia(server)
+	svc.UseSticks(t.Context(), port, func() (*x509.Certificate, error) { return cert, nil })
+}
+
+// labMetalVirtualMedia restarts lab-metal's Redfish interface offering
+// virtual media or not, with its certificate and accounts as they are.
+func labMetalVirtualMedia(t *testing.T, offered bool) {
+	t.Helper()
+	const off = "SUSHY_EMULATOR_VMEDIA_DEVICES = {}\n"
+	conf := filepath.Join("..", "..", ".dev", "bmc", "lab-metal", "emulator.conf")
+	body, err := os.ReadFile(conf) //nolint:gosec // The lab's own file.
+	if err != nil {
+		t.Fatalf("lab-metal's interface; run make lab-up: %v", err)
+	}
+	text := strings.ReplaceAll(string(body), off, "")
+	if !offered {
+		text += off
+	}
+	if err := os.WriteFile(conf, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithoutCancel(t.Context())
+	if out, err := exec.CommandContext(ctx, "docker", "restart", "lanvoy-lab-bmc-lab-metal").CombinedOutput(); err != nil {
+		t.Fatalf("restart lab-metal's interface: %v: %s", err, out)
+	}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // The lab's own interface, only asked whether it answers.
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+labMetalInterface+"/redfish/v1/", nil)
+		if resp, err := client.Do(req); err == nil {
+			_ = resp.Body.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("lab-metal's interface did not answer within a minute of its restart")
+		}
+	}
 }
 
 // labMetalBlank makes lab-metal as make lab-up leaves it: switched off,
@@ -89,10 +137,15 @@ func labMetalBlank(t *testing.T, definition string) {
 }
 
 // labInstallFixture is Lanvoy as it serves: the record, lab-metal's Redfish
-// interface connected, the plan's lab subnet, the catalog's images, the
-// boot image make lab-install builds, and the company's emergency key.
-func labInstallFixture(t *testing.T) (*Service, *changes.Engine, int64, Machine, *fakeAddresses) {
+// interface connected, offering virtual media or not, the plan's lab
+// subnet, the catalog's images, the boot image make lab-install builds, and
+// the company's emergency key.
+func labInstallFixture(t *testing.T, virtualMedia bool) (*Service, *changes.Engine, int64, Machine, *fakeAddresses) {
 	t.Helper()
+	if !virtualMedia {
+		labMetalVirtualMedia(t, false)
+		t.Cleanup(func() { labMetalVirtualMedia(t, true) })
+	}
 	image := os.Getenv("LANVOY_BOOT_IMAGE")
 	if image == "" {
 		t.Fatal("LANVOY_BOOT_IMAGE names no boot image; run make lab-install")
@@ -127,7 +180,11 @@ func labInstallFixture(t *testing.T) (*Service, *changes.Engine, int64, Machine,
 		dns: []netip.Addr{netip.MustParseAddr(labGateway)}, domain: "lab"}
 	plan.next = netip.MustParseAddr("192.168.150.40")
 	svc.UseAddresses(plan)
-	svc.UseMedia(labServeMedia(t))
+	// The record knows the subnet, as sticks name it.
+	if _, err := db.Core.Exec(t.Context(), "INSERT INTO facts.subnets (id, network) OVERRIDING SYSTEM VALUE VALUES (2, '192.168.150.0/24')"); err != nil {
+		t.Fatal(err)
+	}
+	labServe(t, svc)
 	svc.UseBootImage(image)
 	svc.UseImages(labImages{Store: catalog.New(db.Core, filepath.Join("..", "..", ".dev", "images"))})
 
@@ -143,8 +200,8 @@ func labInstallFixture(t *testing.T) (*Service, *changes.Engine, int64, Machine,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Management.VirtualMedia == nil || !*m.Management.VirtualMedia {
-		t.Fatalf("lab-metal's interface offers no virtual media: %v", m.Management.VirtualMedia)
+	if m.Management.VirtualMedia == nil || *m.Management.VirtualMedia != virtualMedia {
+		t.Fatalf("lab-metal's interface offers virtual media: %v, not %v", m.Management.VirtualMedia, virtualMedia)
 	}
 	labKey, err := os.ReadFile(filepath.Join("..", "..", ".dev", "lab_ed25519"))
 	if err != nil {
@@ -187,7 +244,7 @@ func labStep(t *testing.T, svc *Service, engine *changes.Engine, grace int64, ki
 }
 
 func TestLabLabMetalGetsEachSystemOfTheCatalogOverRedfish(t *testing.T) {
-	svc, engine, grace, m, plan := labInstallFixture(t)
+	svc, engine, grace, m, plan := labInstallFixture(t, true)
 	ctx := t.Context()
 	uuid := domain(t, "domuuid", "lanvoy-lab-metal")
 
@@ -256,7 +313,7 @@ func TestLabLabMetalGetsEachSystemOfTheCatalogOverRedfish(t *testing.T) {
 }
 
 func TestLabAnInstallationThatDoesNotFinishFailsWithoutAConsole(t *testing.T) {
-	svc, engine, grace, m, plan := labInstallFixture(t)
+	svc, engine, grace, m, plan := labInstallFixture(t, true)
 	ctx := t.Context()
 	params, err := svc.InspectParametersFor(ctx, m.ID, 2)
 	if err != nil {
@@ -304,4 +361,213 @@ func labMetalCD(t *testing.T, svc *Service, m Machine) (string, error) {
 	}
 	defer client.Close()
 	return client.InsertedCD(t.Context())
+}
+
+// labStick is the USB stick the lab attaches to lab-metal, 8 GiB, in the
+// lab's pool.
+const labStick = "lanvoy-lab-metal-stick.img"
+
+// labStickOn attaches a writable USB stick of 8 GiB to lab-metal, first in
+// its boot order, as someone sets it in a server's firmware, with Secure
+// Boot on and Microsoft's keys, as servers ship. The fixture gives lab-metal
+// its own definition back; the stick goes when the test ends.
+func labStickOn(t *testing.T) {
+	t.Helper()
+	virsh(t, "vol-create-as", "lanvoy-lab", labStick, "8G", "--format", "raw", "--allocation", "0")
+	t.Cleanup(func() {
+		if domain(t, "domstate", "lanvoy-lab-metal") != "shut off" {
+			virsh(t, "destroy", "lanvoy-lab-metal")
+		}
+		virsh(t, "vol-delete", "--pool", "lanvoy-lab", labStick)
+	})
+	out, err := exec.CommandContext(t.Context(), "virsh", "--connect", "qemu:///system", "vol-path", "--pool", "lanvoy-lab", labStick).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := strings.TrimSpace(string(out))
+	changed := regexp.MustCompile(`\s*<(loader|nvram)[^>]*>[^<]*</(loader|nvram)>`).ReplaceAllString(domain(t, "dumpxml", "lanvoy-lab-metal"), "")
+	for _, edit := range [][2]string{
+		{"<feature enabled='no' name='enrolled-keys'/>", "<feature enabled='yes' name='enrolled-keys'/>"},
+		{"<feature enabled='no' name='secure-boot'/>", "<feature enabled='yes' name='secure-boot'/>"},
+		{"<boot dev='hd'/>", ""},
+		{"<target dev='vda' bus='virtio'/>", "<target dev='vda' bus='virtio'/>\n      <boot order='2'/>"},
+		{"</devices>", `  <disk type='file' device='disk'>
+      <driver name='qemu' type='raw'/>
+      <source file='` + path + `'/>
+      <target dev='sdb' bus='usb' removable='on'/>
+      <boot order='1'/>
+    </disk>
+  </devices>`},
+	} {
+		if n := strings.Count(changed, edit[0]); n != 1 {
+			t.Fatalf("lab-metal's definition holds %q %d times, not once", edit[0], n)
+		}
+		changed = strings.Replace(changed, edit[0], edit[1], 1)
+	}
+	definition := filepath.Join(t.TempDir(), "lab-metal-stick.xml")
+	if err := os.WriteFile(definition, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	virsh(t, "define", definition)
+	virsh(t, "start", "--paused", "--reset-nvram", "lanvoy-lab-metal")
+	virsh(t, "destroy", "lanvoy-lab-metal")
+}
+
+// labDownload downloads a stick's image as the person who made it, and
+// keeps it until the test ends.
+func labDownload(t *testing.T, svc *Service, grace int64, k Stick) string {
+	t.Helper()
+	image, remove, err := svc.StickImage(t.Context(), grace, k.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	kept := filepath.Join(t.TempDir(), filepath.Base(image))
+	if err := os.Rename(image, kept); err != nil {
+		t.Fatal(err)
+	}
+	return kept
+}
+
+// labStartFrom writes an image onto lab-metal's stick, and starts lab-metal
+// from it.
+func labStartFrom(t *testing.T, image string) {
+	t.Helper()
+	if domain(t, "domstate", "lanvoy-lab-metal") != "shut off" {
+		virsh(t, "destroy", "lanvoy-lab-metal")
+	}
+	virsh(t, "vol-upload", "--pool", "lanvoy-lab", labStick, image)
+	virsh(t, "start", "lanvoy-lab-metal")
+}
+
+// labStickEvents lists what the history holds of a stick.
+func labStickEvents(t *testing.T, svc *Service, k Stick) []string {
+	t.Helper()
+	rows, err := svc.db.Query(context.WithoutCancel(t.Context()),
+		"SELECT event || ': ' || detail FROM history.stick_events WHERE stick_id = $1 ORDER BY id", k.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var events []string
+	for rows.Next() {
+		var e string
+		if err := rows.Scan(&e); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, e)
+	}
+	return events
+}
+
+// labRefused starts lab-metal from a stick's image Lanvoy refuses, and waits
+// until the image, having shown why, switches lab-metal off.
+func labRefused(t *testing.T, svc *Service, k Stick, image, why string) {
+	t.Helper()
+	labStartFrom(t, image)
+	began := time.Now()
+	for domain(t, "domstate", "lanvoy-lab-metal") != "shut off" {
+		if time.Since(began) > 6*time.Minute {
+			t.Fatalf("lab-metal is still on %s after starting stick %d; its history: %q", time.Since(began).Round(time.Second), k.ID, labStickEvents(t, svc, k))
+		}
+		time.Sleep(5 * time.Second)
+	}
+	t.Logf("stick %d: refused, and lab-metal off %s after its start", k.ID, time.Since(began).Round(time.Second))
+	events := labStickEvents(t, svc, k)
+	if last := events[len(events)-1]; !strings.HasPrefix(last, "refused: at "+k.Address.String()+": "+why) {
+		t.Errorf("stick %d's history: %q", k.ID, events)
+	}
+}
+
+func TestLabLabMetalGetsDebianFromAUSBStick(t *testing.T) {
+	svc, engine, grace, m, plan := labInstallFixture(t, false)
+	ctx := t.Context()
+	uuid := domain(t, "domuuid", "lanvoy-lab-metal")
+	labStickOn(t)
+
+	// The stick starts the boot image, which tells Lanvoy; Lanvoy reads
+	// lab-metal through it, and the image waits.
+	k, err := svc.MakeStick(ctx, grace, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := labDownload(t, svc, grace, k)
+	began := time.Now()
+	labStartFrom(t, first)
+	for {
+		if k, err = svc.Stick(ctx, k.ID); err != nil {
+			t.Fatal(err)
+		}
+		if k.Machine != 0 {
+			break
+		}
+		if time.Since(began) > 10*time.Minute {
+			t.Fatalf("Lanvoy did not read lab-metal through the stick; its history: %q", labStickEvents(t, svc, k))
+		}
+		time.Sleep(5 * time.Second)
+	}
+	t.Logf("stick %d: lab-metal read through it %s after its start", k.ID, time.Since(began).Round(time.Second))
+	inspection, err := svc.Inspection(ctx, m.ID)
+	if err != nil || inspection == nil {
+		t.Fatalf("inspection: %v, %v", inspection, err)
+	}
+	r := inspection.Report
+	t.Logf("inspected: %+v, from %+v", r, r.Medium)
+	if k.Machine != m.ID || r.UUID != uuid || r.Medium == nil || !r.Medium.Stick || r.Medium.SizeBytes != 8<<30 ||
+		len(r.Disks) != 1 || r.Disks[0].Name != "vda" || !r.Disks[0].Empty {
+		t.Fatalf("stick %d started on machine %d, which reads %+v", k.ID, k.Machine, r)
+	}
+
+	// Debian installs over the stick, without approval since the disk is
+	// empty, and the stick, first in lab-metal's boot order, starts no more.
+	params, err := svc.InstallParametersFor(ctx, m.ID, grace, "debian-13", "vda", "metal-stick", 2, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, report := labStep(t, svc, engine, grace, InstallKind, params)
+	if len(p.ApprovalReasons) != 0 || !strings.Contains(p.Steps[0].Name, "running from USB stick") {
+		t.Errorf("steps %+v, approval %v", p.Steps, p.ApprovalReasons)
+	}
+	if report.State != changes.Succeeded {
+		t.Fatalf("installing Debian: %+v", report.Steps)
+	}
+	built, err := svc.Machine(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("built: %s %s at %s", built.Distribution, built.Version, built.Address)
+	if built.State != Built || built.HostName != "metal-stick" || built.Address != k.Address.String() || built.Distribution != "debian" {
+		t.Errorf("the machine is %+v", built)
+	}
+	out, err := svc.runAsLanvoy(ctx, built, "sudo -n sh -c 'mokutil --sb-state 2>/dev/null || od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c'", nil)
+	t.Logf("Secure Boot on the installed system: %s", strings.TrimSpace(string(out)))
+	if err != nil || (!strings.Contains(string(out), "SecureBoot enabled") && strings.TrimSpace(string(out)) != "1") {
+		t.Errorf("Secure Boot on the installed system: %v: %s", err, out)
+	}
+	if !strings.Contains(listed(plan.entries()), "hand "+k.Address.String()+" to enp1s0") {
+		t.Errorf("the plan: %v", plan.entries())
+	}
+
+	// The same stick image, written again, is refused: the stick served an
+	// installation.
+	labRefused(t, svc, k, first, "this USB stick served an installation already")
+
+	// A stick past its time is refused, and its address goes back to the
+	// plan.
+	expired, err := svc.MakeStick(ctx, grace, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := labDownload(t, svc, grace, expired)
+	if _, err := svc.db.Exec(ctx, "UPDATE live.sticks SET expires_at = now() - interval '1 minute' WHERE id = $1", expired.ID); err != nil {
+		t.Fatal(err)
+	}
+	labRefused(t, svc, expired, late, "this USB stick expired on")
+	if err := svc.EndExpiredSticks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(listed(plan.entries()), fmt.Sprintf("release %s from USB stick %d", expired.Address, expired.ID)) {
+		t.Errorf("the plan: %v", plan.entries())
+	}
+	t.Logf("the plan: %v", plan.entries())
 }

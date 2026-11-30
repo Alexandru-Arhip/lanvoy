@@ -240,3 +240,70 @@ type noScopes struct{}
 func (noScopes) MayApprove(context.Context, int64, []string) (bool, error)       { return true, nil }
 func (noScopes) ScopeReasons(context.Context, int64, []string) ([]string, error) { return nil, nil }
 func (noScopes) ConfirmSecondFactor(context.Context, int64, string) error        { return nil }
+
+func TestAStickHoldsItsAddressUntilItIsHandedToTheMachine(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.lab(t)
+	stick, held := "USB stick 7", addr("192.168.150.40")
+	if err := f.s.Hold(t.Context(), f.grace, held, stick, "until 2026-12-01 10:00 UTC"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.s.Holds(t.Context(), held, stick); err != nil || !ok {
+		t.Fatalf("the stick holds %s: %v, %v", held, ok, err)
+	}
+	if offered, err := f.s.Offer(t.Context(), f.subnetOf(t, held)); err != nil || offered == held {
+		t.Errorf("the plan offers %s: %v", offered, err)
+	}
+	if err := f.s.Hand(t.Context(), f.grace, held, "USB stick 8", f.lab1, "eno1"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("another stick's address was handed over: %v", err)
+	}
+	if err := f.s.Hand(t.Context(), f.grace, held, stick, f.lab1, "eno1"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := f.s.Holds(t.Context(), held, stick); ok {
+		t.Error("the stick still holds the address")
+	}
+	if err := f.s.Usable(t.Context(), held, f.lab1, "eno1"); err != nil {
+		t.Errorf("the address is not lab-1's: %v", err)
+	}
+	other := addr("192.168.150.41")
+	if err := f.s.Hold(t.Context(), f.grace, other, "USB stick 9", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Release(t.Context(), f.grace, other, "USB stick 9"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Usable(t.Context(), other, f.lab1, "eno2"); err != nil {
+		t.Errorf("a released address is not free: %v", err)
+	}
+	entries, err := history.List(t.Context(), f.db.Core, history.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summaries []string
+	for _, e := range entries {
+		if e.Kind == history.PlanEdit {
+			summaries = append(summaries, e.Summary)
+		}
+	}
+	for _, want := range []string{
+		"address 192.168.150.40: none → device USB stick 7 (until 2026-12-01 10:00 UTC)",
+		"address 192.168.150.40: device USB stick 7 → lab-1 eno1",
+		"address 192.168.150.41: device USB stick 9 → none",
+	} {
+		if !slices.Contains(summaries, want) {
+			t.Errorf("the history lacks %q: %q", want, summaries)
+		}
+	}
+}
+
+// subnetOf returns the plan subnet holding address.
+func (f *fixture) subnetOf(t *testing.T, address netip.Addr) int64 {
+	t.Helper()
+	var id int64
+	if err := f.db.Core.QueryRow(t.Context(), "SELECT id FROM facts.subnets WHERE network >> $1", address).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}

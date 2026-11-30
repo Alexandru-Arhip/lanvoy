@@ -31,6 +31,13 @@ type fakeImages struct{ path string }
 
 func (i fakeImages) Path(context.Context, string) (string, error) { return i.path, nil }
 func (i fakeImages) Proxy(context.Context) (string, error)        { return "", nil }
+func (i fakeImages) Size(context.Context, string) (int64, error) {
+	info, err := os.Stat(i.path)
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
 
 // copiedAnswer is what the pretend installer reads from its copy.
 type copiedAnswer struct {
@@ -41,6 +48,7 @@ type copiedAnswer struct {
 	LanvoyKey                                      string
 	EmergencyKeys                                  []string
 	HostKey                                        []byte
+	Restart                                        bool
 }
 
 // answerAsCopy writes the answer itself as the copy of the installer.
@@ -52,7 +60,7 @@ func answerAsCopy(_ context.Context, _, dst string, a install.Answer) error {
 	body, err := json.Marshal(copiedAnswer{
 		Release: a.Release.ID, HostName: a.HostName, Domain: a.Domain, Address: a.Address.String(), Repository: a.Repository,
 		DNSServers: dns, Card: a.Card, Disk: a.Disk, LanvoyKey: string(ssh.MarshalAuthorizedKey(a.LanvoyKey)),
-		EmergencyKeys: a.EmergencyKeys, HostKey: a.HostKey,
+		EmergencyKeys: a.EmergencyKeys, HostKey: a.HostKey, Restart: a.Restart,
 	})
 	if err != nil {
 		return err
@@ -124,9 +132,26 @@ func (d *installer) runs(address string) bool {
 	if d.never {
 		return false
 	}
+	m := pretendInstalled(d.t, a, d.uuid)
+	if d.elsewhere {
+		m.whereInstalled = fmt.Sprintf("disk sdb PH0002 4000787030016\ncard %s %s \n", a.Card.MAC, a.Address)
+	}
+	m.power = d.i
+	m.sudoLater = d.sudoLater
+	if d.machines == nil {
+		d.machines = map[string]*pretendMachine{}
+	}
+	d.machines[address] = m
+	return true
+}
+
+// pretendInstalled is the system an installer installs from its answer, on
+// the machine whose system UUID is uuid.
+func pretendInstalled(t *testing.T, a copiedAnswer, uuid string) *pretendMachine {
+	t.Helper()
 	prefix := netip.MustParsePrefix(a.Address)
-	m := newPretendMachine(d.t, prefix.Addr().String(), a.HostName, nil)
-	m.facts.SystemUUID = d.uuid
+	m := newPretendMachine(t, prefix.Addr().String(), a.HostName, nil)
+	m.facts.SystemUUID = uuid
 	m.hostKey, _ = ssh.NewSignerFromKey(ed25519.PrivateKey(a.HostKey))
 	lanvoyKey, _, _, _, _ := ssh.ParseAuthorizedKey([]byte(a.LanvoyKey))
 	var emergency []ssh.PublicKey
@@ -139,16 +164,7 @@ func (d *installer) runs(address string) bool {
 		EmergencyAccount: {keys: emergency, sudo: true},
 	}
 	m.whereInstalled = fmt.Sprintf("disk %s %s %d\ncard %s %s \n", a.Disk.Name, a.Disk.SerialNumber, a.Disk.SizeBytes, a.Card.MAC, a.Address)
-	if d.elsewhere {
-		m.whereInstalled = fmt.Sprintf("disk sdb PH0002 4000787030016\ncard %s %s \n", a.Card.MAC, a.Address)
-	}
-	m.power = d.i
-	m.sudoLater = d.sudoLater
-	if d.machines == nil {
-		d.machines = map[string]*pretendMachine{}
-	}
-	d.machines[address] = m
-	return true
+	return m
 }
 
 // installFixture is metalFixture, inspected, with the company's emergency

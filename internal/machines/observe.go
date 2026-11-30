@@ -100,6 +100,11 @@ func (s *Service) ObserveOnce(ctx context.Context) error {
 		}
 	}
 	wg.Wait()
+	if ctx.Err() == nil {
+		if err := s.EndExpiredSticks(ctx); err != nil && ctx.Err() == nil {
+			errs = append(errs, fmt.Errorf("USB sticks: %w", err))
+		}
+	}
 	if s.round != nil {
 		s.round(ctx)
 	}

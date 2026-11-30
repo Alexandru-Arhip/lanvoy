@@ -544,6 +544,20 @@ func (s *Store) Path(ctx context.Context, id string) (string, error) {
 	return path, nil
 }
 
+// Size returns the size of the image kept of a release, unchecked, as a
+// preview tells it; it fails while none is kept.
+func (s *Store) Size(_ context.Context, id string) (int64, error) {
+	r, ok := Find(s.releases, id)
+	if !ok {
+		return 0, fmt.Errorf("the catalog has no release %q", id)
+	}
+	_, info, ok := s.held(r)
+	if !ok {
+		return 0, fmt.Errorf("no image of %s is kept yet", r.Name)
+	}
+	return info.Size(), nil
+}
+
 // Prune removes the images of releases the catalog no longer offers, and
 // downloads that stopped half way.
 func (s *Store) Prune() error {
