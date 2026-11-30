@@ -34,6 +34,7 @@ const (
 	ConsoleSession  = "console session"
 	PlanEdit        = "plan edit"
 	USBStick        = "USB stick"
+	InventoryEdit   = "inventory edit"
 )
 
 // Entry is one event in the history.

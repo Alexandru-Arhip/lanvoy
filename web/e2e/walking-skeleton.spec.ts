@@ -667,6 +667,106 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await ada.getByRole("button", { name: "Sign in" }).click();
   await expect(ada.getByRole("link", { name: "People" })).toBeVisible();
 
+  // The inventory: Grace, an admin, defines a site, a room and a rack in
+  // it. Ada, an engineer, enters a switch at a rack position, with its
+  // purchase and a warranty ending within 60 days, which is flagged; she
+  // retires a laptop and deletes an asset entered by mistake. The history
+  // shows each edit.
+  await page.getByRole("link", { name: "Places" }).click();
+  const addPlace = async (within: string, name: string, rack: boolean) => {
+    await page.getByRole("combobox", { name: /^In/ }).selectOption(within);
+    await page.getByRole("textbox", { name: "Name" }).fill(name);
+    await page.getByRole("checkbox", { name: "A rack" }).setChecked(rack);
+    await page.getByRole("button", { name: "Add the place" }).click();
+  };
+  await addPlace("The top", "Bucharest", false);
+  await expect(page.getByTestId("place-Bucharest")).toBeVisible();
+  await addPlace("Bucharest", "Room 2", false);
+  await expect(page.getByTestId("place-Bucharest / Room 2")).toBeVisible();
+  await addPlace("Bucharest / Room 2", "Rack A3", true);
+  await expect(
+    page.getByTestId("place-Bucharest / Room 2 / Rack A3"),
+  ).toContainText("Rack A3, a rack of 42 units");
+  await ada.getByRole("link", { name: "Places" }).click();
+  await expect(ada.getByText(/Only admins define places/)).toBeVisible();
+  await expect(ada.getByRole("button", { name: "Add the place" })).toHaveCount(
+    0,
+  );
+
+  const ends = new Date(Date.now() + 30 * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const addAsset = async (fields: Record<string, string>) => {
+    await ada
+      .getByRole("navigation")
+      .getByRole("link", { name: "Inventory", exact: true })
+      .click();
+    for (const [label, value] of Object.entries(fields)) {
+      const select = ada.getByRole("combobox", {
+        name: new RegExp(`^${label}`),
+      });
+      if ((await select.count()) > 0) {
+        await select.selectOption(value);
+      } else {
+        await ada.getByLabel(label, { exact: true }).fill(value);
+      }
+    }
+    await ada.getByRole("button", { name: "Add the asset" }).click();
+    await expect(
+      ada.getByRole("heading", { name: fields.Name, exact: true }),
+    ).toBeVisible();
+  };
+  await addAsset({
+    Name: "Core switch",
+    Kind: "switch",
+    "Asset tag": "IT-0042",
+    Place: "Bucharest / Room 2 / Rack A3",
+  });
+  await ada.getByLabel("Lowest rack unit").fill("40");
+  await ada.getByLabel("Rack units taken").fill("1");
+  await ada.getByLabel("Supplier").fill("Example Supply");
+  await ada.getByLabel("Purchase date").fill("2026-01-15");
+  await ada.getByLabel("Price").fill("1299.50");
+  await ada.getByLabel("Currency").fill("EUR");
+  await ada.getByLabel("Warranty end").fill(ends);
+  await ada.getByRole("button", { name: "Save the asset" }).click();
+  await expect(ada.getByTestId("asset-summary")).toHaveText(
+    `switch; in use; Bucharest / Room 2 / Rack A3, unit 40; warranty ends ${ends}, soon`,
+  );
+  await expect(
+    ada.getByText(`The warranty of Core switch (IT-0042) ends on ${ends}.`),
+  ).toBeVisible();
+
+  await addAsset({ Name: "Old laptop", Kind: "laptop" });
+  await ada.getByRole("combobox", { name: /^State/ }).selectOption("retired");
+  await ada.getByRole("button", { name: "Save the asset" }).click();
+  await expect(ada.getByTestId("asset-summary")).toHaveText("laptop; retired");
+
+  await addAsset({ Name: "Typo", Kind: "other" });
+  await ada.getByRole("button", { name: "Delete this asset" }).click();
+  await ada.getByRole("button", { name: "Delete Typo for good" }).click();
+  await expect(ada.getByRole("heading", { name: "Inventory" })).toBeVisible();
+  await expect(ada.getByTestId("asset-summary")).toHaveCount(0);
+  await expect(ada.getByRole("link", { name: "Typo" })).toHaveCount(0);
+  await expect(ada.getByRole("link", { name: "Old laptop" })).toBeVisible();
+
+  await page.getByRole("link", { name: "History" }).click();
+  for (const edit of [
+    "place Bucharest / Room 2 / Rack A3: none → a rack of 42 units in Bucharest / Room 2",
+    "asset Core switch (IT-0042): none → switch, in use",
+    "asset Core switch (IT-0042): rack position: none → units 40 to 40",
+    `asset Core switch (IT-0042): warranty end: none → ${ends}`,
+    "asset Old laptop: state: in use → retired",
+    "asset Typo: other, in use → none",
+  ]) {
+    await expect(
+      page
+        .getByRole("row")
+        .filter({ hasText: "inventory edit" })
+        .filter({ hasText: edit }),
+    ).toHaveCount(1);
+  }
+
   // Scopes: Ada, an engineer without a scope on lab-1, needs approval to
   // change it; with the whole scope Grace gives her, she needs none; once
   // Grace marks lab-1, every change there needs approval again.

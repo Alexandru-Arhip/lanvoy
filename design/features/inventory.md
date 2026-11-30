@@ -23,9 +23,18 @@ Every physical machine has an asset; an asset can also exist without a machine, 
 | Hardware | For physical machines only: processors, memory, disks and network cards, read live                                 |
 | Notes    | Free text                                                                                                          |
 
+- An asset needs only a name and a kind. Its asset tag, the company's own label, and its serial number are each unique when given, ignoring case. Lanvoy neither generates tags nor prints them.
+- A price is an amount with the code of its currency, such as EUR, and is never converted. Purchase and warranty dates are calendar dates.
+- A warranty flag is for attention. It clears once the end date moves later, and a retired asset's warranty is never flagged.
 - A machine's disks, with their serial numbers, appear in its hardware. A spare disk can be an asset of its own, and is not linked automatically once it is installed.
 - Files such as invoices are not stored; their reference numbers are.
 - There are no custom fields.
+
+## Places
+
+- Admins define where assets are: sites, buildings, rooms or anything else, nested at any depth. A rack is always the last level, and has a height in units, 42 unless given.
+- An asset sits at any place. In a rack, its position is the lowest unit it takes and how many, which must fit inside and overlap no other asset's.
+- A place that still holds others or assets cannot be deleted, and a rack keeps the units its assets take. Renaming or moving a place carries to everything within it.
 
 ## Keeping the inventory
 
@@ -43,7 +52,7 @@ Inventory edits change entered facts, not the infrastructure, so they need no st
 - Add, edit or delete an asset.
 - Change an asset's state: in use, spare, in repair or retired.
 - Import a spreadsheet; export one.
-- Admins define the locations.
+- Admins define the places: add, rename, move or delete one.
 
 ## What Lanvoy reads
 

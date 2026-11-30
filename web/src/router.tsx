@@ -14,16 +14,19 @@ import { Backups } from "./views/Backups";
 import { Certificate } from "./views/Certificate";
 import { EmergencyKeys } from "./views/EmergencyKeys";
 import { History } from "./views/History";
+import { Inventory } from "./views/Inventory";
 import { Layout } from "./views/Layout";
 import { Machine } from "./views/Machine";
 import { Machines } from "./views/Machines";
 import { AddressPlan } from "./views/AddressPlan";
+import { Asset } from "./views/Asset";
 import { Catalog } from "./views/Catalog";
 import { LocalUsers } from "./views/LocalUsers";
 import { MachineUpdates } from "./views/MachineUpdates";
 import { Packages } from "./views/Packages";
 import { Settings } from "./views/Settings";
 import { People } from "./views/People";
+import { Places } from "./views/Places";
 import { Profile } from "./views/Profile";
 import { Setup } from "./views/Setup";
 import { SignIn } from "./views/SignIn";
@@ -117,6 +120,28 @@ const catalogRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/catalog",
   component: Catalog,
+});
+
+const inventoryRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/inventory",
+  component: Inventory,
+});
+
+export const assetRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/inventory/$asset",
+  params: {
+    parse: (p) => ({ asset: id.parse(p.asset) }),
+    stringify: (p) => ({ asset: id.stringify(p.asset) }),
+  },
+  component: Asset,
+});
+
+const placesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/places",
+  component: Places,
 });
 
 const machineUpdatesRoute = createRoute({
@@ -229,6 +254,9 @@ export const routeTree = rootRoute.addChildren([
     updatesRoute,
     planRoute,
     catalogRoute,
+    inventoryRoute,
+    assetRoute,
+    placesRoute,
     machineUpdatesRoute,
     packagesRoute,
     settingsRoute,

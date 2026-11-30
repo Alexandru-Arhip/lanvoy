@@ -23,6 +23,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/terminal"
@@ -64,7 +65,9 @@ type Options struct {
 	Plan *plan.Service
 	// Catalog keeps the catalog's images.
 	Catalog *catalog.Store
-	Events  *events.Broker
+	// Inventory keeps the places and the assets.
+	Inventory *inventory.Service
+	Events    *events.Broker
 
 	// Background bounds the changes the API starts: they run past the
 	// request that started them, until Lanvoy stops.

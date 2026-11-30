@@ -57,6 +57,78 @@ func (e AccountState) Valid() bool {
 	}
 }
 
+// Defines values for AssetWarranty.
+const (
+	Empty    AssetWarranty = ""
+	Ended    AssetWarranty = "ended"
+	EndsSoon AssetWarranty = "ends soon"
+)
+
+// Valid indicates whether the value is a known member of the AssetWarranty enum.
+func (e AssetWarranty) Valid() bool {
+	switch e {
+	case Empty:
+		return true
+	case Ended:
+		return true
+	case EndsSoon:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AssetKind.
+const (
+	AssetKindDisk   AssetKind = "disk"
+	AssetKindLaptop AssetKind = "laptop"
+	AssetKindOther  AssetKind = "other"
+	AssetKindServer AssetKind = "server"
+	AssetKindSwitch AssetKind = "switch"
+)
+
+// Valid indicates whether the value is a known member of the AssetKind enum.
+func (e AssetKind) Valid() bool {
+	switch e {
+	case AssetKindDisk:
+		return true
+	case AssetKindLaptop:
+		return true
+	case AssetKindOther:
+		return true
+	case AssetKindServer:
+		return true
+	case AssetKindSwitch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AssetState.
+const (
+	InRepair AssetState = "in repair"
+	InUse    AssetState = "in use"
+	Retired  AssetState = "retired"
+	Spare    AssetState = "spare"
+)
+
+// Valid indicates whether the value is a known member of the AssetState enum.
+func (e AssetState) Valid() bool {
+	switch e {
+	case InRepair:
+		return true
+	case InUse:
+		return true
+	case Retired:
+		return true
+	case Spare:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ChosenPackageOrigin.
 const (
 	ChosenPackageOriginOfficial ChosenPackageOrigin = "official"
@@ -106,6 +178,7 @@ const (
 	EntryKindBackup                   EntryKind = "backup"
 	EntryKindChange                   EntryKind = "change"
 	EntryKindConsoleSession           EntryKind = "console session"
+	EntryKindInventoryEdit            EntryKind = "inventory edit"
 	EntryKindMachineInterfaceLost     EntryKind = "machine interface lost"
 	EntryKindMachineInterfaceRegained EntryKind = "machine interface regained"
 	EntryKindMachineLost              EntryKind = "machine lost"
@@ -141,6 +214,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindChange:
 		return true
 	case EntryKindConsoleSession:
+		return true
+	case EntryKindInventoryEdit:
 		return true
 	case EntryKindMachineInterfaceLost:
 		return true
@@ -179,13 +254,14 @@ func (e EntryKind) Valid() bool {
 
 // Defines values for EventKind.
 const (
-	EventKindBackup  EventKind = "backup"
-	EventKindCatalog EventKind = "catalog"
-	EventKindChange  EventKind = "change"
-	EventKindFlag    EventKind = "flag"
-	EventKindMachine EventKind = "machine"
-	EventKindPlan    EventKind = "plan"
-	EventKindUpdate  EventKind = "update"
+	EventKindBackup    EventKind = "backup"
+	EventKindCatalog   EventKind = "catalog"
+	EventKindChange    EventKind = "change"
+	EventKindFlag      EventKind = "flag"
+	EventKindInventory EventKind = "inventory"
+	EventKindMachine   EventKind = "machine"
+	EventKindPlan      EventKind = "plan"
+	EventKindUpdate    EventKind = "update"
 )
 
 // Valid indicates whether the value is a known member of the EventKind enum.
@@ -198,6 +274,8 @@ func (e EventKind) Valid() bool {
 	case EventKindChange:
 		return true
 	case EventKindFlag:
+		return true
+	case EventKindInventory:
 		return true
 	case EventKindMachine:
 		return true
@@ -714,6 +792,94 @@ type ApprovalRequest struct {
 	Reason *string `json:"reason,omitempty"`
 }
 
+// Asset An asset, as AssetFields describes, with what the inventory adds.
+type Asset struct {
+	Currency       string    `json:"currency"`
+	Id             int64     `json:"id"`
+	Kind           AssetKind `json:"kind"`
+	Maker          string    `json:"maker"`
+	Model          string    `json:"model"`
+	Name           string    `json:"name"`
+	Notes          string    `json:"notes"`
+	OrderReference string    `json:"orderReference"`
+	Owner          string    `json:"owner"`
+	Place          int64     `json:"place"`
+
+	// PlacePath Its place's path; empty for none.
+	PlacePath    string     `json:"placePath"`
+	Price        string     `json:"price"`
+	PurchasedOn  string     `json:"purchasedOn"`
+	RackUnit     int        `json:"rackUnit"`
+	RackUnits    int        `json:"rackUnits"`
+	SerialNumber string     `json:"serialNumber"`
+	State        AssetState `json:"state"`
+	Supplier     string     `json:"supplier"`
+	Tag          string     `json:"tag"`
+
+	// Warranty Whether its warranty is flagged; empty when it is not.
+	Warranty         AssetWarranty `json:"warranty"`
+	WarrantyEnds     string        `json:"warrantyEnds"`
+	WarrantyProvider string        `json:"warrantyProvider"`
+}
+
+// AssetWarranty Whether its warranty is flagged; empty when it is not.
+type AssetWarranty string
+
+// AssetFields An asset needs a name and a kind; every other field is optional, empty or zero for none, and its state is in use when left out.
+type AssetFields struct {
+	// Currency A three-letter code, such as EUR.
+	Currency       *string   `json:"currency,omitempty"`
+	Kind           AssetKind `json:"kind"`
+	Maker          *string   `json:"maker,omitempty"`
+	Model          *string   `json:"model,omitempty"`
+	Name           string    `json:"name"`
+	Notes          *string   `json:"notes,omitempty"`
+	OrderReference *string   `json:"orderReference,omitempty"`
+
+	// Owner A person or a team.
+	Owner *string `json:"owner,omitempty"`
+	Place *int64  `json:"place,omitempty"`
+
+	// Price An amount, such as 1299.50, in currency.
+	Price *string `json:"price,omitempty"`
+
+	// PurchasedOn A date, such as 2026-03-31.
+	PurchasedOn *string `json:"purchasedOn,omitempty"`
+
+	// RackUnit In a rack, the lowest unit it takes.
+	RackUnit *int `json:"rackUnit,omitempty"`
+
+	// RackUnits In a rack, how many units it takes.
+	RackUnits *int `json:"rackUnits,omitempty"`
+
+	// SerialNumber Unique among assets when given, ignoring case.
+	SerialNumber *string     `json:"serialNumber,omitempty"`
+	State        *AssetState `json:"state,omitempty"`
+	Supplier     *string     `json:"supplier,omitempty"`
+
+	// Tag The company's own label; unique among assets when given.
+	Tag *string `json:"tag,omitempty"`
+
+	// WarrantyEnds A date, such as 2029-03-31.
+	WarrantyEnds     *string `json:"warrantyEnds,omitempty"`
+	WarrantyProvider *string `json:"warrantyProvider,omitempty"`
+}
+
+// AssetKind defines model for AssetKind.
+type AssetKind string
+
+// AssetPage defines model for AssetPage.
+type AssetPage struct {
+	// Asset An asset, as AssetFields describes, with what the inventory adds.
+	Asset Asset `json:"asset"`
+
+	// Edits Its edits, newest first.
+	Edits []InventoryEdit `json:"edits"`
+}
+
+// AssetState defines model for AssetState.
+type AssetState string
+
 // Assignment defines model for Assignment.
 type Assignment struct {
 	Address   string `json:"address"`
@@ -1063,6 +1229,15 @@ type InterfaceRequest struct {
 	// Subnet The plan subnet its address comes from; none gives it no address.
 	Subnet *int64 `json:"subnet,omitempty"`
 	Vlan   *int   `json:"vlan,omitempty"`
+}
+
+// InventoryEdit defines model for InventoryEdit.
+type InventoryEdit struct {
+	After  string    `json:"after"`
+	At     time.Time `json:"at"`
+	Before string    `json:"before"`
+	Part   string    `json:"part"`
+	Who    string    `json:"who"`
 }
 
 // KeyChoice defines model for KeyChoice.
@@ -1497,6 +1672,34 @@ type PendingUpdate struct {
 type Person struct {
 	Id   int64  `json:"id"`
 	Name string `json:"name"`
+}
+
+// Place defines model for Place.
+type Place struct {
+	// Height A rack's height in units; zero for other places.
+	Height int    `json:"height"`
+	Id     int64  `json:"id"`
+	Name   string `json:"name"`
+
+	// Parent The place it is in; zero at the top.
+	Parent int64 `json:"parent"`
+
+	// Path Its name within the places it is in, outermost first, such as "Bucharest / Room 2 / Rack A3".
+	Path string `json:"path"`
+	Rack bool   `json:"rack"`
+}
+
+// PlaceFields defines model for PlaceFields.
+type PlaceFields struct {
+	// Height A rack's height in units, from 1 to 100; 42 when zero or left out.
+	Height *int   `json:"height,omitempty"`
+	Name   string `json:"name"`
+
+	// Parent The place it goes in; zero for the top.
+	Parent int64 `json:"parent"`
+
+	// Rack Whether it is a rack, which holds assets at positions and no places.
+	Rack bool `json:"rack"`
 }
 
 // PlanSubnet defines model for PlanSubnet.
@@ -1980,6 +2183,13 @@ type ListHistoryParams struct {
 	Offset *int       `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// ListAssetsParams defines parameters for ListAssets.
+type ListAssetsParams struct {
+	Kind  *AssetKind  `form:"kind,omitempty" json:"kind,omitempty"`
+	State *AssetState `form:"state,omitempty" json:"state,omitempty"`
+	Place *int64      `form:"place,omitempty" json:"place,omitempty"`
+}
+
 // PreviewBackupDestinationJSONRequestBody defines body for PreviewBackupDestination for application/json ContentType.
 type PreviewBackupDestinationJSONRequestBody = NewDestination
 
@@ -2003,6 +2213,18 @@ type PreviewEmergencyKeysJSONRequestBody = EmergencyKeys
 
 // PreviewForceOffJSONRequestBody defines body for PreviewForceOff for application/json ContentType.
 type PreviewForceOffJSONRequestBody = MachinesRequest
+
+// AddAssetJSONRequestBody defines body for AddAsset for application/json ContentType.
+type AddAssetJSONRequestBody = AssetFields
+
+// EditAssetJSONRequestBody defines body for EditAsset for application/json ContentType.
+type EditAssetJSONRequestBody = AssetFields
+
+// AddPlaceJSONRequestBody defines body for AddPlace for application/json ContentType.
+type AddPlaceJSONRequestBody = PlaceFields
+
+// EditPlaceJSONRequestBody defines body for EditPlace for application/json ContentType.
+type EditPlaceJSONRequestBody = PlaceFields
 
 // PreviewCreateLocalUserJSONRequestBody defines body for PreviewCreateLocalUser for application/json ContentType.
 type PreviewCreateLocalUserJSONRequestBody = NewLocalUser
@@ -2189,6 +2411,33 @@ type ServerInterface interface {
 	// ListHistory The history
 	// (GET /history)
 	ListHistory(w http.ResponseWriter, r *http.Request, params ListHistoryParams)
+	// ListAssets The assets
+	// (GET /inventory/assets)
+	ListAssets(w http.ResponseWriter, r *http.Request, params ListAssetsParams)
+	// AddAsset Add an asset
+	// (POST /inventory/assets)
+	AddAsset(w http.ResponseWriter, r *http.Request)
+	// RemoveAsset Delete an asset entered by mistake
+	// (DELETE /inventory/assets/{asset})
+	RemoveAsset(w http.ResponseWriter, r *http.Request, asset int64)
+	// GetAsset An asset, with its edits
+	// (GET /inventory/assets/{asset})
+	GetAsset(w http.ResponseWriter, r *http.Request, asset int64)
+	// EditAsset Change what an asset holds
+	// (PUT /inventory/assets/{asset})
+	EditAsset(w http.ResponseWriter, r *http.Request, asset int64)
+	// ListPlaces The places the admins define
+	// (GET /inventory/places)
+	ListPlaces(w http.ResponseWriter, r *http.Request)
+	// AddPlace Add a place
+	// (POST /inventory/places)
+	AddPlace(w http.ResponseWriter, r *http.Request)
+	// RemovePlace Remove a place that holds no places and no assets
+	// (DELETE /inventory/places/{place})
+	RemovePlace(w http.ResponseWriter, r *http.Request, place int64)
+	// EditPlace Rename a place, move it, or change what it is
+	// (PATCH /inventory/places/{place})
+	EditPlace(w http.ResponseWriter, r *http.Request, place int64)
 	// ListLocalUsers The local users Lanvoy created
 	// (GET /local-users)
 	ListLocalUsers(w http.ResponseWriter, r *http.Request)
@@ -2831,6 +3080,237 @@ func (siw *ServerInterfaceWrapper) ListHistory(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListHistory(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAssets operation middleware
+func (siw *ServerInterfaceWrapper) ListAssets(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAssetsParams
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "place" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "place", r.URL.Query(), &params.Place, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "place"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "place", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAssets(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddAsset operation middleware
+func (siw *ServerInterfaceWrapper) AddAsset(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddAsset(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveAsset operation middleware
+func (siw *ServerInterfaceWrapper) RemoveAsset(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "asset" -------------
+	var asset int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "asset", r.PathValue("asset"), &asset, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "asset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveAsset(w, r, asset)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAsset operation middleware
+func (siw *ServerInterfaceWrapper) GetAsset(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "asset" -------------
+	var asset int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "asset", r.PathValue("asset"), &asset, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "asset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAsset(w, r, asset)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EditAsset operation middleware
+func (siw *ServerInterfaceWrapper) EditAsset(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "asset" -------------
+	var asset int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "asset", r.PathValue("asset"), &asset, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "asset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EditAsset(w, r, asset)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPlaces operation middleware
+func (siw *ServerInterfaceWrapper) ListPlaces(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPlaces(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddPlace operation middleware
+func (siw *ServerInterfaceWrapper) AddPlace(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddPlace(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemovePlace operation middleware
+func (siw *ServerInterfaceWrapper) RemovePlace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "place" -------------
+	var place int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "place", r.PathValue("place"), &place, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "place", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemovePlace(w, r, place)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EditPlace operation middleware
+func (siw *ServerInterfaceWrapper) EditPlace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "place" -------------
+	var place int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "place", r.PathValue("place"), &place, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "place", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EditPlace(w, r, place)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4387,6 +4867,15 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/catalog", wrapper.GetCatalog)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/catalog/{release}/download", wrapper.DownloadImage)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/catalog/proxy", wrapper.PreviewCatalogProxy)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inventory/places", wrapper.ListPlaces)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inventory/places", wrapper.AddPlace)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/inventory/places/{place}", wrapper.RemovePlace)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/inventory/places/{place}", wrapper.EditPlace)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inventory/assets", wrapper.ListAssets)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inventory/assets", wrapper.AddAsset)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/inventory/assets/{asset}", wrapper.RemoveAsset)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inventory/assets/{asset}", wrapper.GetAsset)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/inventory/assets/{asset}", wrapper.EditAsset)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
@@ -5610,6 +6099,545 @@ func (response ListHistory401JSONResponse) VisitListHistoryResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAssetsRequestObject struct {
+	Params ListAssetsParams
+}
+
+type ListAssetsResponseObject interface {
+	VisitListAssetsResponse(w http.ResponseWriter) error
+}
+
+type ListAssets200JSONResponse []Asset
+
+func (response ListAssets200JSONResponse) VisitListAssetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAssets401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListAssets401JSONResponse) VisitListAssetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddAssetRequestObject struct {
+	Body *AddAssetJSONRequestBody
+}
+
+type AddAssetResponseObject interface {
+	VisitAddAssetResponse(w http.ResponseWriter) error
+}
+
+type AddAsset201JSONResponse Entered
+
+func (response AddAsset201JSONResponse) VisitAddAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddAsset400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AddAsset400JSONResponse) VisitAddAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddAsset401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AddAsset401JSONResponse) VisitAddAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddAsset422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response AddAsset422JSONResponse) VisitAddAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAssetRequestObject struct {
+	Asset int64 `json:"asset"`
+}
+
+type RemoveAssetResponseObject interface {
+	VisitRemoveAssetResponse(w http.ResponseWriter) error
+}
+
+type RemoveAsset204Response struct {
+}
+
+func (response RemoveAsset204Response) VisitRemoveAssetResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveAsset401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveAsset401JSONResponse) VisitRemoveAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAsset404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveAsset404JSONResponse) VisitRemoveAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAssetRequestObject struct {
+	Asset int64 `json:"asset"`
+}
+
+type GetAssetResponseObject interface {
+	VisitGetAssetResponse(w http.ResponseWriter) error
+}
+
+type GetAsset200JSONResponse AssetPage
+
+func (response GetAsset200JSONResponse) VisitGetAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAsset401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetAsset401JSONResponse) VisitGetAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAsset404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetAsset404JSONResponse) VisitGetAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditAssetRequestObject struct {
+	Asset int64 `json:"asset"`
+	Body  *EditAssetJSONRequestBody
+}
+
+type EditAssetResponseObject interface {
+	VisitEditAssetResponse(w http.ResponseWriter) error
+}
+
+type EditAsset204Response struct {
+}
+
+func (response EditAsset204Response) VisitEditAssetResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type EditAsset400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response EditAsset400JSONResponse) VisitEditAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditAsset401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response EditAsset401JSONResponse) VisitEditAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditAsset404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response EditAsset404JSONResponse) VisitEditAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditAsset422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response EditAsset422JSONResponse) VisitEditAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlacesRequestObject struct {
+}
+
+type ListPlacesResponseObject interface {
+	VisitListPlacesResponse(w http.ResponseWriter) error
+}
+
+type ListPlaces200JSONResponse []Place
+
+func (response ListPlaces200JSONResponse) VisitListPlacesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlaces401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListPlaces401JSONResponse) VisitListPlacesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddPlaceRequestObject struct {
+	Body *AddPlaceJSONRequestBody
+}
+
+type AddPlaceResponseObject interface {
+	VisitAddPlaceResponse(w http.ResponseWriter) error
+}
+
+type AddPlace201JSONResponse Entered
+
+func (response AddPlace201JSONResponse) VisitAddPlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddPlace400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AddPlace400JSONResponse) VisitAddPlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddPlace401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AddPlace401JSONResponse) VisitAddPlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddPlace403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response AddPlace403JSONResponse) VisitAddPlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddPlace422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response AddPlace422JSONResponse) VisitAddPlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemovePlaceRequestObject struct {
+	Place int64 `json:"place"`
+}
+
+type RemovePlaceResponseObject interface {
+	VisitRemovePlaceResponse(w http.ResponseWriter) error
+}
+
+type RemovePlace204Response struct {
+}
+
+func (response RemovePlace204Response) VisitRemovePlaceResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemovePlace401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemovePlace401JSONResponse) VisitRemovePlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemovePlace403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemovePlace403JSONResponse) VisitRemovePlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemovePlace404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemovePlace404JSONResponse) VisitRemovePlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemovePlace409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemovePlace409JSONResponse) VisitRemovePlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditPlaceRequestObject struct {
+	Place int64 `json:"place"`
+	Body  *EditPlaceJSONRequestBody
+}
+
+type EditPlaceResponseObject interface {
+	VisitEditPlaceResponse(w http.ResponseWriter) error
+}
+
+type EditPlace204Response struct {
+}
+
+func (response EditPlace204Response) VisitEditPlaceResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type EditPlace400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response EditPlace400JSONResponse) VisitEditPlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditPlace401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response EditPlace401JSONResponse) VisitEditPlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditPlace403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response EditPlace403JSONResponse) VisitEditPlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditPlace404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response EditPlace404JSONResponse) VisitEditPlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditPlace422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response EditPlace422JSONResponse) VisitEditPlaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10173,6 +11201,33 @@ type StrictServerInterface interface {
 	// ListHistory The history
 	// (GET /history)
 	ListHistory(ctx context.Context, request ListHistoryRequestObject) (ListHistoryResponseObject, error)
+	// ListAssets The assets
+	// (GET /inventory/assets)
+	ListAssets(ctx context.Context, request ListAssetsRequestObject) (ListAssetsResponseObject, error)
+	// AddAsset Add an asset
+	// (POST /inventory/assets)
+	AddAsset(ctx context.Context, request AddAssetRequestObject) (AddAssetResponseObject, error)
+	// RemoveAsset Delete an asset entered by mistake
+	// (DELETE /inventory/assets/{asset})
+	RemoveAsset(ctx context.Context, request RemoveAssetRequestObject) (RemoveAssetResponseObject, error)
+	// GetAsset An asset, with its edits
+	// (GET /inventory/assets/{asset})
+	GetAsset(ctx context.Context, request GetAssetRequestObject) (GetAssetResponseObject, error)
+	// EditAsset Change what an asset holds
+	// (PUT /inventory/assets/{asset})
+	EditAsset(ctx context.Context, request EditAssetRequestObject) (EditAssetResponseObject, error)
+	// ListPlaces The places the admins define
+	// (GET /inventory/places)
+	ListPlaces(ctx context.Context, request ListPlacesRequestObject) (ListPlacesResponseObject, error)
+	// AddPlace Add a place
+	// (POST /inventory/places)
+	AddPlace(ctx context.Context, request AddPlaceRequestObject) (AddPlaceResponseObject, error)
+	// RemovePlace Remove a place that holds no places and no assets
+	// (DELETE /inventory/places/{place})
+	RemovePlace(ctx context.Context, request RemovePlaceRequestObject) (RemovePlaceResponseObject, error)
+	// EditPlace Rename a place, move it, or change what it is
+	// (PATCH /inventory/places/{place})
+	EditPlace(ctx context.Context, request EditPlaceRequestObject) (EditPlaceResponseObject, error)
 	// ListLocalUsers The local users Lanvoy created
 	// (GET /local-users)
 	ListLocalUsers(ctx context.Context, request ListLocalUsersRequestObject) (ListLocalUsersResponseObject, error)
@@ -10964,6 +12019,262 @@ func (sh *strictHandler) ListHistory(w http.ResponseWriter, r *http.Request, par
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListHistoryResponseObject); ok {
 		if err := validResponse.VisitListHistoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAssets operation middleware
+func (sh *strictHandler) ListAssets(w http.ResponseWriter, r *http.Request, params ListAssetsParams) {
+	var request ListAssetsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListAssets(ctx, request.(ListAssetsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAssets")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAssetsResponseObject); ok {
+		if err := validResponse.VisitListAssetsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddAsset operation middleware
+func (sh *strictHandler) AddAsset(w http.ResponseWriter, r *http.Request) {
+	var request AddAssetRequestObject
+
+	var body AddAssetJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddAsset(ctx, request.(AddAssetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddAsset")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddAssetResponseObject); ok {
+		if err := validResponse.VisitAddAssetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveAsset operation middleware
+func (sh *strictHandler) RemoveAsset(w http.ResponseWriter, r *http.Request, asset int64) {
+	var request RemoveAssetRequestObject
+
+	request.Asset = asset
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveAsset(ctx, request.(RemoveAssetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveAsset")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveAssetResponseObject); ok {
+		if err := validResponse.VisitRemoveAssetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAsset operation middleware
+func (sh *strictHandler) GetAsset(w http.ResponseWriter, r *http.Request, asset int64) {
+	var request GetAssetRequestObject
+
+	request.Asset = asset
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAsset(ctx, request.(GetAssetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAsset")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAssetResponseObject); ok {
+		if err := validResponse.VisitGetAssetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EditAsset operation middleware
+func (sh *strictHandler) EditAsset(w http.ResponseWriter, r *http.Request, asset int64) {
+	var request EditAssetRequestObject
+
+	request.Asset = asset
+
+	var body EditAssetJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.EditAsset(ctx, request.(EditAssetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EditAsset")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EditAssetResponseObject); ok {
+		if err := validResponse.VisitEditAssetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPlaces operation middleware
+func (sh *strictHandler) ListPlaces(w http.ResponseWriter, r *http.Request) {
+	var request ListPlacesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListPlaces(ctx, request.(ListPlacesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPlaces")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPlacesResponseObject); ok {
+		if err := validResponse.VisitListPlacesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddPlace operation middleware
+func (sh *strictHandler) AddPlace(w http.ResponseWriter, r *http.Request) {
+	var request AddPlaceRequestObject
+
+	var body AddPlaceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddPlace(ctx, request.(AddPlaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddPlace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddPlaceResponseObject); ok {
+		if err := validResponse.VisitAddPlaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemovePlace operation middleware
+func (sh *strictHandler) RemovePlace(w http.ResponseWriter, r *http.Request, place int64) {
+	var request RemovePlaceRequestObject
+
+	request.Place = place
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemovePlace(ctx, request.(RemovePlaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemovePlace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemovePlaceResponseObject); ok {
+		if err := validResponse.VisitRemovePlaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EditPlace operation middleware
+func (sh *strictHandler) EditPlace(w http.ResponseWriter, r *http.Request, place int64) {
+	var request EditPlaceRequestObject
+
+	request.Place = place
+
+	var body EditPlaceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.EditPlace(ctx, request.(EditPlaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EditPlace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EditPlaceResponseObject); ok {
+		if err := validResponse.VisitEditPlaceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

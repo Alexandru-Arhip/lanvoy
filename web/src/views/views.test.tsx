@@ -2597,3 +2597,306 @@ describe("the catalog", () => {
     });
   });
 });
+
+describe("the inventory", () => {
+  const places = [
+    {
+      id: 1,
+      parent: 0,
+      name: "Bucharest",
+      rack: false,
+      height: 0,
+      path: "Bucharest",
+    },
+    {
+      id: 2,
+      parent: 1,
+      name: "Room 2",
+      rack: false,
+      height: 0,
+      path: "Bucharest / Room 2",
+    },
+    {
+      id: 3,
+      parent: 2,
+      name: "Rack A3",
+      rack: true,
+      height: 42,
+      path: "Bucharest / Room 2 / Rack A3",
+    },
+  ];
+  const coreSwitch = {
+    id: 5,
+    tag: "IT-0042",
+    name: "Core switch",
+    kind: "switch",
+    maker: "Example",
+    model: "X-48",
+    serialNumber: "FOC1234X0AB",
+    state: "in use",
+    place: 3,
+    placePath: "Bucharest / Room 2 / Rack A3",
+    rackUnit: 40,
+    rackUnits: 2,
+    owner: "",
+    supplier: "Example Supply",
+    purchasedOn: "2024-02-01",
+    price: "1299.50",
+    currency: "EUR",
+    orderReference: "",
+    warrantyEnds: "2027-01-10",
+    warrantyProvider: "",
+    notes: "",
+    warranty: "ends soon",
+  };
+
+  test("assets are listed with their place and warranty, and one is added at a rack position", async () => {
+    const requests = renderApp("/inventory", [
+      session,
+      { method: "GET", path: "/inventory/places", status: 200, body: places },
+      {
+        method: "GET",
+        path: "/inventory/assets",
+        status: 200,
+        body: [coreSwitch],
+      },
+      {
+        method: "POST",
+        path: "/inventory/assets",
+        status: 201,
+        body: { id: 6 },
+      },
+    ]);
+    const row = await screen.findByTestId("asset-5");
+    expect(row.textContent).toContain(
+      "Bucharest / Room 2 / Rack A3, units 40 to 41",
+    );
+    expect(row.textContent).toContain("ends 2027-01-10, soon");
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "db-1" },
+    });
+    // A rack position is asked only once the place is a rack.
+    expect(
+      screen.queryByRole("textbox", { name: "Lowest rack unit" }),
+    ).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "Place" }), {
+      target: { value: "3" },
+    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Lowest rack unit" }),
+      {
+        target: { value: "10" },
+      },
+    );
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Rack units taken" }),
+      {
+        target: { value: "2" },
+      },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add the asset" }));
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (r) => r.method === "POST" && r.path === "/api/v1/inventory/assets",
+        )?.body,
+      ).toMatchObject({
+        name: "db-1",
+        kind: "server",
+        state: "in use",
+        place: 3,
+        rackUnit: 10,
+        rackUnits: 2,
+      });
+    });
+  });
+
+  test("an asset is retired on its page, which lists its edits, and deleted only once confirmed", async () => {
+    const requests = renderApp("/inventory/5", [
+      session,
+      { method: "GET", path: "/inventory/places", status: 200, body: places },
+      {
+        method: "GET",
+        path: "/inventory/assets/5",
+        status: 200,
+        body: {
+          asset: coreSwitch,
+          edits: [
+            {
+              at: "2026-11-30T10:00:00Z",
+              who: "Ada Example",
+              part: "asset Core switch (IT-0042)",
+              before: "none",
+              after: "switch, in use",
+            },
+          ],
+        },
+      },
+      { method: "PUT", path: "/inventory/assets/5", status: 204 },
+      { method: "DELETE", path: "/inventory/assets/5", status: 204 },
+    ]);
+    expect((await screen.findByTestId("asset-summary")).textContent).toBe(
+      "switch; in use; Bucharest / Room 2 / Rack A3, units 40 to 41; warranty ends 2027-01-10, soon",
+    );
+    expect(
+      screen.getByText(
+        /Ada Example: asset Core switch \(IT-0042\): none → switch, in use/,
+      ),
+    ).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "State" }), {
+      target: { value: "retired" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save the asset" }));
+    await waitFor(() => {
+      expect(requests.find((r) => r.method === "PUT")?.body).toMatchObject({
+        state: "retired",
+        tag: "IT-0042",
+        place: 3,
+        rackUnit: 40,
+        rackUnits: 2,
+        price: "1299.50",
+      });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Delete this asset" }));
+    expect(requests.some((r) => r.method === "DELETE")).toBe(false);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete Core switch for good" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) =>
+            r.method === "DELETE" && r.path === "/api/v1/inventory/assets/5",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test("admins add a rack in a room, and a refusal shows why", async () => {
+    const requests = renderApp("/places", [
+      session,
+      { method: "GET", path: "/inventory/places", status: 200, body: places },
+      {
+        method: "POST",
+        path: "/inventory/places",
+        status: 201,
+        body: { id: 4 },
+      },
+      {
+        method: "DELETE",
+        path: "/inventory/places/3",
+        status: 409,
+        body: {
+          message: "it is in use: Bucharest / Room 2 / Rack A3 holds 1 assets",
+        },
+      },
+    ]);
+    expect(
+      (await screen.findByTestId("place-Bucharest / Room 2 / Rack A3"))
+        .textContent,
+    ).toContain("Rack A3, a rack of 42 units");
+    fireEvent.change(screen.getByRole("combobox", { name: "In" }), {
+      target: { value: "2" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Rack A4" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "A rack" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Height in units" }), {
+      target: { value: "24" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add the place" }));
+    await waitFor(() => {
+      expect(requests.find((r) => r.method === "POST")?.body).toEqual({
+        parent: 2,
+        name: "Rack A4",
+        rack: true,
+        height: 24,
+      });
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove Bucharest / Room 2 / Rack A3",
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "holds 1 assets",
+    );
+  });
+
+  test("a place goes nowhere within itself, whatever its name holds", async () => {
+    renderApp("/places", [
+      session,
+      {
+        method: "GET",
+        path: "/inventory/places",
+        status: 200,
+        body: [
+          {
+            id: 4,
+            parent: 0,
+            name: "Other",
+            rack: false,
+            height: 0,
+            path: "Other",
+          },
+          {
+            id: 5,
+            parent: 0,
+            name: "Site A",
+            rack: false,
+            height: 0,
+            path: "Site A",
+          },
+          {
+            id: 1,
+            parent: 0,
+            name: "Site A / B",
+            rack: false,
+            height: 0,
+            path: "Site A / B",
+          },
+          {
+            id: 2,
+            parent: 1,
+            name: "Room",
+            rack: false,
+            height: 0,
+            path: "Site A / B / Room",
+          },
+        ],
+      },
+    ]);
+    const site = await screen.findByTestId("place-Site A / B");
+    expect(site.style.marginLeft).toBe("0em");
+    expect(screen.getByTestId("place-Site A / B / Room").style.marginLeft).toBe(
+      "1.5em",
+    );
+    const offered = (place: string) => {
+      fireEvent.click(screen.getByRole("button", { name: `Edit ${place}` }));
+      const form = screen.getByRole("form", { name: `Edit ${place}` });
+      return Array.from(
+        form.querySelectorAll("select[name=parent] option"),
+      ).map((o) => o.textContent);
+    };
+    expect(offered("Site A / B")).toEqual(["The top", "Other", "Site A"]);
+    // Site A holds nothing: every other place is offered.
+    expect(offered("Site A")).toEqual([
+      "The top",
+      "Other",
+      "Site A / B",
+      "Site A / B / Room",
+    ]);
+  });
+
+  test("an engineer sees the places, and no way to change them", async () => {
+    renderApp("/places", [
+      { ...session, body: { ...session.body, role: "engineer" } },
+      { method: "GET", path: "/inventory/places", status: 200, body: places },
+    ]);
+    await screen.findByTestId("place-Bucharest");
+    expect(screen.getByText(/Only admins define places/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add the place" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
+  });
+});
