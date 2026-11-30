@@ -102,6 +102,11 @@ func (Client) Dial(ctx context.Context, address, username string, auth Auth, hos
 			return nil
 		},
 	}
+	if hostKey != nil {
+		// A machine shows the one key Lanvoy trusts, whatever other keys
+		// it holds, as a freshly installed system does.
+		config.HostKeyAlgorithms = algorithmsFor(hostKey)
+	}
 
 	if _, _, err := net.SplitHostPort(address); err != nil {
 		address = net.JoinHostPort(address, "22")
@@ -135,6 +140,15 @@ func (Client) Dial(ctx context.Context, address, username string, auth Auth, hos
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return &machine{client: ssh.NewClient(c, chans, reqs), hostKey: shown}, nil
+}
+
+// algorithmsFor returns the host key algorithms that ask a machine for a key
+// of key's type.
+func algorithmsFor(key ssh.PublicKey) []string {
+	if key.Type() == ssh.KeyAlgoRSA {
+		return []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA}
+	}
+	return []string{key.Type()}
 }
 
 func authMethods(auth Auth) ([]ssh.AuthMethod, error) {

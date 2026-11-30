@@ -49,6 +49,14 @@ func (s *Service) ConsoleOffered(ctx context.Context, id int64) (Machine, error)
 // does not let Lanvoy's account use serial-over-LAN, Lanvoy lets it, and
 // changes nothing else.
 func (s *Service) OpenConsole(ctx context.Context, id int64) (TextConsole, error) {
+	if what, held := s.consoleHolders.Load(id); held {
+		return nil, fmt.Errorf("%s holds this console; it opens once that is done", what)
+	}
+	return s.openConsole(ctx, id)
+}
+
+// openConsole opens a machine's text console, for Lanvoy's own use too.
+func (s *Service) openConsole(ctx context.Context, id int64) (TextConsole, error) {
 	m, err := s.ConsoleOffered(ctx, id)
 	if err != nil {
 		return nil, err

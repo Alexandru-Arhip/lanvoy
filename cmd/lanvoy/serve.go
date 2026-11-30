@@ -27,6 +27,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/media"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/probe"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
@@ -39,9 +40,10 @@ import (
 
 // Settings of serve.
 const (
-	certVariable   = "LANVOY_TLS_CERT"
-	tlsKeyVariable = "LANVOY_TLS_KEY"
-	listenVariable = "LANVOY_LISTEN"
+	certVariable      = "LANVOY_TLS_CERT"
+	tlsKeyVariable    = "LANVOY_TLS_KEY"
+	listenVariable    = "LANVOY_LISTEN"
+	bootImageVariable = "LANVOY_BOOT_IMAGE"
 
 	// defaultListen keeps a forgotten setting from serving the whole
 	// network.
@@ -130,6 +132,17 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", listen, err)
 	}
+	// Management interfaces fetch the copies of images Lanvoy makes for
+	// one use from the address and port it serves on.
+	copies, err := media.New(stateDirectory(getenv, "media"), listener.Addr().(*net.TCPAddr).Port)
+	if err != nil {
+		return err
+	}
+	mach.UseMedia(copies)
+	mach.UseImages(images)
+	if path := getenv(bootImageVariable); path != "" {
+		mach.UseBootImage(path)
+	}
 	// The background ends after the last request, and with it the changes
 	// still running, which end interrupted.
 	background, stop := context.WithCancel(context.WithoutCancel(ctx))
@@ -140,6 +153,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	})
 	routes := http.NewServeMux()
 	routes.Handle(api.BasePath+"/", apiServer.Handler())
+	routes.Handle(media.Path, copies)
 	routes.Handle("/", webui.Handler(web.Files()))
 	server := &http.Server{
 		Handler:           routes,
@@ -186,10 +200,16 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 // imagesDirectory is where the catalog's images stay: in the folder systemd
 // gives the service on the Lanvoy machine, or under .dev when developing.
 func imagesDirectory(getenv func(string) string) string {
+	return stateDirectory(getenv, "images")
+}
+
+// stateDirectory returns a folder of Lanvoy's state: under systemd's state
+// directory, or under .dev for a development build.
+func stateDirectory(getenv func(string) string, name string) string {
 	if dir := getenv(stateDirectoryVariable); dir != "" {
-		return filepath.Join(dir, "images")
+		return filepath.Join(dir, name)
 	}
-	return filepath.Join(".dev", "images")
+	return filepath.Join(".dev", name)
 }
 
 func pgDump(url string) backups.Dumper {

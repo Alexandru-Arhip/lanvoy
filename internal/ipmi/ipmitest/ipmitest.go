@@ -382,13 +382,17 @@ func (f *Interface) ConsoleAllowed(username string) bool {
 // accounts with IPMI has the accounts made over Redfish.
 func (f *Interface) AddAccount(username, password string) {
 	_, empty := f.slots(username)
-	u, err := f.b.Users.Add(empty, username)
+	// Under the store's lock, since the interface may answer meanwhile.
+	err := f.b.Users.Upsert(empty, func(u *bmc.User) error {
+		u.Name = username
+		u.SetPassword([]byte(password))
+		u.Enabled = true
+		u.ChannelAccess[1] = bmc.UserChannelAccess{MaxPrivilege: bmc.PrivilegeLevelAdministrator, Enabled: true}
+		return nil
+	})
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	u.SetPassword([]byte(password))
-	u.Enabled = true
-	u.ChannelAccess[1] = bmc.UserChannelAccess{MaxPrivilege: bmc.PrivilegeLevelAdministrator, Enabled: true}
 }
 
 func (f *Interface) slot(username string) uint8 {

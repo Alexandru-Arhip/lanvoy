@@ -15,7 +15,7 @@
 <domain type='kvm'>
   <name>{{name}}</name>
   <uuid>{{uuid}}</uuid>
-  <memory unit='GiB'>2</memory>
+  <memory unit='GiB'>4</memory>
   <vcpu>2</vcpu>
   <sysinfo type='smbios'>
     <system>

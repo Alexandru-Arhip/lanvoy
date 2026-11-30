@@ -59,6 +59,9 @@ type ManagementInterface struct {
 	// Console is what the last full read found of the console; nil until
 	// read.
 	Console *ConsoleAccess
+	// VirtualMedia is whether the last full read found a CD the interface
+	// offers as virtual media; nil until read.
+	VirtualMedia *bool
 }
 
 // ConsoleAccess is where a machine's serial-over-LAN answers, or why its
@@ -101,11 +104,11 @@ func (s *Service) interfaceWhere(ctx context.Context, where string, args ...any)
 	err := s.db.QueryRow(ctx, `
 		SELECT machine_id, protocol, address, certificate, system_path, cipher_suite, uuid, serial_number, connected_at,
 		       read_at, power, health, reachable, missed_reads, read_error, hardware, hardware_read_at, hardware_error,
-		       console_note, console_address
+		       console_note, console_address, virtual_media
 		FROM live.machine_interfaces WHERE `+where, args...).Scan(
 		&i.MachineID, &i.Protocol, &i.Address, &i.Certificate, &i.SystemPath, &suite, &i.UUID, &i.SerialNumber, &i.ConnectedAt,
 		&readAt, &power, &health, &i.Reachable, &i.MissedReads, &i.ReadError, &i.Hardware, &hardwareReadAt, &i.HardwareError,
-		&consoleNote, &consoleAddress)
+		&consoleNote, &consoleAddress, &i.VirtualMedia)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

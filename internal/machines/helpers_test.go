@@ -67,6 +67,18 @@ type pretendMachine struct {
 	// whether the machine answers; a start after it was off is a new boot.
 	power  *redfishtest.Interface
 	wasOff bool
+	// whereInstalled is what installedScript prints: the disk the system
+	// runs from, and the addresses on each card.
+	whereInstalled string
+	// trustedAuthority is the terminal authority sshd trusts; empty for
+	// none.
+	trustedAuthority string
+	// dropsAtPoweroff: the connection ends before poweroff's status
+	// arrives.
+	dropsAtPoweroff bool
+	// sudoLater: sudo is missing for this many checks, as on Proxmox before
+	// it fetches sudo.
+	sudoLater int
 }
 
 // powered ties a pretend machine to its management interface, powered on.
@@ -488,6 +500,9 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 		if p.power != nil {
 			p.power.Update(func(s *redfishtest.System) { s.Power = management.PowerOff })
 		}
+		if p.dropsAtPoweroff {
+			return nil, fmt.Errorf("%w", &ssh.ExitMissingError{})
+		}
 		return nil, nil
 	case readScript:
 		if !privileged {
@@ -592,6 +607,19 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			out += string(ssh.MarshalAuthorizedKey(k))
 		}
 		return []byte(out), nil
+	case installedScript:
+		return []byte(p.whereInstalled), nil
+	case asRoot(AccountName, trustedScript):
+		if p.trustedAuthority == "" {
+			return []byte("0\n"), nil
+		}
+		return []byte(p.trustedAuthority + "\n1\n"), nil
+	case asRoot(AccountName, trustScript):
+		if !privileged {
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		}
+		p.trustedAuthority = strings.TrimSpace(string(stdin))
+		return nil, nil
 	case zoneKnownScript:
 		zone := strings.TrimSpace(string(stdin))
 		if !slices.Contains([]string{"Etc/UTC", "Europe/Bucharest", "America/New_York"}, zone) {
@@ -605,6 +633,10 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 		p.facts.TimeZone = strings.TrimSpace(string(stdin))
 		return nil, nil
 	case sudoCheck:
+		if p.sudoLater > 0 {
+			p.sudoLater--
+			return nil, errors.New("exit status 127: sh: 1: sudo: not found")
+		}
 		if !privileged {
 			return nil, errors.New("exit status 1: sudo: a password is required")
 		}

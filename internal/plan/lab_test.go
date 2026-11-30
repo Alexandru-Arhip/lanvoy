@@ -75,7 +75,9 @@ func TestLabUnknownAddresses(t *testing.T) {
 		byHand(address, "sudo sh -c 'ip neigh flush to 192.168.150.12; ip neigh flush to 192.168.150.14'")
 	}
 	ids := map[string]int64{}
-	for name, address := range map[string]string{"lab-1": "192.168.150.11", "lab-3": "192.168.150.15"} {
+	// lab-1 first, so the plan probes through it, the first machine it finds.
+	for _, c := range []struct{ name, address string }{{"lab-1", "192.168.150.11"}, {"lab-3", "192.168.150.15"}} {
+		name, address := c.name, c.address
 		handle, err := mach.GiveCredentials(ctx, given)
 		if err != nil {
 			t.Fatal(err)

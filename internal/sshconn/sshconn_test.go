@@ -3,7 +3,9 @@ package sshconn
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
 	"errors"
@@ -277,5 +279,50 @@ func TestDialGivesUpOnAMachineThatNeverAnswersTheHandshake(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("dial still waits 3 seconds after its context ended")
+	}
+}
+
+func TestAMachineWithSeveralHostKeysShowsTheOneLanvoyTrusts(t *testing.T) {
+	ed, _ := newKey(t)
+	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ec, err := ssh.NewSignerFromKey(ecdsaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := &ssh.ServerConfig{PasswordCallback: func(c ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+		if c.User() == "debian" && string(password) == testPassword {
+			return &ssh.Permissions{}, nil
+		}
+		return nil, errors.New("refused")
+	}}
+	config.AddHostKey(ec)
+	config.AddHostKey(ed)
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go serve(conn, config, echo)
+		}
+	}()
+	for _, trusted := range []ssh.Signer{ed, ec} {
+		m, err := Client{}.Dial(t.Context(), listener.Addr().String(), "debian", Auth{Password: testPassword}, trusted.PublicKey())
+		if err != nil {
+			t.Errorf("trusting its %s key: %v", trusted.PublicKey().Type(), err)
+			continue
+		}
+		if m.HostKey().Type() != trusted.PublicKey().Type() {
+			t.Errorf("trusting its %s key, it showed %s", trusted.PublicKey().Type(), m.HostKey().Type())
+		}
+		_ = m.Close()
 	}
 }

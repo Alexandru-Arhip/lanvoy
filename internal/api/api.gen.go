@@ -224,6 +224,45 @@ func (e FlagLevel) Valid() bool {
 	}
 }
 
+// Defines values for InspectedDiskKind.
+const (
+	HDD  InspectedDiskKind = "HDD"
+	NVMe InspectedDiskKind = "NVMe"
+	SSD  InspectedDiskKind = "SSD"
+)
+
+// Valid indicates whether the value is a known member of the InspectedDiskKind enum.
+func (e InspectedDiskKind) Valid() bool {
+	switch e {
+	case HDD:
+		return true
+	case NVMe:
+		return true
+	case SSD:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallRequestRepository.
+const (
+	Enterprise     InstallRequestRepository = "enterprise"
+	NoSubscription InstallRequestRepository = "no-subscription"
+)
+
+// Valid indicates whether the value is a known member of the InstallRequestRepository enum.
+func (e InstallRequestRepository) Valid() bool {
+	switch e {
+	case Enterprise:
+		return true
+	case NoSubscription:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MachineState.
 const (
 	Adopted  MachineState = "adopted"
@@ -937,6 +976,69 @@ type Hardware struct {
 	Sensors      []Sensor       `json:"sensors"`
 }
 
+// InspectRequest defines model for InspectRequest.
+type InspectRequest struct {
+	// Subnet The plan's subnet whose next free address the boot image takes.
+	Subnet int64 `json:"subnet"`
+}
+
+// InspectedCard defines model for InspectedCard.
+type InspectedCard struct {
+	Mac  string `json:"mac"`
+	Name string `json:"name"`
+}
+
+// InspectedDisk defines model for InspectedDisk.
+type InspectedDisk struct {
+	// Empty No partition table and no signature of a file system or other format; a disk the image could not read is not empty.
+	Empty        bool              `json:"empty"`
+	Kind         InspectedDiskKind `json:"kind"`
+	Model        string            `json:"model"`
+	Name         string            `json:"name"`
+	SerialNumber string            `json:"serialNumber"`
+	SizeBytes    int64             `json:"sizeBytes"`
+	Transport    string            `json:"transport"`
+}
+
+// InspectedDiskKind defines model for InspectedDisk.Kind.
+type InspectedDiskKind string
+
+// Inspection What Lanvoy's boot image last read of a machine.
+type Inspection struct {
+	// Disks The disks, without the medium the image started from.
+	Disks        []InspectedDisk `json:"disks"`
+	InspectedAt  time.Time       `json:"inspectedAt"`
+	Manufacturer string          `json:"manufacturer"`
+	Model        string          `json:"model"`
+	NetworkCards []InspectedCard `json:"networkCards"`
+
+	// Reached The network card through which the image reached the gateway, which an installed system takes its address on.
+	Reached      string `json:"reached"`
+	SerialNumber string `json:"serialNumber"`
+	Uuid         string `json:"uuid"`
+}
+
+// InstallRequest defines model for InstallRequest.
+type InstallRequest struct {
+	// Disk The disk's name, as the machine's last inspection found it.
+	Disk string `json:"disk"`
+
+	// Name The host name, one DNS label; the subnet's domain completes it.
+	Name string `json:"name"`
+
+	// Release The catalog's release, such as debian-13.
+	Release string `json:"release"`
+
+	// Repository The Proxmox repository the machine takes; required for Proxmox.
+	Repository *InstallRequestRepository `json:"repository,omitempty"`
+
+	// Subnet The plan's subnet whose next free address the machine takes.
+	Subnet int64 `json:"subnet"`
+}
+
+// InstallRequestRepository The Proxmox repository the machine takes; required for Proxmox.
+type InstallRequestRepository string
+
 // InterfaceRequest defines model for InterfaceRequest.
 type InterfaceRequest struct {
 	// Address An address of that subnet; Lanvoy offers the next free one otherwise.
@@ -1043,7 +1145,10 @@ type Machine struct {
 	Distribution           string    `json:"distribution"`
 	HostName               string    `json:"hostName"`
 	Id                     int64     `json:"id"`
-	Kernel                 string    `json:"kernel"`
+
+	// Inspection What Lanvoy's boot image last read of a machine.
+	Inspection *Inspection `json:"inspection,omitempty"`
+	Kernel     string      `json:"kernel"`
 
 	// LocalUsers Its local users, UID 1000 and up, once read.
 	LocalUsers []LocalUser `json:"localUsers"`
@@ -1164,6 +1269,9 @@ type ManagementInterface struct {
 
 	// Uuid The system UUID, as the interface reports it.
 	Uuid string `json:"uuid"`
+
+	// VirtualMedia Whether the last full read found a CD the interface offers as virtual media, which inspecting and installing need; absent until read.
+	VirtualMedia *bool `json:"virtualMedia,omitempty"`
 }
 
 // ManagementInterfaceProtocol defines model for ManagementInterface.Protocol.
@@ -1867,6 +1975,12 @@ type PreviewConnectInterfaceJSONRequestBody = ConnectInterfaceRequest
 // PreviewApprovalForEveryChangeJSONRequestBody defines body for PreviewApprovalForEveryChange for application/json ContentType.
 type PreviewApprovalForEveryChangeJSONRequestBody = ApprovalMark
 
+// PreviewInspectJSONRequestBody defines body for PreviewInspect for application/json ContentType.
+type PreviewInspectJSONRequestBody = InspectRequest
+
+// PreviewInstallJSONRequestBody defines body for PreviewInstall for application/json ContentType.
+type PreviewInstallJSONRequestBody = InstallRequest
+
 // PreviewRenameJSONRequestBody defines body for PreviewRename for application/json ContentType.
 type PreviewRenameJSONRequestBody = RenameRequest
 
@@ -2058,6 +2172,12 @@ type ServerInterface interface {
 	// PreviewConsoleGrant Preview a grant to open the console of a machine where every change needs approval, once
 	// (POST /machines/{machine}/console/grant)
 	PreviewConsoleGrant(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewInspect Preview inspecting a machine through Lanvoy's boot image, started as virtual media
+	// (POST /machines/{machine}/inspect)
+	PreviewInspect(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewInstall Preview installing a system of the catalog on a machine over Redfish
+	// (POST /machines/{machine}/install)
+	PreviewInstall(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// PreviewRename Preview renaming a machine
 	// (POST /machines/{machine}/name)
 	PreviewRename(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -2909,6 +3029,58 @@ func (siw *ServerInterfaceWrapper) PreviewConsoleGrant(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewConsoleGrant(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewInspect operation middleware
+func (siw *ServerInterfaceWrapper) PreviewInspect(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewInspect(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewInstall operation middleware
+func (siw *ServerInterfaceWrapper) PreviewInstall(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewInstall(w, r, machine)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4026,6 +4198,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/terminal/grant", wrapper.PreviewTerminalGrant)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/console/check", wrapper.CheckConsole)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/console/grant", wrapper.PreviewConsoleGrant)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/inspect", wrapper.PreviewInspect)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/install", wrapper.PreviewInstall)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/time-zone", wrapper.PreviewTimeZone)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/local-users", wrapper.ListLocalUsers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/local-users", wrapper.PreviewCreateLocalUser)
@@ -6026,6 +6200,164 @@ func (response PreviewConsoleGrant404JSONResponse) VisitPreviewConsoleGrantRespo
 type PreviewConsoleGrant422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewConsoleGrant422JSONResponse) VisitPreviewConsoleGrantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInspectRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewInspectJSONRequestBody
+}
+
+type PreviewInspectResponseObject interface {
+	VisitPreviewInspectResponse(w http.ResponseWriter) error
+}
+
+type PreviewInspect201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewInspect201JSONResponse) VisitPreviewInspectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInspect400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewInspect400JSONResponse) VisitPreviewInspectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInspect401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewInspect401JSONResponse) VisitPreviewInspectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInspect404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewInspect404JSONResponse) VisitPreviewInspectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInspect422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewInspect422JSONResponse) VisitPreviewInspectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInstallRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewInstallJSONRequestBody
+}
+
+type PreviewInstallResponseObject interface {
+	VisitPreviewInstallResponse(w http.ResponseWriter) error
+}
+
+type PreviewInstall201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewInstall201JSONResponse) VisitPreviewInstallResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInstall400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewInstall400JSONResponse) VisitPreviewInstallResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInstall401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewInstall401JSONResponse) VisitPreviewInstallResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInstall404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewInstall404JSONResponse) VisitPreviewInstallResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInstall422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewInstall422JSONResponse) VisitPreviewInstallResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -9452,6 +9784,12 @@ type StrictServerInterface interface {
 	// PreviewConsoleGrant Preview a grant to open the console of a machine where every change needs approval, once
 	// (POST /machines/{machine}/console/grant)
 	PreviewConsoleGrant(ctx context.Context, request PreviewConsoleGrantRequestObject) (PreviewConsoleGrantResponseObject, error)
+	// PreviewInspect Preview inspecting a machine through Lanvoy's boot image, started as virtual media
+	// (POST /machines/{machine}/inspect)
+	PreviewInspect(ctx context.Context, request PreviewInspectRequestObject) (PreviewInspectResponseObject, error)
+	// PreviewInstall Preview installing a system of the catalog on a machine over Redfish
+	// (POST /machines/{machine}/install)
+	PreviewInstall(ctx context.Context, request PreviewInstallRequestObject) (PreviewInstallResponseObject, error)
 	// PreviewRename Preview renaming a machine
 	// (POST /machines/{machine}/name)
 	PreviewRename(ctx context.Context, request PreviewRenameRequestObject) (PreviewRenameResponseObject, error)
@@ -10561,6 +10899,72 @@ func (sh *strictHandler) PreviewConsoleGrant(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewConsoleGrantResponseObject); ok {
 		if err := validResponse.VisitPreviewConsoleGrantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewInspect operation middleware
+func (sh *strictHandler) PreviewInspect(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewInspectRequestObject
+
+	request.Machine = machine
+
+	var body PreviewInspectJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewInspect(ctx, request.(PreviewInspectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewInspect")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewInspectResponseObject); ok {
+		if err := validResponse.VisitPreviewInspectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewInstall operation middleware
+func (sh *strictHandler) PreviewInstall(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewInstallRequestObject
+
+	request.Machine = machine
+
+	var body PreviewInstallJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewInstall(ctx, request.(PreviewInstallRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewInstall")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewInstallResponseObject); ok {
+		if err := validResponse.VisitPreviewInstallResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

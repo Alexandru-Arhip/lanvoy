@@ -73,7 +73,11 @@ type system struct {
 	Storage            *link `json:"Storage"`
 	SimpleStorage      *link `json:"SimpleStorage"`
 	EthernetInterfaces *link `json:"EthernetInterfaces"`
-	Links              struct {
+	VirtualMedia       *link `json:"VirtualMedia"`
+	Boot               struct {
+		Allowed []string `json:"BootSourceOverrideTarget@Redfish.AllowableValues"`
+	} `json:"Boot"`
+	Links struct {
 		Chassis   []link `json:"Chassis"`
 		ManagedBy []link `json:"ManagedBy"`
 	} `json:"Links"`

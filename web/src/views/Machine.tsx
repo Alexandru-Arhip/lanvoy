@@ -5,6 +5,7 @@ import { $api, message } from "../api/client";
 import { system, when } from "../format";
 import { machineRoute } from "../router";
 import { HistoryTable } from "./HistoryTable";
+import { MachineInstall } from "./MachineInstall";
 import { MachineInterface } from "./MachineInterface";
 import { NetworkChanges } from "./MachineNetwork";
 
@@ -199,6 +200,13 @@ export function Machine() {
 
       {m.managementInterface && (
         <MachineInterface machine={id} mi={m.managementInterface} />
+      )}
+      {m.managementInterface && (
+        <MachineInstall
+          machine={id}
+          mi={m.managementInterface}
+          inspection={m.inspection}
+        />
       )}
 
       {m.osReached && (

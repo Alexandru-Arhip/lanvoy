@@ -87,6 +87,7 @@ func managementInterface(i *machines.ManagementInterface) *ManagementInterface {
 		Power: i.State.Power, Health: string(i.State.Health),
 		Reachable: i.Reachable, MissedReads: i.MissedReads, ReadError: i.ReadError,
 		Hardware: hardware(i.Hardware), HardwareReadAt: optionalTime(i.HardwareReadAt), HardwareError: i.HardwareError,
+		VirtualMedia: i.VirtualMedia,
 	}
 }
 

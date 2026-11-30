@@ -128,7 +128,7 @@ func TestLabTheBlankMachineThroughItsInterface(t *testing.T) {
 	}
 	t.Logf("hardware: %+v", *hw)
 	// sushy-tools gives the cores as a string, as some interfaces do.
-	if len(hw.Processors) != 2 || hw.Processors[0].Cores != 1 || hw.MemoryGiB != 2 || len(hw.Disks) != 1 || hw.Disks[0].CapacityBytes != 20<<30 ||
+	if len(hw.Processors) != 2 || hw.Processors[0].Cores != 1 || hw.MemoryGiB != 4 || len(hw.Disks) != 1 || hw.Disks[0].CapacityBytes != 20<<30 ||
 		len(hw.NetworkCards) != 1 || hw.NetworkCards[0].MAC != "52:54:00:4c:41:06" || hw.UUID != uuid || hw.SerialNumber != serial {
 		t.Errorf("lab-metal's hardware: %+v", *hw)
 	}

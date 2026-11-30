@@ -2,6 +2,7 @@ product_uuid=33ac388e-a0c1-4a53-9f4d-001ebb3b1cb8
 product_serial=33AC388EA0C14A539F4D001EBB3B1CB8
 sys_vendor=QEMU
 product_name=Ubuntu 24.04 PC (Q35 + ICH9, 2009)
+reached=enp1s0
 card=enp1s0 52:54:00:4c:41:06
 --- lsblk
 {

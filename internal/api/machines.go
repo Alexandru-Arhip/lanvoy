@@ -137,8 +137,8 @@ func machine(m machines.Machine) Machine {
 	return Machine{
 		Id: m.ID, SystemUuid: m.SystemUUID, SerialNumber: m.SerialNumber, Address: m.Address, State: MachineState(m.State),
 		ConnectedAt: m.ConnectedAt, ReadAt: optionalTime(m.ReadAt), OsReached: m.OSReached,
-		ManagementInterface: managementInterface(m.Management),
-		HostName:            m.HostName, Distribution: m.Distribution, Version: m.Version, Kernel: m.Kernel,
+		ManagementInterface: managementInterface(m.Management), Inspection: inspection(m.Inspection),
+		HostName: m.HostName, Distribution: m.Distribution, Version: m.Version, Kernel: m.Kernel,
 		StartedAt: optionalTime(m.StartedAt), TimeZone: m.TimeZone, Products: products(m.Products), ApprovalForEveryChange: m.ApprovalForEveryChange,
 		LocalUsers: localUsers(m.Users), Settings: settings(m.Settings), Packages: packages(m.Packages), Updates: machineUpdates(m.Updates), Network: network(m.Network),
 		Reachable: m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,

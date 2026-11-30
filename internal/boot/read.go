@@ -9,7 +9,8 @@ import (
 )
 
 // readScript tells, as root in the started image: the hardware identity,
-// from the firmware's tables; each network card's port; the disks, as
+// from the firmware's tables; the card that reached the gateway, or Lanvoy,
+// and each network card's port; the disks, as
 // lsblk sees them; and the signatures wipefs lists on each, or a question
 // mark where it cannot read the disk.
 const readScript = `set -eu
@@ -17,6 +18,7 @@ dmi=/sys/class/dmi/id
 for field in product_uuid product_serial sys_vendor product_name; do
 	printf '%s=%s\n' "$field" "$(tr -d '\n' <"$dmi/$field" 2>/dev/null || true)"
 done
+printf 'reached=%s\n' "$(cat /run/lanvoy-boot/card 2>/dev/null || true)"
 for path in /sys/class/net/*; do
 	[ -e "$path/device" ] || continue
 	printf 'card=%s %s\n' "${path##*/}" "$(cat "$path/address")"
@@ -108,6 +110,8 @@ func parse(out string) (Report, error) {
 				r.Manufacturer = value
 			case "product_name":
 				r.Model = value
+			case "reached":
+				r.Reached = value
 			case "card":
 				name, mac, _ := strings.Cut(value, " ")
 				r.NetworkCards = append(r.NetworkCards, NetworkCard{Name: name, MAC: strings.ToLower(mac)})

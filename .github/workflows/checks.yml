@@ -25,6 +25,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: "**/go.sum"
+      # The installations' tests copy an image with xorriso, as Lanvoy does.
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends xorriso
       - run: make go-check shell-lint
 
   web:

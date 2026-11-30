@@ -361,6 +361,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview inspecting a machine through Lanvoy's boot image, started as virtual media
+         * @description The boot image takes the next free address of the chosen subnet,
+         *     which the plan offers, reads the machine's hardware, network cards
+         *     and disks, and the machine is switched off again. A machine that is
+         *     on is switched off first.
+         */
+        post: operations["previewInspect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview installing a system of the catalog on a machine over Redfish
+         * @description On a disk the machine's last inspection found, with the next free
+         *     address of the chosen subnet, which the plan offers. A disk that is
+         *     not empty is erased, which needs approval; an empty one is confirmed
+         *     empty again before anything is written.
+         */
+        post: operations["previewInstall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}/time-zone": {
         parameters: {
             query?: never;
@@ -2136,6 +2186,7 @@ export interface components {
              */
             readAt?: string;
             managementInterface?: components["schemas"]["ManagementInterface"];
+            inspection?: components["schemas"]["Inspection"];
             hostName: string;
             distribution: string;
             version: string;
@@ -2193,6 +2244,63 @@ export interface components {
             /** @description Why the last full read failed, if it did. */
             hardwareError: string;
             console?: components["schemas"]["ConsoleAccess"];
+            /** @description Whether the last full read found a CD the interface offers as virtual media, which inspecting and installing need; absent until read. */
+            virtualMedia?: boolean;
+        };
+        /** @description What Lanvoy's boot image last read of a machine. */
+        Inspection: {
+            /** Format: date-time */
+            inspectedAt: string;
+            uuid: string;
+            serialNumber: string;
+            manufacturer: string;
+            model: string;
+            /** @description The network card through which the image reached the gateway, which an installed system takes its address on. */
+            reached: string;
+            networkCards: components["schemas"]["InspectedCard"][];
+            /** @description The disks, without the medium the image started from. */
+            disks: components["schemas"]["InspectedDisk"][];
+        };
+        InspectedCard: {
+            name: string;
+            mac: string;
+        };
+        InspectedDisk: {
+            name: string;
+            model: string;
+            serialNumber: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            /** @enum {string} */
+            kind: "NVMe" | "SSD" | "HDD";
+            transport: string;
+            /** @description No partition table and no signature of a file system or other format; a disk the image could not read is not empty. */
+            empty: boolean;
+        };
+        InspectRequest: {
+            /**
+             * Format: int64
+             * @description The plan's subnet whose next free address the boot image takes.
+             */
+            subnet: number;
+        };
+        InstallRequest: {
+            /** @description The catalog's release, such as debian-13. */
+            release: string;
+            /** @description The disk's name, as the machine's last inspection found it. */
+            disk: string;
+            /** @description The host name, one DNS label; the subnet's domain completes it. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The plan's subnet whose next free address the machine takes.
+             */
+            subnet: number;
+            /**
+             * @description The Proxmox repository the machine takes; required for Proxmox.
+             * @enum {string}
+             */
+            repository?: "enterprise" | "no-subscription";
         };
         /** @description What the last full read found of the machine's text console; absent until read. */
         ConsoleAccess: {
@@ -2988,6 +3096,50 @@ export interface operations {
         requestBody?: never;
         responses: {
             201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewInspect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewInstall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstallRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];

@@ -389,6 +389,62 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/inspect:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewInspect
+      summary: Preview inspecting a machine through Lanvoy's boot image, started as virtual media
+      description: |
+        The boot image takes the next free address of the chosen subnet,
+        which the plan offers, reads the machine's hardware, network cards
+        and disks, and the machine is switched off again. A machine that is
+        on is switched off first.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InspectRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/install:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewInstall
+      summary: Preview installing a system of the catalog on a machine over Redfish
+      description: |
+        On a disk the machine's last inspection found, with the next free
+        address of the chosen subnet, which the plan offers. A disk that is
+        not empty is erased, which needs approval; an empty one is confirmed
+        empty again before anything is written.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InstallRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /machines/{machine}/time-zone:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -2892,6 +2948,8 @@ components:
           description: When its operating system's facts were read; an unreachable machine keeps its last ones. Absent until Lanvoy reaches one.
         managementInterface:
           $ref: "#/components/schemas/ManagementInterface"
+        inspection:
+          $ref: "#/components/schemas/Inspection"
         hostName:
           type: string
         distribution:
@@ -2985,6 +3043,95 @@ components:
           type: string
         console:
           $ref: "#/components/schemas/ConsoleAccess"
+        virtualMedia:
+          description: Whether the last full read found a CD the interface offers as virtual media, which inspecting and installing need; absent until read.
+          type: boolean
+    Inspection:
+      type: object
+      description: What Lanvoy's boot image last read of a machine.
+      required: [inspectedAt, uuid, serialNumber, manufacturer, model, reached, networkCards, disks]
+      properties:
+        inspectedAt:
+          type: string
+          format: date-time
+        uuid:
+          type: string
+        serialNumber:
+          type: string
+        manufacturer:
+          type: string
+        model:
+          type: string
+        reached:
+          description: The network card through which the image reached the gateway, which an installed system takes its address on.
+          type: string
+        networkCards:
+          type: array
+          items:
+            $ref: "#/components/schemas/InspectedCard"
+        disks:
+          description: The disks, without the medium the image started from.
+          type: array
+          items:
+            $ref: "#/components/schemas/InspectedDisk"
+    InspectedCard:
+      type: object
+      required: [name, mac]
+      properties:
+        name:
+          type: string
+        mac:
+          type: string
+    InspectedDisk:
+      type: object
+      required: [name, model, serialNumber, sizeBytes, kind, transport, empty]
+      properties:
+        name:
+          type: string
+        model:
+          type: string
+        serialNumber:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+        kind:
+          type: string
+          enum: [NVMe, SSD, HDD]
+        transport:
+          type: string
+        empty:
+          description: No partition table and no signature of a file system or other format; a disk the image could not read is not empty.
+          type: boolean
+    InspectRequest:
+      type: object
+      required: [subnet]
+      properties:
+        subnet:
+          description: The plan's subnet whose next free address the boot image takes.
+          type: integer
+          format: int64
+    InstallRequest:
+      type: object
+      required: [release, disk, name, subnet]
+      properties:
+        release:
+          description: The catalog's release, such as debian-13.
+          type: string
+        disk:
+          description: The disk's name, as the machine's last inspection found it.
+          type: string
+        name:
+          description: The host name, one DNS label; the subnet's domain completes it.
+          type: string
+        subnet:
+          description: The plan's subnet whose next free address the machine takes.
+          type: integer
+          format: int64
+        repository:
+          description: The Proxmox repository the machine takes; required for Proxmox.
+          type: string
+          enum: [enterprise, no-subscription]
     ConsoleAccess:
       type: object
       description: What the last full read found of the machine's text console; absent until read.
