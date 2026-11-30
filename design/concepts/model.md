@@ -66,7 +66,7 @@ Things enter the model in three ways:
 They leave in two ways, and their history stays in both:
 
 - **Removed:** Lanvoy stops managing a machine that still exists.
-- **Gone:** a virtual machine is deleted, or a physical machine is wiped. A physical machine's asset stays in the inventory, marked as spare or retired.
+- **Gone:** a virtual machine is deleted, or a physical machine is wiped and its asset marked as spare or retired; the asset stays in the inventory. Until it is marked, a wiped machine stays, known through its management interface, without a system.
 
 Something that disappears outside Lanvoy is recorded as an outside change.
 

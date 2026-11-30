@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/history"
@@ -295,6 +297,36 @@ func TestAStickHoldsItsAddressUntilItIsHandedToTheMachine(t *testing.T) {
 		if !slices.Contains(summaries, want) {
 			t.Errorf("the history lacks %q: %q", want, summaries)
 		}
+	}
+}
+
+func TestAWipedMachineGivesEveryAddressBack(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.lab(t)
+	for _, a := range []AssignmentInput{
+		{Address: addr("192.168.150.42"), Machine: f.lab1, Interface: "eno1"},
+		{Address: addr("192.168.150.43"), Machine: f.lab1, Interface: "eno2"},
+		{Address: addr("192.168.150.44"), Device: "printer"},
+	} {
+		if _, err := f.s.Assign(t.Context(), f.grace, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.s.TakeBackAll(t.Context(), f.grace, f.lab1); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	rows, err := f.db.Core.Query(t.Context(), "SELECT host(address) FROM facts.assignments WHERE address << '192.168.150.40/29' ORDER BY address")
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(left, []string{"192.168.150.44"}) {
+		t.Errorf("the assignments left: %v", left)
 	}
 }
 

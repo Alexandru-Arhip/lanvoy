@@ -104,6 +104,31 @@ describe("a change", () => {
     ).toBeNull();
     expect(screen.getByText(/Approved by Ada Example/)).toBeDefined();
   });
+
+  test("a running step says where it stands", async () => {
+    renderApp("/changes/7", [
+      session,
+      {
+        method: "GET",
+        path: "/changes/7",
+        status: 200,
+        body: {
+          ...report,
+          state: "running",
+          steps: [
+            {
+              ...report.steps[0],
+              result: "running",
+              progress: "nvme0n1: sanitize, crypto erase, running, 40%",
+            },
+          ],
+        },
+      },
+    ]);
+    expect((await screen.findByTestId("progress-1")).textContent).toBe(
+      ": nvme0n1: sanitize, crypto erase, running, 40%",
+    );
+  });
 });
 
 describe("notices", () => {
@@ -626,9 +651,33 @@ describe("a machine", () => {
         status: 201,
         body: { change: 31 },
       },
+      {
+        method: "POST",
+        path: "/machines/5/wipe",
+        status: 201,
+        body: { change: 32 },
+      },
       { method: "GET", path: "/changes/30", status: 200, body: report },
       { method: "GET", path: "/changes/31", status: 200, body: report },
+      { method: "GET", path: "/changes/32", status: 200, body: report },
     ];
+
+    test("a machine is wiped as virtual media, in the subnet chosen", async () => {
+      const requests = renderApp("/machines/5", routes(inspected));
+      expect((await screen.findByTestId("wipe")).textContent).toContain(
+        "It cannot be undone, so it always needs approval.",
+      );
+      expect(screen.queryByTestId("wiped")).toBeNull();
+      await screen.findAllByRole("option", { name: "192.168.150.0/24, lab" });
+      fireEvent.click(screen.getByRole("button", { name: "Preview wiping" }));
+      await waitFor(() => {
+        expect(requests).toContainEqual({
+          method: "POST",
+          path: "/api/v1/machines/5/wipe",
+          body: { subnet: 8 },
+        });
+      });
+    });
 
     test("an inspected machine shows its disks, and inspecting it again is previewed", async () => {
       const requests = renderApp("/machines/5", routes(inspected));
@@ -780,6 +829,36 @@ describe("a machine", () => {
       });
     });
 
+    test("a wiped machine says when, and wipes again through a waiting stick", async () => {
+      const requests = renderApp(
+        "/machines/5",
+        routes({
+          ...inspected,
+          managementInterface: {
+            ...metal.managementInterface,
+            virtualMedia: false,
+          },
+          waitingStick: stick,
+          wipedAt: "2026-11-30T09:00:00Z",
+          wipedBy: 33,
+        }),
+      );
+      expect((await screen.findByTestId("wiped")).textContent).toBe(
+        `Wiped on ${when("2026-11-30T09:00:00Z")} by change 33.`,
+      );
+      expect(screen.getByTestId("wipe").textContent).toContain(
+        "through USB stick 3, at 192.168.150.41",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Preview wiping" }));
+      await waitFor(() => {
+        expect(requests).toContainEqual({
+          method: "POST",
+          path: "/api/v1/machines/5/wipe",
+          body: { subnet: 8 },
+        });
+      });
+    });
+
     test("a machine a USB stick brought in, without an interface, installs too", async () => {
       renderApp(
         "/machines/5",
@@ -889,6 +968,7 @@ describe("a machine", () => {
     ]);
     const row = await screen.findByTestId("machine-5");
     expect(row.textContent).toContain("through its management interface");
+    expect(row.textContent).not.toContain("wiped");
     expect(row.textContent).toContain("no operating system reached yet");
     expect(row.textContent).toContain("off");
   });

@@ -21,6 +21,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/media"
+	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 )
 
 // InspectKind starts a machine from Lanvoy's boot image as virtual media and
@@ -241,68 +242,110 @@ func (s *Service) recordInspection(ctx context.Context, machine int64, report bo
 // this one use, waits until it answers, and returns what it read. Whatever
 // happens, the machine ends switched off, its CD empty, and the copy gone.
 func (s *Service) runBootImage(ctx context.Context, m Machine, n bootNetwork) (boot.Report, error) {
-	ctx, cancel := context.WithTimeout(ctx, s.bootTimeout)
-	defer cancel()
-	hostKey, err := boot.NewHostKey()
+	keys, err := newBootKeys()
 	if err != nil {
 		return boot.Report{}, err
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return boot.Report{}, err
-	}
-	lanvoyKey, err := ssh.NewPublicKey(public)
-	if err != nil {
-		return boot.Report{}, err
-	}
-	block, err := ssh.MarshalPrivateKey(private, "")
-	if err != nil {
-		return boot.Report{}, err
-	}
-	signer, err := ssh.NewSignerFromKey(hostKey)
-	if err != nil {
-		return boot.Report{}, err
-	}
+	var report boot.Report
+	err = s.withBootImage(ctx, m, n, keys, func(_ sshconn.Machine, r boot.Report) error {
+		report = r
+		return nil
+	})
+	return report, err
+}
 
+// bootKeys are one use's keys: the image's host key, and Lanvoy's own key
+// into it.
+type bootKeys struct {
+	host, lanvoy ed25519.PrivateKey
+}
+
+func newBootKeys() (bootKeys, error) {
+	host, err := boot.NewHostKey()
+	if err != nil {
+		return bootKeys{}, err
+	}
+	_, lanvoy, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return bootKeys{}, err
+	}
+	return bootKeys{host: host, lanvoy: lanvoy}, nil
+}
+
+// dial reaches the image these keys belong to at address, waiting for it
+// until ctx ends.
+func (k bootKeys) dial(ctx context.Context, d sshconn.Dialer, address string) (sshconn.Machine, error) {
+	signer, err := ssh.NewSignerFromKey(k.host)
+	if err != nil {
+		return nil, err
+	}
+	return boot.Dial(ctx, d, address, signer.PublicKey(), pem.EncodeToMemory(mustBlock(k.lanvoy)))
+}
+
+// withBootImage starts a machine from a copy of the boot image, filled in
+// for one use with keys, waits until it answers on the machine, and gives it
+// to use. Whatever happens, the machine ends switched off, its CD empty,
+// and the copy gone. The start takes up to bootTimeout; use, as long as ctx
+// lets it.
+func (s *Service) withBootImage(ctx context.Context, m Machine, n bootNetwork, keys bootKeys,
+	use func(image sshconn.Machine, r boot.Report) error) error {
+	lanvoyKey, err := ssh.NewPublicKey(keys.lanvoy.Public())
+	if err != nil {
+		return err
+	}
 	c, err := s.media.NewCopy("lanvoy-boot.img")
 	if err != nil {
-		return boot.Report{}, err
+		return err
 	}
 	defer func() { _ = s.media.Remove(c) }()
 	if err := boot.Write(s.bootImage, c.File, boot.Settings{
-		Address: n.Address, Gateway: n.Gateway, Lanvoy: n.Lanvoy, HostKey: hostKey, AuthorizedKey: lanvoyKey,
+		Address: n.Address, Gateway: n.Gateway, Lanvoy: n.Lanvoy, HostKey: keys.host, AuthorizedKey: lanvoyKey,
 	}); err != nil {
-		return boot.Report{}, err
+		return err
 	}
 	client, err := s.dialInterface(ctx, m.Management)
 	if err != nil {
-		return boot.Report{}, err
+		return err
 	}
 	defer client.Close()
 	address, err := s.offerTo(ctx, m.Management, c)
 	if err != nil {
-		return boot.Report{}, err
+		return err
 	}
-	defer func() { s.endStart(ctx, m, client) }()
+	// A wipe that runs on while Lanvoy stops leaves the machine on.
+	var used error
+	defer func() {
+		if !errors.Is(used, errLeftRunning) {
+			s.endStart(ctx, m, client)
+		}
+	}()
 
-	if err := client.InsertCD(ctx, address); err != nil {
-		return boot.Report{}, err
+	start, cancel := context.WithTimeout(ctx, s.bootTimeout)
+	defer cancel()
+	if err := client.InsertCD(start, address); err != nil {
+		return err
 	}
-	if err := client.BootOnceFromCD(ctx); err != nil {
-		return boot.Report{}, err
+	if err := client.BootOnceFromCD(start); err != nil {
+		return err
 	}
-	if err := client.Switch(ctx, powerUp); err != nil {
-		return boot.Report{}, err
+	if err := client.Switch(start, powerUp); err != nil {
+		return err
 	}
-	report, err := boot.Reach(ctx, s.dialer, n.Address.Addr().String(), signer.PublicKey(), pem.EncodeToMemory(block))
+	image, err := keys.dial(start, s.dialer, n.Address.Addr().String())
 	if err != nil {
-		return boot.Report{}, s.unfetched(c, m, err)
+		return s.unfetched(c, m, err)
+	}
+	defer func() { _ = image.Close() }()
+	report, err := boot.Read(start, image)
+	if err != nil {
+		return err
 	}
 	if !sameSystem(report.UUID, m.Management.UUID) {
-		return boot.Report{}, fmt.Errorf("the boot image at %s reads system UUID %s, not %s's %s: another machine started from it",
+		return fmt.Errorf("the boot image at %s reads system UUID %s, not %s's %s: another machine started from it",
 			n.Address.Addr(), report.UUID, m.HostName, m.Management.UUID)
 	}
-	return report, nil
+	used = use(image, report)
+	return used
 }
 
 // offerTo offers a copy to a management interface's own address, and

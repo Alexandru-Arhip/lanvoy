@@ -1196,6 +1196,12 @@ type Machine struct {
 
 	// WaitingStick A USB stick's copy of Lanvoy's boot image, made for one installation.
 	WaitingStick *Stick `json:"waitingStick,omitempty"`
+
+	// WipedAt When its disks were last wiped; absent for a machine never wiped.
+	WipedAt *time.Time `json:"wipedAt,omitempty"`
+
+	// WipedBy The change that last wiped it.
+	WipedBy *int64 `json:"wipedBy,omitempty"`
 }
 
 // MachineState defines model for Machine.State.
@@ -1750,9 +1756,12 @@ type SignIn struct {
 
 // StepReport defines model for StepReport.
 type StepReport struct {
-	Destroys []string         `json:"destroys"`
-	Name     string           `json:"name"`
-	Position int              `json:"position"`
+	Destroys []string `json:"destroys"`
+	Name     string   `json:"name"`
+	Position int      `json:"position"`
+
+	// Progress What a running step last said of where it stands, such as a wipe's progress per disk.
+	Progress *string          `json:"progress,omitempty"`
 	Reason   string           `json:"reason"`
 	Result   StepReportResult `json:"result"`
 
@@ -1912,6 +1921,12 @@ type VlanName struct {
 	Name string `json:"name"`
 }
 
+// WipeRequest defines model for WipeRequest.
+type WipeRequest struct {
+	// Subnet The plan's subnet whose next free address the boot image takes; a USB stick waiting on the machine brings its own.
+	Subnet int64 `json:"subnet"`
+}
+
 // ChangeID defines model for ChangeID.
 type ChangeID = int64
 
@@ -2027,6 +2042,9 @@ type PreviewNetworkRemovalJSONRequestBody = NetworkRemovalRequest
 
 // PreviewTimeZoneJSONRequestBody defines body for PreviewTimeZone for application/json ContentType.
 type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
+
+// PreviewWipeJSONRequestBody defines body for PreviewWipe for application/json ContentType.
+type PreviewWipeJSONRequestBody = WipeRequest
 
 // PreviewInstallPackagesJSONRequestBody defines body for PreviewInstallPackages for application/json ContentType.
 type PreviewInstallPackagesJSONRequestBody = PackagesRequest
@@ -2234,6 +2252,9 @@ type ServerInterface interface {
 	// PreviewTimeZone Preview changing a machine's time zone
 	// (POST /machines/{machine}/time-zone)
 	PreviewTimeZone(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewWipe Preview wiping every disk of a machine through Lanvoy's boot image
+	// (POST /machines/{machine}/wipe)
+	PreviewWipe(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// PreviewInstallPackages Preview installing packages on machines
 	// (POST /packages/install)
 	PreviewInstallPackages(w http.ResponseWriter, r *http.Request)
@@ -3293,6 +3314,32 @@ func (siw *ServerInterfaceWrapper) PreviewTimeZone(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewWipe operation middleware
+func (siw *ServerInterfaceWrapper) PreviewWipe(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewWipe(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewInstallPackages operation middleware
 func (siw *ServerInterfaceWrapper) PreviewInstallPackages(w http.ResponseWriter, r *http.Request) {
 
@@ -4319,6 +4366,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/shut-down", wrapper.PreviewShutDown)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/force-off", wrapper.PreviewForceOff)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/restart", wrapper.PreviewRestart)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/wipe", wrapper.PreviewWipe)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/sticks", wrapper.ListSticks)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/sticks", wrapper.MakeStick)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/sticks/{stick}/image", wrapper.DownloadStick)
@@ -6878,6 +6926,85 @@ func (response PreviewTimeZone404JSONResponse) VisitPreviewTimeZoneResponse(w ht
 type PreviewTimeZone422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewTimeZone422JSONResponse) VisitPreviewTimeZoneResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewWipeRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewWipeJSONRequestBody
+}
+
+type PreviewWipeResponseObject interface {
+	VisitPreviewWipeResponse(w http.ResponseWriter) error
+}
+
+type PreviewWipe201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewWipe201JSONResponse) VisitPreviewWipeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewWipe400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewWipe400JSONResponse) VisitPreviewWipeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewWipe401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewWipe401JSONResponse) VisitPreviewWipeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewWipe404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewWipe404JSONResponse) VisitPreviewWipeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewWipe422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewWipe422JSONResponse) VisitPreviewWipeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -10109,6 +10236,9 @@ type StrictServerInterface interface {
 	// PreviewTimeZone Preview changing a machine's time zone
 	// (POST /machines/{machine}/time-zone)
 	PreviewTimeZone(ctx context.Context, request PreviewTimeZoneRequestObject) (PreviewTimeZoneResponseObject, error)
+	// PreviewWipe Preview wiping every disk of a machine through Lanvoy's boot image
+	// (POST /machines/{machine}/wipe)
+	PreviewWipe(ctx context.Context, request PreviewWipeRequestObject) (PreviewWipeResponseObject, error)
 	// PreviewInstallPackages Preview installing packages on machines
 	// (POST /packages/install)
 	PreviewInstallPackages(ctx context.Context, request PreviewInstallPackagesRequestObject) (PreviewInstallPackagesResponseObject, error)
@@ -11459,6 +11589,39 @@ func (sh *strictHandler) PreviewTimeZone(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewTimeZoneResponseObject); ok {
 		if err := validResponse.VisitPreviewTimeZoneResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewWipe operation middleware
+func (sh *strictHandler) PreviewWipe(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewWipeRequestObject
+
+	request.Machine = machine
+
+	var body PreviewWipeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewWipe(ctx, request.(PreviewWipeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewWipe")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewWipeResponseObject); ok {
+		if err := validResponse.VisitPreviewWipeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

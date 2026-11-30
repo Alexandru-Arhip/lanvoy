@@ -61,6 +61,9 @@ type bootImageDialer struct {
 	// UUID the image reads.
 	from string
 	uuid string
+	// open, where set, gives the session the image opens, in place of one
+	// that reads the machine alone.
+	open func(hostKey ssh.PublicKey) sshconn.Machine
 
 	mu      sync.Mutex
 	fetched map[string]map[string]string // By the copy's address.
@@ -131,6 +134,9 @@ func (d *bootImageDialer) Dial(ctx context.Context, address, username string, au
 	key, err := ssh.ParsePrivateKey(auth.PrivateKey)
 	if username != "root" || err != nil || !bytes.Equal(key.PublicKey().Marshal(), authorized.Marshal()) {
 		return nil, sshconn.ErrAuthFailed
+	}
+	if d.open != nil {
+		return d.open(signer.PublicKey()), nil
 	}
 	return &bootSession{hostKey: signer.PublicKey(), answer: strings.ReplaceAll(bootReport, "{uuid}", d.uuid)}, nil
 }

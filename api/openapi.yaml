@@ -850,6 +850,36 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/wipe:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewWipe
+      summary: Preview wiping every disk of a machine through Lanvoy's boot image
+      description: |
+        Over Redfish, the boot image takes the next free address of the
+        chosen subnet, which the plan offers; on a machine without virtual
+        media, where a USB stick waits, the wipe goes through the stick.
+        Each disk is erased with the strongest method it supports, and
+        checked; the machine is switched off, and Lanvoy forgets its
+        operating system. It always needs approval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WipeRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /sticks:
     get:
       operationId: listSticks
@@ -3030,6 +3060,14 @@ components:
           $ref: "#/components/schemas/Inspection"
         waitingStick:
           $ref: "#/components/schemas/Stick"
+        wipedAt:
+          description: When its disks were last wiped; absent for a machine never wiped.
+          type: string
+          format: date-time
+        wipedBy:
+          description: The change that last wiped it.
+          type: integer
+          format: int64
         hostName:
           type: string
         distribution:
@@ -3189,6 +3227,14 @@ components:
       properties:
         subnet:
           description: The plan's subnet whose next free address the boot image takes.
+          type: integer
+          format: int64
+    WipeRequest:
+      type: object
+      required: [subnet]
+      properties:
+        subnet:
+          description: The plan's subnet whose next free address the boot image takes; a USB stick waiting on the machine brings its own.
           type: integer
           format: int64
     StickRequest:
@@ -3747,6 +3793,9 @@ components:
           type: string
           enum: [not run, running, already done, succeeded, failed, interrupted]
         reason:
+          type: string
+        progress:
+          description: What a running step last said of where it stands, such as a wipe's progress per disk.
           type: string
     Report:
       type: object

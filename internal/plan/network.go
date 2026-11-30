@@ -148,6 +148,25 @@ func (s *Service) TakeBack(ctx context.Context, person int64, address netip.Addr
 	return s.Unassign(ctx, person, id)
 }
 
+// TakeBackAll removes every assignment of the machine's, as when it is
+// wiped, each removal in the history.
+func (s *Service) TakeBackAll(ctx context.Context, person, machine int64) error {
+	rows, err := s.db.Query(ctx, "SELECT id FROM facts.assignments WHERE machine_id = $1 ORDER BY address", machine)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.Unassign(ctx, person, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Hold assigns address to a device named holder, such as a USB stick that
 // carries it, probed first.
 func (s *Service) Hold(ctx context.Context, person int64, address netip.Addr, holder, note string) error {

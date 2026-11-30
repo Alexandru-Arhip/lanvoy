@@ -45,6 +45,22 @@ func (s *Server) PreviewInstall(ctx context.Context, req PreviewInstallRequestOb
 	return PreviewInstall201JSONResponse{p}, nil
 }
 
+// PreviewWipe previews wiping every disk of a machine.
+func (s *Server) PreviewWipe(ctx context.Context, req PreviewWipeRequestObject) (PreviewWipeResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the subnet"))
+	}
+	params, err := s.Machines.WipeParametersFor(ctx, req.Machine, session(ctx).PersonID, req.Body.Subnet)
+	if err != nil {
+		return nil, previewError(err)
+	}
+	p, err := s.preview(ctx, machines.WipeKind, params)
+	if err != nil {
+		return nil, err
+	}
+	return PreviewWipe201JSONResponse{p}, nil
+}
+
 func inspection(i *machines.Inspection) *Inspection {
 	if i == nil {
 		return nil

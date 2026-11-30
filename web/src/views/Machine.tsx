@@ -6,6 +6,7 @@ import { system, when } from "../format";
 import { machineRoute } from "../router";
 import { HistoryTable } from "./HistoryTable";
 import { MachineInstall } from "./MachineInstall";
+import { MachineWipe } from "./MachineWipe";
 import { MachineInterface } from "./MachineInterface";
 import { NetworkChanges } from "./MachineNetwork";
 
@@ -207,6 +208,15 @@ export function Machine() {
           mi={m.managementInterface}
           inspection={m.inspection}
           stick={m.waitingStick}
+        />
+      )}
+      {(m.managementInterface ?? m.inspection ?? m.waitingStick) && (
+        <MachineWipe
+          machine={id}
+          mi={m.managementInterface}
+          stick={m.waitingStick}
+          wipedAt={m.wipedAt}
+          wipedBy={m.wipedBy}
         />
       )}
 

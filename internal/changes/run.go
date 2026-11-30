@@ -156,6 +156,7 @@ func (r *Execution) Execute(ctx context.Context) (Report, error) {
 	defer func() {
 		_, _ = e.db.Exec(context.WithoutCancel(ctx),
 			"DELETE FROM engine.locks WHERE change_id = $1 AND attempt = $2", changeID, attempt)
+		_, _ = e.db.Exec(context.WithoutCancel(ctx), "DELETE FROM engine.step_progress WHERE change_id = $1", changeID)
 		e.notify(changeID)
 	}()
 
@@ -163,6 +164,15 @@ func (r *Execution) Execute(ctx context.Context) (Report, error) {
 	ctx = context.WithValue(ctx, changeKey{}, changeID)
 	for i := r.from - 1; i < len(r.steps); i++ {
 		position := i + 1
+		ctx := context.WithValue(ctx, progressKey{}, func(note string) {
+			_, _ = e.db.Exec(context.WithoutCancel(ctx), `
+				INSERT INTO engine.step_progress (change_id, position, note, noted_at) VALUES ($1, $2, $3, now())
+				ON CONFLICT (change_id, position) DO UPDATE SET note = EXCLUDED.note, noted_at = EXCLUDED.noted_at`,
+				changeID, position, note)
+			e.notify(changeID)
+		})
+		var outcome string
+		ctx = context.WithValue(ctx, outcomeKey{}, func(note string) { outcome = note })
 		if ctx.Err() != nil {
 			// Lanvoy is stopping between steps: the next one never starts.
 			if err := e.record(ctx, changeID, attempt, position, "interrupted", "Lanvoy stopped before the step started"); err != nil {
@@ -182,6 +192,8 @@ func (r *Execution) Execute(ctx context.Context) (Report, error) {
 			event, reason = "failed", stepErr.Error()
 		case alreadyDone:
 			event = "already_done"
+		default:
+			reason = outcome
 		}
 		if err := e.record(ctx, changeID, attempt, position, event, reason); err != nil {
 			return Report{}, err
@@ -308,4 +320,26 @@ type changeKey struct{}
 func ChangeID(ctx context.Context) (int64, bool) {
 	id, ok := ctx.Value(changeKey{}).(int64)
 	return id, ok
+}
+
+type outcomeKey struct{}
+
+// Outcome has the step that runs with ctx say what it did, which the
+// change's report keeps beside its success, as a wipe names the method used
+// for each disk. Outside a running step it does nothing.
+func Outcome(ctx context.Context, note string) {
+	if say, ok := ctx.Value(outcomeKey{}).(func(string)); ok {
+		say(note)
+	}
+}
+
+type progressKey struct{}
+
+// Progress has the step that runs with ctx say where it stands, as a long
+// step does; the change's report shows the last note until the step ends.
+// Outside a running step it does nothing.
+func Progress(ctx context.Context, note string) {
+	if say, ok := ctx.Value(progressKey{}).(func(string)); ok {
+		say(note)
+	}
 }

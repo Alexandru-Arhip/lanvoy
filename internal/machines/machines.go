@@ -123,6 +123,8 @@ type Service struct {
 	// set. stickLifetime bounds a stick, which tests shorten.
 	sticks        *stickServing
 	stickLifetime time.Duration
+	// wipePoll is how often a wipe reads where it stands; tests shorten it.
+	wipePoll time.Duration
 	// stickReaches holds the sticks Lanvoy is reaching, one reach each.
 	stickReaches sync.Map
 }
@@ -155,9 +157,9 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 		powerTimeout: powerTimeout, powerPoll: 5 * time.Second,
 		bootImage: boot.ImagePath, bootTimeout: bootImageTimeout,
 		installTimeout: installTimeout, installPoll: installPoll, writeInstaller: install.Write,
-		stickLifetime: StickLifetime,
-		releases:      catalog.Releases,
-		netTimer:      RevertAfter, netSettle: 5 * time.Second, netMargin: 10 * time.Second,
+		stickLifetime: StickLifetime, wipePoll: wipePoll,
+		releases: catalog.Releases,
+		netTimer: RevertAfter, netSettle: 5 * time.Second, netMargin: 10 * time.Second,
 		netGrace: time.Minute, netPoll: 3 * time.Second, netTry: 15 * time.Second,
 	}
 }
@@ -184,6 +186,7 @@ func (s *Service) Kinds() map[string]changes.Kind {
 
 		InspectKind:  s.inspectAction,
 		InstallKind:  s.installAction,
+		WipeKind:     s.wipeAction,
 		PowerOnKind:  s.powerOnAction,
 		ShutDownKind: s.shutDownAction,
 		ForceOffKind: s.forceOffAction,
@@ -311,6 +314,10 @@ type Machine struct {
 	// WaitingStick is the USB stick whose boot image waits on it, for an
 	// installation; nil without one.
 	WaitingStick *Stick
+	// WipedAt is when its disks were last wiped, by the change WipedBy;
+	// zero for a machine never wiped.
+	WipedAt time.Time
+	WipedBy int64
 
 	Reachable   bool
 	MissedReads int
@@ -363,17 +370,17 @@ func (s *Service) machineAt(ctx context.Context, address string) (Machine, error
 func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Machine, error) {
 	var m Machine
 	var local []string
-	var readAt, startedAt *time.Time
+	var readAt, startedAt, wipedAt *time.Time
 	err := s.db.QueryRow(ctx, `
 		SELECT id, system_uuid::text, serial_number, address, state, connected_at, read_at,
 		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, updates, network,
-		       reachable, missed_reads, read_error, approval_for_every_change,
+		       reachable, missed_reads, read_error, approval_for_every_change, wiped_at, coalesce(wiped_by, 0),
 		       ARRAY(SELECT username FROM live.local_users u WHERE u.machine_id = live.machines.id),
 		       EXISTS (SELECT FROM live.machine_access a WHERE a.machine_id = live.machines.id)
 		FROM live.machines WHERE `+where, arg).Scan(
 		&m.ID, &m.SystemUUID, &m.SerialNumber, &m.Address, &m.State, &m.ConnectedAt, &readAt,
 		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &startedAt, &m.TimeZone, &m.BootID, &m.Products, &m.Users, &m.Settings, &m.Packages, &m.Updates, &m.Network,
-		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange, &local, &m.OSReached)
+		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange, &wipedAt, &m.WipedBy, &local, &m.OSReached)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Machine{}, ErrNoMachine
 	}
@@ -385,6 +392,9 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 	}
 	if startedAt != nil {
 		m.StartedAt = *startedAt
+	}
+	if wipedAt != nil {
+		m.WipedAt = *wipedAt
 	}
 	for i := range m.Users {
 		m.Users[i].Local = slices.Contains(local, m.Users[i].Name)

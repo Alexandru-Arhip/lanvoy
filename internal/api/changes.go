@@ -115,6 +115,9 @@ func (s *Server) report(ctx context.Context, r changes.Report) (Report, error) {
 			Position: p.Position, Name: p.Name, Stops: p.Stops, Destroys: p.Destroys, Undoable: p.Undoable, Reverts: p.Reverts,
 			Result: StepReportResult(step.Result), Reason: step.Reason,
 		}
+		if step.Progress != "" {
+			out.Steps[i].Progress = &step.Progress
+		}
 	}
 	return out, nil
 }

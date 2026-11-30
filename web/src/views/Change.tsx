@@ -141,6 +141,11 @@ export function Change() {
               <td>
                 {s.result}
                 {s.reason && `: ${s.reason}`}
+                {s.progress && (
+                  <span data-testid={`progress-${String(s.position)}`}>
+                    : {s.progress}
+                  </span>
+                )}
               </td>
             </tr>
           ))}
