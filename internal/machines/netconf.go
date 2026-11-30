@@ -122,8 +122,10 @@ type Addresses interface {
 	// Give assigns address to the machine's interface, probed, unless it is
 	// so already.
 	Give(ctx context.Context, person int64, address netip.Addr, machine int64, iface string) error
-	// TakeBack removes the machine's assignment of address, if any.
+	// TakeBack removes the machine's assignment of address, if any;
+	// TakeBackAll removes every one of the machine's.
 	TakeBack(ctx context.Context, person int64, address netip.Addr, machine int64) error
+	TakeBackAll(ctx context.Context, person, machine int64) error
 	// Follow moves the machine's assignments from one interface to another.
 	Follow(ctx context.Context, person, machine int64, from, to string) error
 	// SubnetFor returns what the plan holds of a subnet.

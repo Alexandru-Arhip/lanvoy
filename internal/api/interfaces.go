@@ -67,6 +67,13 @@ func optionalTime(t time.Time) *time.Time {
 	return &t
 }
 
+func optionalID(id int64) *int64 {
+	if id == 0 {
+		return nil
+	}
+	return &id
+}
+
 func managementInterface(i *machines.ManagementInterface) *ManagementInterface {
 	if i == nil {
 		return nil

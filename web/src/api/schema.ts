@@ -766,6 +766,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/wipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview wiping every disk of a machine through Lanvoy's boot image
+         * @description Over Redfish, the boot image takes the next free address of the
+         *     chosen subnet, which the plan offers; on a machine without virtual
+         *     media, where a USB stick waits, the wipe goes through the stick.
+         *     Each disk is erased with the strongest method it supports, and
+         *     checked; the machine is switched off, and Lanvoy forgets its
+         *     operating system. It always needs approval.
+         */
+        post: operations["previewWipe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sticks": {
         parameters: {
             query?: never;
@@ -2236,6 +2263,16 @@ export interface components {
             managementInterface?: components["schemas"]["ManagementInterface"];
             inspection?: components["schemas"]["Inspection"];
             waitingStick?: components["schemas"]["Stick"];
+            /**
+             * Format: date-time
+             * @description When its disks were last wiped; absent for a machine never wiped.
+             */
+            wipedAt?: string;
+            /**
+             * Format: int64
+             * @description The change that last wiped it.
+             */
+            wipedBy?: number;
             hostName: string;
             distribution: string;
             version: string;
@@ -2330,6 +2367,13 @@ export interface components {
             /**
              * Format: int64
              * @description The plan's subnet whose next free address the boot image takes.
+             */
+            subnet: number;
+        };
+        WipeRequest: {
+            /**
+             * Format: int64
+             * @description The plan's subnet whose next free address the boot image takes; a USB stick waiting on the machine brings its own.
              */
             subnet: number;
         };
@@ -2635,6 +2679,8 @@ export interface components {
             /** @enum {string} */
             result: "not run" | "running" | "already done" | "succeeded" | "failed" | "interrupted";
             reason: string;
+            /** @description What a running step last said of where it stands, such as a wipe's progress per disk. */
+            progress?: string;
         };
         Report: {
             /** Format: int64 */
@@ -3590,6 +3636,28 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RestartRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewWipe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WipeRequest"];
             };
         };
         responses: {

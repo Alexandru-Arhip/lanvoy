@@ -52,6 +52,8 @@ type stickDialer struct {
 	// linger is how many connections the image still takes once it has
 	// restarted into the installer, as it shuts down.
 	linger int
+	// open, where set, gives the session the image opens.
+	open func(hostKey ssh.PublicKey) sshconn.Machine
 
 	mu        sync.Mutex
 	settings  map[string]string // What the stick carries; nil until it starts.
@@ -120,6 +122,9 @@ func (d *stickDialer) Dial(ctx context.Context, address, username string, auth s
 	key, err := ssh.ParsePrivateKey(auth.PrivateKey)
 	if username != "root" || err != nil || !bytes.Equal(key.PublicKey().Marshal(), authorized.Marshal()) {
 		return nil, sshconn.ErrAuthFailed
+	}
+	if d.open != nil {
+		return d.open(signer.PublicKey()), nil
 	}
 	return &stickSession{d: d, hostKey: signer.PublicKey()}, nil
 }
@@ -414,12 +419,12 @@ func TestAMachineWithoutVirtualMediaGetsDebianFromAUSBStick(t *testing.T) {
 		t.Errorf("sticks still wait: %+v", waiting)
 	}
 	refusal, err := f.machines.Announce(t.Context(), settings["token"])
-	if err != nil || !strings.Contains(refusal, "served an installation already") {
+	if err != nil || !strings.Contains(refusal, "was used already") {
 		t.Errorf("the stick, started again, gets %q, %v", refusal, err)
 	}
 	events := f.stickEvents(t, k.ID)
 	if len(events) != 5 || events[2] != "started on "+m.HostName || !strings.HasPrefix(events[3], "used by the installation of Debian 13 as web-1") ||
-		!strings.HasPrefix(events[4], "refused at 127.0.0.41: this USB stick served an installation already") {
+		!strings.HasPrefix(events[4], "refused at 127.0.0.41: this USB stick was used already") {
 		t.Errorf("the history: %q", events)
 	}
 	if n := f.count(t, "SELECT count(*) FROM history.entries WHERE kind = 'USB stick' AND person_id = $1", f.grace); n != 5 {
@@ -550,7 +555,7 @@ func TestAnInstallationFromAStickThatDoesNotFinishFailsAndUsesTheStickUp(t *test
 	if !strings.Contains(fmt.Sprint(f.machines.addresses.(*fakeAddresses).entries()), "take back 127.0.0.41") {
 		t.Errorf("the plan: %v", f.machines.addresses.(*fakeAddresses).entries())
 	}
-	if refusal, _ := f.machines.Announce(t.Context(), settings["token"]); !strings.Contains(refusal, "served an installation already") {
+	if refusal, _ := f.machines.Announce(t.Context(), settings["token"]); !strings.Contains(refusal, "was used already") {
 		t.Errorf("the stick, started again, gets %q", refusal)
 	}
 	if _, err := f.machines.Stick(t.Context(), k.ID); err != nil {

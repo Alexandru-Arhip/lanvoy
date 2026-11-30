@@ -166,6 +166,55 @@ func TestAChangeCutOffByStoppingLanvoyIsInterrupted(t *testing.T) {
 	}
 }
 
+func TestARunningStepSaysWhereItStandsUntilItEnds(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.world.set("b", behavior{blocks: true, says: "nvme0n1: 40%"})
+	p := f.preview(t, machine1, "a", "b")
+	ctx, stop := context.WithCancel(t.Context())
+	finished := make(chan Report, 1)
+	go func() {
+		report, _ := f.engine.Start(ctx, p.ChangeID, f.grace)
+		finished <- report
+	}()
+	for name := range f.world.acting {
+		if name == "b" {
+			break
+		}
+	}
+	running, err := f.engine.Report(t.Context(), p.ChangeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running.Steps[1].Progress != "nvme0n1: 40%" || running.Steps[0].Progress != "" {
+		t.Errorf("while b runs, the steps say %q and %q", running.Steps[0].Progress, running.Steps[1].Progress)
+	}
+	stop()
+	if report := <-finished; report.Steps[1].Progress != "" {
+		t.Errorf("once the run ended, b still says %q", report.Steps[1].Progress)
+	}
+	Progress(t.Context(), "outside any step") // Does nothing.
+}
+
+func TestAStepThatSucceedsKeepsWhatItDidInTheReport(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.world.set("wipe", behavior{did: "nvme0n1: sanitize, crypto erase"})
+	f.world.set("fail", behavior{did: "not kept", doErr: errors.New("the disk failed")})
+	p := f.preview(t, machine1, "wipe", "fail")
+	report, err := f.engine.Start(t.Context(), p.ChangeID, f.grace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := report.Steps[0]; s.Result != Done || s.Reason != "nvme0n1: sanitize, crypto erase" {
+		t.Errorf("the step that succeeded: %s, %q", s.Result, s.Reason)
+	}
+	if s := report.Steps[1]; s.Result != StepFailed || s.Reason != "the disk failed" {
+		t.Errorf("the step that failed: %s, %q", s.Result, s.Reason)
+	}
+	Outcome(t.Context(), "outside any step") // Does nothing.
+}
+
 func TestAChangeCutOffByACrashIsInterrupted(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

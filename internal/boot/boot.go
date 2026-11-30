@@ -239,18 +239,28 @@ var RetryEvery = 3 * time.Second
 // signed in as root with Lanvoy's key, then reads what it tells, until ctx
 // ends.
 func Reach(ctx context.Context, d sshconn.Dialer, address string, hostKey ssh.PublicKey, key []byte) (Report, error) {
+	m, err := Dial(ctx, d, address, hostKey, key)
+	if err != nil {
+		return Report{}, err
+	}
+	defer func() { _ = m.Close() }()
+	return Read(ctx, m)
+}
+
+// Dial waits until the image answers at address over SSH, showing hostKey,
+// and signs in as root with Lanvoy's key, until ctx ends.
+func Dial(ctx context.Context, d sshconn.Dialer, address string, hostKey ssh.PublicKey, key []byte) (sshconn.Machine, error) {
 	for {
 		m, err := d.Dial(ctx, address, "root", sshconn.Auth{PrivateKey: key}, hostKey)
 		if err == nil {
-			defer func() { _ = m.Close() }()
-			return Read(ctx, m)
+			return m, nil
 		}
 		if errors.Is(err, sshconn.ErrHostKeyChanged) {
-			return Report{}, fmt.Errorf("another system answers at %s, with a host key other than the one Lanvoy made for its boot image", address)
+			return nil, fmt.Errorf("another system answers at %s, with a host key other than the one Lanvoy made for its boot image", address)
 		}
 		select {
 		case <-ctx.Done():
-			return Report{}, fmt.Errorf("the boot image did not answer at %s: %w", address, err)
+			return nil, fmt.Errorf("the boot image did not answer at %s: %w", address, err)
 		case <-time.After(RetryEvery):
 		}
 	}

@@ -338,6 +338,18 @@ func (a *fakeAddresses) Follow(_ context.Context, _, machine int64, from, to str
 	return nil
 }
 
+func (a *fakeAddresses) TakeBackAll(_ context.Context, _, machine int64) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for address, owner := range a.assigned {
+		if strings.HasPrefix(owner, fmt.Sprintf("%d/", machine)) {
+			delete(a.assigned, address)
+			a.log = append(a.log, "take back "+address.String())
+		}
+	}
+	return nil
+}
+
 func (a *fakeAddresses) Hold(_ context.Context, _ int64, address netip.Addr, holder, _ string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

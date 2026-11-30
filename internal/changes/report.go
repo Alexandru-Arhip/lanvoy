@@ -70,6 +70,8 @@ type StepReport struct {
 	PlannedStep
 	Result Result
 	Reason string
+	// Progress is what a running step last said of where it stands.
+	Progress string
 }
 
 // Report returns the account of a change.
@@ -170,6 +172,20 @@ func (e *Engine) load(ctx context.Context, db querier, changeID int64) (storedCh
 	_, err = pgx.ForEachRow(rows, []any{&position, &event, &reason}, func() error {
 		step := &c.report.Steps[position-1]
 		step.Result, step.Reason = results[event], reason
+		return nil
+	})
+	if err != nil {
+		return storedChange{}, fmt.Errorf("read the progress of change %d: %w", changeID, err)
+	}
+	rows, err = db.Query(ctx, "SELECT position, note FROM engine.step_progress WHERE change_id = $1", changeID)
+	if err != nil {
+		return storedChange{}, fmt.Errorf("read the progress of change %d: %w", changeID, err)
+	}
+	var note string
+	_, err = pgx.ForEachRow(rows, []any{&position, &note}, func() error {
+		if step := &c.report.Steps[position-1]; step.Result == InProgress {
+			step.Progress = note
+		}
 		return nil
 	})
 	if err != nil {

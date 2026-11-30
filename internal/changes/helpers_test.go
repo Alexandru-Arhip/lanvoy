@@ -27,7 +27,9 @@ type behavior struct {
 	alreadyDone  bool
 	doErr        error
 	checkErr     error
-	blocks       bool // Do waits until Lanvoy stops.
+	blocks       bool   // Do waits until Lanvoy stops.
+	says         string // Do says this of its progress first.
+	did          string // Do says this of what it did.
 	panics       bool
 	stops        []string
 	destroys     []string
@@ -141,6 +143,12 @@ func (s *fakeStep) Do(ctx context.Context) error {
 	b := s.world.behavior(s.name)
 	if b.panics {
 		panic("the fake step broke")
+	}
+	if b.says != "" {
+		Progress(ctx, b.says)
+	}
+	if b.did != "" {
+		Outcome(ctx, b.did)
 	}
 	s.world.mu.Lock()
 	s.world.log = append(s.world.log, s.name)

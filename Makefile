@@ -155,9 +155,9 @@ lab-e2e: db-up build $(BOOT_IMAGE) ## Walk the done condition in a browser on th
 lab-boot: $(BOOT_IMAGE) ## Start the boot image on lab-metal from a USB stick, with Secure Boot, and as virtual media; run make lab-up first
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab' -count=1 -timeout 15m -v -run '^TestLabBoot' ./internal/boot/
 
-lab-install: $(BOOT_IMAGE) ## Install each system of the catalog on lab-metal over Redfish, and Debian from a USB stick; run make lab-up first
+lab-install: $(BOOT_IMAGE) ## Install each system of the catalog on lab-metal over Redfish, and Debian from a USB stick, then wipe it; run make lab-up first
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 180m -v \
-		-run '^TestLab(LabMetalGetsEachSystem|AnInstallationThatDoesNotFinish|LabMetalGetsDebianFromAUSBStick)' ./internal/machines/
+		-run '^TestLab(LabMetalGetsEachSystem|AnInstallationThatDoesNotFinish|LabMetalGetsDebianFromAUSBStick|LabMetalIsWipedOverRedfish)' ./internal/machines/
 
 lab-image: image ## Boot the image in the lab, set it up through its serial console, and check it
 	@# A run that failed leaves its machine, to look at; the next starts anew.

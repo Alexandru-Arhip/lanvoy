@@ -336,7 +336,7 @@ func (s *Service) Announce(ctx context.Context, token string) (refusal string, e
 	}
 	switch {
 	case !k.UsedAt.IsZero():
-		refusal = "this USB stick served an installation already, on " + when(k.UsedAt) + "; download another from Lanvoy"
+		refusal = "this USB stick was used already, on " + when(k.UsedAt) + "; download another from Lanvoy"
 	case !k.Waiting(s.now()):
 		refusal = "this USB stick expired on " + when(k.ExpiresAt) + "; download another from Lanvoy"
 	}

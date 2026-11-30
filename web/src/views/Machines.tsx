@@ -48,7 +48,10 @@ export function Machines() {
                 </td>
                 <td>{m.address}</td>
                 <td>{system(m)}</td>
-                <td>{m.state}</td>
+                <td>
+                  {m.state}
+                  {m.wipedAt ? ", wiped" : ""}
+                </td>
                 <td>{answers(m)}</td>
                 <td>
                   {m.managementInterface

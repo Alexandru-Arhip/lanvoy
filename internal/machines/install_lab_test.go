@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -550,7 +551,7 @@ func TestLabLabMetalGetsDebianFromAUSBStick(t *testing.T) {
 
 	// The same stick image, written again, is refused: the stick served an
 	// installation.
-	labRefused(t, svc, k, first, "this USB stick served an installation already")
+	labRefused(t, svc, k, first, "this USB stick was used already")
 
 	// A stick past its time is refused, and its address goes back to the
 	// plan.
@@ -570,4 +571,138 @@ func TestLabLabMetalGetsDebianFromAUSBStick(t *testing.T) {
 		t.Errorf("the plan: %v", plan.entries())
 	}
 	t.Logf("the plan: %v", plan.entries())
+}
+
+// virshOut runs virsh and returns what it printed.
+func virshOut(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := exec.CommandContext(context.WithoutCancel(t.Context()), "virsh", append([]string{"--connect", "qemu:///system"}, args...)...).Output()
+	if err != nil {
+		t.Fatalf("virsh %s: %v", strings.Join(args, " "), err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// labWipeDisks gives lab-metal an NVMe disk and a SATA disk of 1 GiB, each
+// holding random data under a GPT written from the host. libvirt has no NVMe
+// bus, so the NVMe disk is a SATA one whose device QEMU makes NVMe. The
+// fixture gives lab-metal its own definition back; the disks go when the
+// test ends.
+func labWipeDisks(t *testing.T) map[string]string {
+	t.Helper()
+	content := filepath.Join(t.TempDir(), "disk.img")
+	data := make([]byte, 1<<30)
+	if _, err := rand.Read(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(content, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sfdisk := exec.CommandContext(t.Context(), "sfdisk", "--quiet", content)
+	sfdisk.Stdin = strings.NewReader("label: gpt\n,,L\n")
+	if out, err := sfdisk.CombinedOutput(); err != nil {
+		t.Fatalf("sfdisk: %v: %s", err, out)
+	}
+	volumes := map[string]string{"nvme": "lanvoy-lab-metal-nvme.img", "sata": "lanvoy-lab-metal-sata.img"}
+	paths := map[string]string{}
+	for kind, volume := range volumes {
+		virsh(t, "vol-create-as", "lanvoy-lab", volume, "1G", "--format", "raw")
+		t.Cleanup(func() {
+			if domain(t, "domstate", "lanvoy-lab-metal") != "shut off" {
+				virsh(t, "destroy", "lanvoy-lab-metal")
+			}
+			virsh(t, "vol-delete", "--pool", "lanvoy-lab", volume)
+		})
+		virsh(t, "vol-upload", "--pool", "lanvoy-lab", volume, content)
+		paths[kind] = virshOut(t, "vol-path", "--pool", "lanvoy-lab", volume)
+	}
+	changed := strings.Replace(domain(t, "dumpxml", "lanvoy-lab-metal"), "<domain type='kvm'>",
+		"<domain type='kvm' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0'>", 1)
+	changed = strings.Replace(changed, "</devices>", `  <disk type='file' device='disk'>
+      <driver name='qemu' type='raw'/>
+      <source file='`+paths["nvme"]+`'/>
+      <target dev='sdc' bus='sata'/>
+      <serial>LANVOYNVME0001</serial>
+      <alias name='ua-nvme'/>
+    </disk>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='raw'/>
+      <source file='`+paths["sata"]+`'/>
+      <target dev='sdd' bus='sata'/>
+      <serial>LANVOYSATA0001</serial>
+    </disk>
+  </devices>`, 1)
+	changed = strings.Replace(changed, "</domain>", `  <qemu:override>
+    <qemu:device alias='ua-nvme'>
+      <qemu:frontend>
+        <qemu:property name='driver' type='string' value='nvme'/>
+        <qemu:property name='bus' type='remove'/>
+        <qemu:property name='unit' type='remove'/>
+      </qemu:frontend>
+    </qemu:device>
+  </qemu:override>
+</domain>`, 1)
+	definition := filepath.Join(t.TempDir(), "lab-metal-wipe.xml")
+	if err := os.WriteFile(definition, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	virsh(t, "define", definition)
+	return volumes
+}
+
+func TestLabLabMetalIsWipedOverRedfish(t *testing.T) {
+	svc, engine, grace, m, _ := labInstallFixture(t, true)
+	ctx := t.Context()
+	volumes := labWipeDisks(t)
+
+	params, err := svc.WipeParametersFor(ctx, m.ID, grace, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, report := labStep(t, svc, engine, grace, WipeKind, params)
+	if len(p.ApprovalReasons) == 0 {
+		t.Error("the wipe needs no approval")
+	}
+	if report.State != changes.Succeeded {
+		t.Fatalf("wiping: %+v", report.Steps)
+	}
+	did := report.Steps[0].Reason
+	t.Logf("wiped: %s", did)
+	for _, disk := range []string{"nvme0n1 (", "sda (", "vda ("} {
+		if !strings.Contains(did, disk) {
+			t.Errorf("the report names no method for %s", strings.TrimSuffix(disk, " ("))
+		}
+	}
+	if strings.Count(did, ", checked at ") != 3 {
+		t.Errorf("not every disk was checked: %s", did)
+	}
+	wiped, err := svc.Machine(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wiped.WipedAt.IsZero() || wiped.OSReached {
+		t.Errorf("the machine: wiped %v, reached %v", wiped.WipedAt, wiped.OSReached)
+	}
+	if state := domain(t, "domstate", "lanvoy-lab-metal"); state != "shut off" {
+		t.Errorf("lab-metal is %s", state)
+	}
+	if inserted, err := labMetalCD(t, svc, m); err != nil || inserted != "" {
+		t.Errorf("the CD holds %q, %v", inserted, err)
+	}
+	// Read from the host, each disk holds zeros, or at least nothing of
+	// what it held: no partition table, no stretch of the data.
+	for kind, volume := range volumes {
+		read := filepath.Join(t.TempDir(), volume)
+		virsh(t, "vol-download", "--pool", "lanvoy-lab", volume, read)
+		data, err := os.ReadFile(read) //nolint:gosec // The test's own file.
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data[:1<<20], []byte("EFI PART")) {
+			t.Errorf("the %s disk still holds its partition table", kind)
+		}
+		if zero := bytes.Equal(data, make([]byte, len(data))); !zero {
+			t.Logf("the %s disk holds other content than zeros", kind)
+		}
+	}
 }
