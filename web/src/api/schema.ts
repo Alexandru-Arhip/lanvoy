@@ -1137,6 +1137,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/inventory/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The places the admins define
+         * @description Sites, rooms and racks, nested at any depth, in the order of their paths.
+         */
+        get: operations["listPlaces"];
+        put?: never;
+        /**
+         * Add a place
+         * @description Only admins define places; each edit enters the history.
+         */
+        post: operations["addPlace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inventory/places/{place}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                place: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a place that holds no places and no assets
+         * @description Only admins.
+         */
+        delete: operations["removePlace"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a place, move it, or change what it is
+         * @description Only admins. A rack holds no places, and keeps the units its assets take.
+         */
+        patch: operations["editPlace"];
+        trace?: never;
+    };
+    "/inventory/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The assets
+         * @description By name, narrowed by kind, by state, and to a place with the places within it.
+         */
+        get: operations["listAssets"];
+        put?: never;
+        /**
+         * Add an asset
+         * @description Anyone with an active account edits the inventory; each edit enters the history.
+         */
+        post: operations["addAsset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inventory/assets/{asset}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset: number;
+            };
+            cookie?: never;
+        };
+        /** An asset, with its edits */
+        get: operations["getAsset"];
+        /**
+         * Change what an asset holds
+         * @description Each field that changes enters the history.
+         */
+        put: operations["editAsset"];
+        post?: never;
+        /**
+         * Delete an asset entered by mistake
+         * @description The history keeps that it existed. An asset no longer owned is retired instead.
+         */
+        delete: operations["removeAsset"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flags": {
         parameters: {
             query?: never;
@@ -1731,6 +1832,114 @@ export interface components {
             startedAt: string;
             /** @description The recoveries the person is yet to be shown, oldest first. */
             notices: components["schemas"]["Notice"][];
+        };
+        Place: {
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description The place it is in; zero at the top.
+             */
+            parent: number;
+            name: string;
+            rack: boolean;
+            /** @description A rack's height in units; zero for other places. */
+            height: number;
+            /** @description Its name within the places it is in, outermost first, such as "Bucharest / Room 2 / Rack A3". */
+            path: string;
+        };
+        PlaceFields: {
+            /**
+             * Format: int64
+             * @description The place it goes in; zero for the top.
+             */
+            parent: number;
+            name: string;
+            /** @description Whether it is a rack, which holds assets at positions and no places. */
+            rack: boolean;
+            /** @description A rack's height in units, from 1 to 100; 42 when zero or left out. */
+            height?: number;
+        };
+        /** @enum {string} */
+        AssetKind: "server" | "switch" | "disk" | "laptop" | "other";
+        /** @enum {string} */
+        AssetState: "in use" | "spare" | "in repair" | "retired";
+        /** @description An asset needs a name and a kind; every other field is optional, empty or zero for none, and its state is in use when left out. */
+        AssetFields: {
+            /** @description The company's own label; unique among assets when given. */
+            tag?: string;
+            name: string;
+            kind: components["schemas"]["AssetKind"];
+            maker?: string;
+            model?: string;
+            /** @description Unique among assets when given, ignoring case. */
+            serialNumber?: string;
+            state?: components["schemas"]["AssetState"];
+            /** Format: int64 */
+            place?: number;
+            /** @description In a rack, the lowest unit it takes. */
+            rackUnit?: number;
+            /** @description In a rack, how many units it takes. */
+            rackUnits?: number;
+            /** @description A person or a team. */
+            owner?: string;
+            supplier?: string;
+            /** @description A date, such as 2026-03-31. */
+            purchasedOn?: string;
+            /** @description An amount, such as 1299.50, in currency. */
+            price?: string;
+            /** @description A three-letter code, such as EUR. */
+            currency?: string;
+            orderReference?: string;
+            /** @description A date, such as 2029-03-31. */
+            warrantyEnds?: string;
+            warrantyProvider?: string;
+            notes?: string;
+        };
+        /** @description An asset, as AssetFields describes, with what the inventory adds. */
+        Asset: {
+            /** Format: int64 */
+            id: number;
+            tag: string;
+            name: string;
+            kind: components["schemas"]["AssetKind"];
+            maker: string;
+            model: string;
+            serialNumber: string;
+            state: components["schemas"]["AssetState"];
+            /** Format: int64 */
+            place: number;
+            /** @description Its place's path; empty for none. */
+            placePath: string;
+            rackUnit: number;
+            rackUnits: number;
+            owner: string;
+            supplier: string;
+            purchasedOn: string;
+            price: string;
+            currency: string;
+            orderReference: string;
+            warrantyEnds: string;
+            warrantyProvider: string;
+            notes: string;
+            /**
+             * @description Whether its warranty is flagged; empty when it is not.
+             * @enum {string}
+             */
+            warranty: "" | "ends soon" | "ended";
+        };
+        AssetPage: {
+            asset: components["schemas"]["Asset"];
+            /** @description Its edits, newest first. */
+            edits: components["schemas"]["InventoryEdit"][];
+        };
+        InventoryEdit: {
+            /** Format: date-time */
+            at: string;
+            who: string;
+            part: string;
+            before: string;
+            after: string;
         };
         Flag: {
             subject: string;
@@ -2699,7 +2908,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "plan edit" | "USB stick";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "plan edit" | "USB stick" | "inventory edit";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -2715,7 +2924,7 @@ export interface components {
         /** @description Something changed; fetch it again. */
         Event: {
             /** @enum {string} */
-            kind: "machine" | "change" | "backup" | "flag" | "update" | "plan" | "catalog";
+            kind: "machine" | "change" | "backup" | "flag" | "update" | "plan" | "catalog" | "inventory";
             /** Format: int64 */
             id: number;
         };
@@ -4164,6 +4373,234 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    listPlaces: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The places. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Place"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    addPlace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceFields"];
+            };
+        };
+        responses: {
+            /** @description Entered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entered"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    removePlace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                place: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    editPlace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                place: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceFields"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    listAssets: {
+        parameters: {
+            query?: {
+                kind?: components["schemas"]["AssetKind"];
+                state?: components["schemas"]["AssetState"];
+                place?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The assets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Asset"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    addAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetFields"];
+            };
+        };
+        responses: {
+            /** @description Entered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entered"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The asset. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    editAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetFields"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    removeAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     listFlags: {

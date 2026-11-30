@@ -27,6 +27,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/media"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
@@ -106,6 +107,9 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	images := catalog.New(pool, imagesDirectory(getenv))
 	images.UseFlags(fl)
 	images.OnChange(func() { broker.Publish(events.Event{Kind: events.Catalog}) })
+	assets := inventory.New(pool)
+	assets.UseFlags(fl)
+	assets.OnChange(func() { broker.Publish(events.Event{Kind: events.Inventory}) })
 	backup := backups.New(pool, box, fl, backups.Options{Dump: pgDump(url), Settings: settingsFile, Version: version})
 	backup.OnChange(func() { broker.Publish(events.Event{Kind: events.Backup}) })
 	upd := updates.New(pool, backup, fl, updates.Options{Helper: updateSocket, Marker: updateMarker, Outcomes: updateOutcomes})
@@ -162,7 +166,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	})
 	apiServer := api.New(api.Options{
 		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term, Plan: addresses,
-		Catalog: images, Engine: engine, Events: broker, Background: background,
+		Catalog: images, Inventory: assets, Engine: engine, Events: broker, Background: background,
 	})
 	routes := http.NewServeMux()
 	routes.Handle(api.BasePath+"/", apiServer.Handler())
@@ -184,6 +188,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	wg.Go(func() { addresses.RunScans(background) })
 	wg.Go(func() { addresses.RunDNSChecks(background) })
 	wg.Go(func() { images.Run(background) })
+	wg.Go(func() { assets.Run(background) })
 
 	served := make(chan error, 1)
 	go func() { served <- server.ServeTLS(listener, "", "") }()

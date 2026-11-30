@@ -32,6 +32,8 @@ export function Layout() {
           <Link to="/updates">Updates</Link>
           <Link to="/plan">Address plan</Link>
           <Link to="/catalog">Catalog</Link>
+          <Link to="/inventory">Inventory</Link>
+          <Link to="/places">Places</Link>
           <Link to="/machine-updates">Machine updates</Link>
           <Link to="/packages">Packages</Link>
           <Link to="/settings">Time servers, console and DNS servers</Link>
