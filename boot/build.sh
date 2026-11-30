@@ -69,10 +69,12 @@ depmod -b "$tree" "$kernel"
 firmware=$tree/usr/lib/firmware
 rm -rf "$firmware/"{rtw88,rtw89,rtl_bt,rtlwifi,i915,amdgpu,radeon,nvidia,cnm,ti} "$firmware/intel/"{ipu,vpu,ish}
 # What the build leaves that the image must not carry: host keys, which
-# each use brings; a second copy of the kernel, which the boot partition
-# holds; the sources of udev's hardware database, built already; character
-# set converters, translations, logs and caches.
-rm -rf "${tree:?}/boot" "$tree"/etc/ssh/ssh_host_* "$tree"/var/log/* "$tree"/var/cache/* "$tree/initrd.img" "$tree/initrd.img.old" \
+# each use brings; NVMe's host identity, made at random when nvme-cli
+# installs, which only NVMe over fabrics uses; a second copy of the kernel,
+# which the boot partition holds; the sources of udev's hardware database,
+# built already; character set converters, translations, logs and caches.
+rm -rf "${tree:?}/boot" "$tree"/etc/ssh/ssh_host_* "$tree"/etc/nvme/hostid "$tree"/etc/nvme/hostnqn \
+	"$tree"/var/log/* "$tree"/var/cache/* "$tree/initrd.img" "$tree/initrd.img.old" \
 	"$tree/vmlinuz" "$tree/vmlinuz.old" "$tree/usr/lib/modules/$kernel/vmlinuz" "$tree/usr/lib/udev/hwdb.d" \
 	"$tree/usr/lib/x86_64-linux-gnu/gconv" "$tree/usr/share/locale"
 : >"$tree/etc/machine-id"
