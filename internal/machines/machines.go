@@ -129,6 +129,13 @@ type Service struct {
 	stickReaches sync.Map
 	// assets keeps the asset of every physical machine; nil until set.
 	assets Assets
+
+	// clusterNotified is called whenever the service records something
+	// about a cluster; nil for none.
+	clusterNotified func(clusterID int64)
+	// clusterAddress maps a member's address to where its API answers;
+	// tests point it at a pretend cluster. Nil leaves it as it is.
+	clusterAddress func(address string) string
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it
@@ -171,6 +178,7 @@ func (s *Service) Kinds() map[string]changes.Kind {
 	return map[string]changes.Kind{
 		ConnectKind:          s.connectAction,
 		ConnectInterfaceKind: s.connectInterfaceAction,
+		ConnectClusterKind:   s.connectClusterAction,
 		EmergencyKeysKind:    s.emergencyKeysAction,
 		AdoptKind:            s.adoptAction,
 		TimeZoneKind:         s.timeZoneAction,
@@ -338,6 +346,10 @@ type Machine struct {
 	Answered *AnsweredIdentity
 	// GoneAt is when it left the model; zero while it is in it.
 	GoneAt time.Time
+
+	// Cluster is how it belongs to a cluster, as a member or a guest; nil
+	// for neither.
+	Cluster *ClusterPart
 }
 
 // AnsweredIdentity is an identity a machine answered with through Lanvoy's
@@ -400,7 +412,7 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 	var answeredUUID *string
 	var answeredSerial string
 	err := s.db.QueryRow(ctx, `
-		SELECT id, system_uuid::text, serial_number, address, state, connected_at, read_at,
+		SELECT id, coalesce(system_uuid::text, ''), serial_number, address, state, connected_at, read_at,
 		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, updates, network,
 		       reachable, missed_reads, read_error, approval_for_every_change, wiped_at, coalesce(wiped_by, 0),
 		       ARRAY(SELECT username FROM live.local_users u WHERE u.machine_id = live.machines.id),
@@ -439,6 +451,9 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 		return Machine{}, err
 	}
 	if m.WaitingStick, err = s.waitingStick(ctx, m.ID); err != nil {
+		return Machine{}, err
+	}
+	if m.Cluster, err = s.clusterPart(ctx, m.ID); err != nil {
 		return Machine{}, err
 	}
 	switch {
@@ -509,6 +524,9 @@ func (s *Service) operable(ctx context.Context, id int64, throughOS bool) (Machi
 	if !m.Reachable {
 		return Machine{}, fmt.Errorf("%s has been unreachable since %s; a change on it waits until it answers",
 			m.HostName, m.ReadAt.Format(time.RFC3339))
+	}
+	if err := majorityRefusal(m); err != nil {
+		return Machine{}, err
 	}
 	if throughOS && m.State == Observed {
 		return Machine{}, fmt.Errorf("%s is only observed; adopt it before changing its operating system", m.HostName)

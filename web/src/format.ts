@@ -30,3 +30,26 @@ export function answers(m: Schemas["Machine"]): string {
     ? "through its management interface"
     : "no: its management interface is unreachable";
 }
+
+/** A number of bytes in binary units, as memory and Proxmox VE's disks are given: "4 GiB", "512 MiB". */
+export function binary(bytes: number): string {
+  if (bytes >= 2 ** 30) {
+    const gib = bytes / 2 ** 30;
+    return `${Number.isInteger(gib) ? String(gib) : gib.toFixed(1)} GiB`;
+  }
+  return `${String(Math.round(bytes / 2 ** 20))} MiB`;
+}
+
+/** A guest's kind as people say it. */
+export function guestKind(g: Schemas["Guest"]): string {
+  return g.kind === "lxc" ? "container" : "virtual machine";
+}
+
+/** A guest's addresses, or why they are not known. */
+export function addressesText(g: Schemas["Guest"]): string {
+  const addresses = g.interfaces.flatMap((i) => i.addresses);
+  if (addresses.length > 0) {
+    return addresses.join(", ");
+  }
+  return g.addressesNote ? `not known: ${g.addressesNote}` : "none";
+}

@@ -184,7 +184,7 @@ func (a *installation) Steps(ctx context.Context) ([]changes.Step, error) {
 	// person who asks.
 	var unclaimed bool
 	if err := a.s.db.QueryRow(ctx, `
-		SELECT connected_by IS NULL AND NOT EXISTS (SELECT FROM accounts.scopes WHERE machine_id = $1)
+		SELECT connected_by IS NULL AND NOT EXISTS (SELECT FROM accounts.coverage WHERE machine_id = $1)
 		FROM live.machines WHERE id = $1`, p.m.ID).Scan(&unclaimed); err != nil {
 		return nil, err
 	}

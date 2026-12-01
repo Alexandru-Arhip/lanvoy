@@ -8,6 +8,13 @@ Forms Proxmox VE clusters and runs their virtual machines and LXC containers.
 
 **Later:** high availability, a quorum device for two-member clusters, installing from an ISO inside a virtual machine. Backups belong to the storage and backups feature.
 
+## Connecting a cluster
+
+- An engineer gives the address of one member, and an account for the members Lanvoy does not reach yet: root, or one that may use sudo without a password. Through Lanvoy's own account on that member, or else the account given, Lanvoy reads the cluster, connects each member it does not reach as connecting a machine does, creates its own account on the cluster's API, `lanvoy@pam`, with the Administrator role and an API token, then forgets the account given. A cluster whose members Lanvoy reaches already connects with no account.
+- Lanvoy trusts the members' certificates through the cluster's own certificate authority, which it reads over SSH, and never a certificate on first sight.
+- It needs Proxmox VE 9 with pve-cluster 9.1.13 or later, which gives every cluster its ID.
+- Lanvoy reads the cluster every 30 seconds, since Proxmox VE offers no events, and each guest's state from the member that hosts it, as the cluster's own list lags by up to ten seconds. A guest's state, member, processors, memory or name changed outside Lanvoy, and a guest created or deleted there, are outside changes.
+
 ## Forming a cluster
 
 - Members are installed with Proxmox VE's own automated installer, through the bare metal feature. Lanvoy writes the installer's answers: the name, the address from the plan, its own account and the company's emergency keys.
@@ -72,6 +79,6 @@ A guest is a virtual machine or an LXC container.
 - A member that fails to join stops the change. It stays installed but outside the cluster, and retrying joins it.
 - A migration that fails leaves the guest running where it was.
 - A guest that fails to move during maintenance stops the change. The report lists the guests that moved, and the member is not marked.
-- A cluster without a majority refuses every change, and is flagged.
+- A cluster without a majority refuses every change on its members' and guests' systems, and is flagged. Switching a member's power through its management interface stays possible, since starting members is how a cluster regains its majority, and people's accounts follow access changes at once, so a disabled person is locked out.
 - A guest that does not finish its first boot, or that Lanvoy cannot sign in to, fails the step, with its console's last output in the report.
 

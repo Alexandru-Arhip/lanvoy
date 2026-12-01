@@ -95,7 +95,7 @@ func TestOnlyAnAdminWhoCoversAMachineApprovesAChangeReachingIt(t *testing.T) {
 	_, body = f.do(t, http.MethodGet, "/people", "")
 	people := decode[[]Account](t, body)
 	i := slices.IndexFunc(people, func(a Account) bool { return a.Person == bobID })
-	if i < 0 || len(people[i].Scopes) != 1 || people[i].Scopes[0].HostName != "lab-1" || people[i].Scopes[0].Level != ScopeLevelWhole {
+	if i < 0 || len(people[i].Scopes) != 1 || value(people[i].Scopes[0].HostName) != "lab-1" || people[i].Scopes[0].Level != ScopeLevelWhole {
 		t.Errorf("the people are %s, want Bob with the whole of lab-1", body)
 	}
 	_, body = bob.do(t, http.MethodPost, fmt.Sprintf("/machines/%d/approval", lab1), `{"required": false}`)

@@ -144,10 +144,10 @@ func (s *Service) coveringAccounts(ctx context.Context, machine int64) ([]Machin
 	rows, err := s.db.Query(ctx, `
 		SELECT a.person_id, a.username, p.name,
 		       coalesce((SELECT array_agg(k.line ORDER BY k.added_at, k.fingerprint) FROM accounts.ssh_keys k WHERE k.person_id = a.person_id), '{}')
-		FROM accounts.scopes sc
-		JOIN accounts.accounts a ON a.person_id = sc.person_id
+		FROM accounts.accounts a
 		JOIN accounts.people p ON p.id = a.person_id
-		WHERE sc.machine_id = $1 AND sc.level IN ('whole', 'guests') AND a.disabled_at IS NULL
+		WHERE EXISTS (SELECT FROM accounts.coverage v WHERE v.person_id = a.person_id AND v.machine_id = $1 AND v.level IN ('whole', 'guests'))
+		  AND a.disabled_at IS NULL
 		ORDER BY a.username`, machine)
 	if err != nil {
 		return nil, err

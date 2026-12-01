@@ -180,6 +180,7 @@ type identityMatch string
 const (
 	byUUID   identityMatch = "system UUID"
 	bySerial identityMatch = "serial number"
+	byMAC    identityMatch = "MAC address"
 )
 
 // matchMachine finds the machine with a hardware identity: by its system

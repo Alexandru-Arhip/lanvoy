@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
+	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 )
 
 // Observation, as design/architecture.md sets it.
@@ -78,6 +80,7 @@ func (s *Service) ObserveOnce(ctx context.Context) error {
 	}{
 		{"SELECT machine_id FROM live.machine_access ORDER BY machine_id", s.observe, "machine"},
 		{"SELECT machine_id FROM live.machine_interfaces ORDER BY machine_id", s.observeInterface, "management interface of machine"},
+		{"SELECT id FROM live.clusters ORDER BY id", s.observeCluster, "cluster"},
 	} {
 		rows, err := s.db.Query(ctx, reads.query)
 		if err != nil {
@@ -285,10 +288,31 @@ func (s *Service) readMachine(ctx context.Context, m Machine) (Facts, error) {
 	if err != nil {
 		return Facts{}, err
 	}
+	if m.Cluster != nil && m.Cluster.Guest != nil && m.Cluster.Guest.Kind == proxmox.Container {
+		// A container has no system UUID; its cluster's MAC address tells it.
+		if !Container(facts.Virtualization) || !slices.ContainsFunc(m.Cluster.Guest.MACs(), func(mac string) bool { return hasMAC(facts, mac) }) {
+			return Facts{}, fmt.Errorf("the machine at %s is no longer the container %s: none of its MAC addresses is the one its cluster gave it",
+				m.Address, m.Cluster.Guest.Name)
+		}
+		return facts, nil
+	}
 	if facts.SystemUUID != m.SystemUUID {
 		return Facts{}, &identityError{what: "machine", address: m.Address, uuid: facts.SystemUUID, serial: facts.SerialNumber}
 	}
 	return facts, nil
+}
+
+// hasMAC reports whether a machine's read found a card with mac.
+func hasMAC(facts Facts, mac string) bool {
+	if facts.Network == nil {
+		return false
+	}
+	for _, i := range facts.Network.Interfaces {
+		if strings.EqualFold(i.MAC, mac) {
+			return true
+		}
+	}
+	return false
 }
 
 func recordReachability(ctx context.Context, tx pgx.Tx, machineID int64, event, reason string) error {

@@ -161,6 +161,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The clusters */
+        get: operations["listClusters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview connecting a Proxmox VE cluster
+         * @description An access change, which an admin approves. Lanvoy reads the cluster
+         *     through one member: with its own account where it reaches that
+         *     member, or else with the kept credentials, with which it also
+         *     connects each member it does not reach yet, as connecting a machine
+         *     does. It then creates its own account on the cluster's API,
+         *     lanvoy@pam, with the Administrator role and an API token, trusts the
+         *     members' certificates through the cluster's own certificate
+         *     authority, and gives the person who asks the whole scope on the
+         *     cluster. It needs Proxmox VE 9 with pve-cluster 9.1.13 or later,
+         *     which gives the cluster its ID.
+         */
+        post: operations["previewConnectCluster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        /** One cluster */
+        get: operations["getCluster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}": {
         parameters: {
             query?: never;
@@ -1525,8 +1590,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Preview giving a person a scope on a machine
-         * @description Only admins may. An access change; it replaces the person's scope on that machine, if any.
+         * Preview giving a person a scope on a machine or a cluster
+         * @description Only admins may. An access change; it replaces the person's scope on
+         *     that machine or cluster, if any. A cluster's whole scope covers its
+         *     members and guests; its guests scope, its guests alone. A member's
+         *     own scope covers that member alone.
          */
         post: operations["previewGiveScope"];
         delete?: never;
@@ -1552,6 +1620,29 @@ export interface paths {
          * @description Only admins may. An access change.
          */
         post: operations["previewRemoveScope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/people/{person}/cluster-scopes/{cluster}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview removing a person's scope on a cluster
+         * @description Only admins may. An access change.
+         */
+        post: operations["previewRemoveClusterScope"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2212,6 +2303,12 @@ export interface components {
             /** @description The handle of credentials kept for this. */
             credentials: string;
         };
+        ConnectClusterRequest: {
+            /** @description The address of one of the cluster's members. */
+            address: string;
+            /** @description The handle of credentials kept for the members Lanvoy does not reach yet; absent when it reaches them all. */
+            credentials?: string;
+        };
         ConnectInterfaceRequest: {
             /** @enum {string} */
             protocol: "redfish" | "ipmi";
@@ -2655,6 +2752,156 @@ export interface components {
              * @description When it left the model, wiped with its asset spare or retired; absent while it is in it.
              */
             goneAt?: string;
+            cluster?: components["schemas"]["MachineCluster"];
+        };
+        /**
+         * @description How a machine belongs to a cluster: as a member, under the name the
+         *     cluster knows it by, or as a guest, with what the cluster reads of
+         *     it and the machine of the member that hosts it now.
+         */
+        MachineCluster: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** @description The name the cluster knows a member by; absent for a guest. */
+            member?: string;
+            guest?: components["schemas"]["Guest"];
+            /**
+             * Format: int64
+             * @description The machine of the member that hosts a guest now; absent when Lanvoy does not reach that member.
+             */
+            host?: number;
+            /** @description The cluster held a majority when last read; a cluster without one refuses every change. */
+            majority: boolean;
+        };
+        /** @description What a cluster reads of one guest, at readAt. */
+        Guest: {
+            /**
+             * @description A virtual machine, qemu, or a container, lxc, as Proxmox VE names them.
+             * @enum {string}
+             */
+            kind: "qemu" | "lxc";
+            /** @description Its ID in the cluster. */
+            id: number;
+            name: string;
+            /** @description The member that hosts it. */
+            node: string;
+            /** @description As Proxmox VE says, such as running or stopped. */
+            state: string;
+            template: boolean;
+            /** @description Its processors; zero for a container that may use every processor of its member. */
+            cpus: number;
+            /**
+             * Format: int64
+             * @description Bytes.
+             */
+            memory: number;
+            disks: components["schemas"]["GuestDisk"][];
+            cards: components["schemas"]["GuestCard"][];
+            snapshots: components["schemas"]["GuestSnapshot"][];
+            /** @description What it reports while it runs. */
+            interfaces: components["schemas"]["GuestInterface"][];
+            /** @description Why its addresses are not known; absent when they are. */
+            addressesNote?: string;
+            /** Format: date-time */
+            readAt: string;
+        };
+        GuestDisk: {
+            /** @description Its name in the guest's configuration, such as scsi0 or rootfs. */
+            name: string;
+            storage: string;
+            volume: string;
+            /**
+             * Format: int64
+             * @description Bytes.
+             */
+            size: number;
+        };
+        GuestCard: {
+            /** @description Its name in the guest's configuration, such as net0. */
+            name: string;
+            mac: string;
+            bridge: string;
+            vlan?: number;
+        };
+        GuestSnapshot: {
+            name: string;
+            /** Format: date-time */
+            taken: string;
+            description?: string;
+            parent?: string;
+        };
+        GuestInterface: {
+            name: string;
+            mac: string;
+            /** @description In CIDR form. */
+            addresses: string[];
+        };
+        /**
+         * @description A Proxmox VE cluster, identified by Proxmox VE's own cluster ID, with
+         *     what Lanvoy read of it last, at readAt; an unreachable cluster keeps
+         *     it. A lone member is a cluster of one.
+         */
+        Cluster: {
+            /** Format: int64 */
+            id: number;
+            /** @description Proxmox VE's own cluster ID. */
+            platformId: string;
+            /** @description Its name, or its lone member's. */
+            name: string;
+            /** Format: date-time */
+            connectedAt: string;
+            /**
+             * Format: date-time
+             * @description Absent until read.
+             */
+            readAt?: string;
+            reachable: boolean;
+            missedReads: number;
+            readError: string;
+            status?: components["schemas"]["ClusterStatus"];
+        };
+        /** @description What the cluster said of itself when last read. */
+        ClusterStatus: {
+            /** @description A lone member, a cluster of one. */
+            standalone: boolean;
+            /** @description It holds a majority; without one it refuses every change. */
+            majority: boolean;
+            /** @description The Proxmox VE version its members run. */
+            version: string;
+            members: components["schemas"]["ClusterMember"][];
+            storage: components["schemas"]["ClusterStorage"][];
+        };
+        ClusterMember: {
+            name: string;
+            address: string;
+            online: boolean;
+            cpus: number;
+            /** @description How busy its processors are, from 0 to 1. */
+            cpuUsed: number;
+            /** Format: int64 */
+            memory: number;
+            /** Format: int64 */
+            memoryUsed: number;
+            /** Format: int64 */
+            disk: number;
+            /** Format: int64 */
+            diskUsed: number;
+            /**
+             * Format: int64
+             * @description The machine Lanvoy knows it as; absent when Lanvoy does not reach it.
+             */
+            machine?: number;
+        };
+        ClusterStorage: {
+            name: string;
+            node: string;
+            type: string;
+            shared: boolean;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            used: number;
         };
         /**
          * @description Another identity a machine answers with through Lanvoy's own account,
@@ -2975,17 +3222,23 @@ export interface components {
         LocalUserMachines: {
             machines: number[];
         };
-        /** @description A machine a person may change, at a level. */
+        /** @description A machine or a cluster a person may change, at a level. */
         Scope: {
             /** Format: int64 */
-            machine: number;
-            hostName: string;
+            machine?: number;
+            hostName?: string;
+            /** Format: int64 */
+            cluster?: number;
+            clusterName?: string;
             /** @enum {string} */
             level: "whole" | "guests" | "workloads";
         };
+        /** @description A scope on a machine or on a cluster, one of the two. */
         NewScope: {
             /** Format: int64 */
-            machine: number;
+            machine?: number;
+            /** Format: int64 */
+            cluster?: number;
             /** @enum {string} */
             level: "whole" | "guests" | "workloads";
         };
@@ -3090,7 +3343,7 @@ export interface components {
         /** @description Something changed; fetch it again. */
         Event: {
             /** @enum {string} */
-            kind: "machine" | "change" | "backup" | "flag" | "update" | "plan" | "catalog" | "inventory";
+            kind: "machine" | "cluster" | "change" | "backup" | "flag" | "update" | "plan" | "catalog" | "inventory";
             /** Format: int64 */
             id: number;
         };
@@ -3175,6 +3428,7 @@ export interface components {
         /** @description The local user's name. */
         LocalUsername: string;
         MachineID: number;
+        ClusterID: number;
         StickID: number;
         PersonID: number;
         ChangeID: number;
@@ -3398,6 +3652,69 @@ export interface operations {
             201: components["responses"]["Previewed"];
             401: components["responses"]["Unauthorized"];
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    listClusters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every connected cluster, with what was last read from it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cluster"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    previewConnectCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectClusterRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cluster"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     getMachine: {
@@ -5150,6 +5467,25 @@ export interface operations {
             path: {
                 person: components["parameters"]["PersonID"];
                 machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRemoveClusterScope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+                cluster: components["parameters"]["ClusterID"];
             };
             cookie?: never;
         };

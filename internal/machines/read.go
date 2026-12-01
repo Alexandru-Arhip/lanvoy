@@ -211,12 +211,19 @@ func productsText(list []Product) string {
 }
 
 // readScript prints one fact per line. The system UUID and serial number
-// need root, so an account other than root reads them through sudo.
+// need root, so an account other than root reads them through sudo. A
+// container has no firmware of its own, and would read its host's, so it
+// reads none: its cluster identifies it.
 const readScript = `uuid_file=/sys/class/dmi/id/product_uuid
 serial_file=/sys/class/dmi/id/product_serial
 if [ "$(id -u)" -eq 0 ]; then as_root=; else as_root="sudo -n"; fi
-uuid=$($as_root cat "$uuid_file")
-serial=$($as_root cat "$serial_file" 2>/dev/null || true)
+if systemd-detect-virt --container --quiet 2>/dev/null; then
+  uuid=
+  serial=
+else
+  uuid=$($as_root cat "$uuid_file")
+  serial=$($as_root cat "$serial_file" 2>/dev/null || true)
+fi
 . /etc/os-release
 printf 'system_uuid=%s\n' "$uuid"
 printf 'serial_number=%s\n' "$serial"
@@ -343,7 +350,7 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 			f.Products = append(f.Products, Product{Name: p.name, Version: v})
 		}
 	}
-	if !uuidPattern.MatchString(f.SystemUUID) {
+	if !uuidPattern.MatchString(f.SystemUUID) && (f.SystemUUID != "" || !Container(f.Virtualization)) {
 		return Facts{}, fmt.Errorf("the machine reports no usable system UUID: %q", values["system_uuid"])
 	}
 	started, err := strconv.ParseInt(values["started"], 10, 64)
@@ -470,4 +477,14 @@ func userDifferences(held, read []LocalUser) []difference {
 		}
 	}
 	return found
+}
+
+// Container reports whether a system runs in a container, as
+// systemd-detect-virt names them.
+func Container(virtualization string) bool {
+	switch virtualization {
+	case "openvz", "lxc", "lxc-libvirt", "systemd-nspawn", "docker", "podman", "rkt", "wsl", "proot", "pouch":
+		return true
+	}
+	return false
 }

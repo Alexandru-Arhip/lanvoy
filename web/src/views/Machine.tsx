@@ -10,6 +10,7 @@ import { HardwareParts } from "./HardwareParts";
 import { HistoryTable } from "./HistoryTable";
 import { MachineInstall } from "./MachineInstall";
 import { MachineWipe } from "./MachineWipe";
+import { MachineCluster } from "./MachineCluster";
 import { MachineInterface } from "./MachineInterface";
 import { NetworkChanges } from "./MachineNetwork";
 
@@ -134,13 +135,21 @@ export function Machine() {
           {confirm.isError && <p role="alert">{message(confirm.error)}</p>}
         </section>
       )}
-      {!m.osReached && !m.goneAt && (
+      {!m.osReached && !m.goneAt && !m.cluster?.guest && (
         <p role="status">
           Lanvoy knows this machine through its management interface alone. Once
           an operating system runs on it, connect the machine, and Lanvoy joins
           the two by its hardware.
         </p>
       )}
+      {!m.osReached && !m.goneAt && m.cluster?.guest && (
+        <p role="status">
+          Lanvoy knows this guest through its cluster alone. Connect its system
+          over SSH, and Lanvoy joins the two: a virtual machine by its system
+          UUID, a container by the MAC address its cluster gave it.
+        </p>
+      )}
+      <MachineCluster m={m} />
       {m.osReached && !m.reachable && (
         <p role="status">
           Unreachable: the facts below were read on {when(m.readAt)}.{" "}

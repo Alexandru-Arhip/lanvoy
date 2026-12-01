@@ -19,6 +19,8 @@ import { Inventory } from "./views/Inventory";
 import { Layout } from "./views/Layout";
 import { Machine } from "./views/Machine";
 import { Machines } from "./views/Machines";
+import { Cluster } from "./views/Cluster";
+import { Clusters } from "./views/Clusters";
 import { AddressPlan } from "./views/AddressPlan";
 import { Asset } from "./views/Asset";
 import { Catalog } from "./views/Catalog";
@@ -73,6 +75,22 @@ export const machineRoute = createRoute({
     stringify: (p) => ({ machine: id.stringify(p.machine) }),
   },
   component: Machine,
+});
+
+const clustersRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/clusters",
+  component: Clusters,
+});
+
+export const clusterRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/clusters/$cluster",
+  params: {
+    parse: (p) => ({ cluster: id.parse(p.cluster) }),
+    stringify: (p) => ({ cluster: id.stringify(p.cluster) }),
+  },
+  component: Cluster,
 });
 
 const connectRoute = createRoute({
@@ -253,6 +271,8 @@ export const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     machinesRoute,
     machineRoute,
+    clustersRoute,
+    clusterRoute,
     connectRoute,
     connectInterfaceRoute,
     keysRoute,

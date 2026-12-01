@@ -32,6 +32,7 @@ export function Machines() {
               <th>Address</th>
               <th>System</th>
               <th>State</th>
+              <th>Cluster</th>
               <th>Answers</th>
               <th>Power</th>
               <th>Time zone</th>
@@ -51,6 +52,10 @@ export function Machines() {
                 <td>
                   {m.state}
                   {m.wipedAt ? ", wiped" : ""}
+                </td>
+                <td>
+                  {m.cluster &&
+                    `${m.cluster.guest ? `${m.cluster.guest.kind === "lxc" ? "container" : "virtual machine"} on` : "member of"} ${m.cluster.name}`}
                 </td>
                 <td>{answers(m)}</td>
                 <td>

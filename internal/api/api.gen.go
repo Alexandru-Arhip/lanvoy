@@ -305,6 +305,7 @@ const (
 	EventKindBackup    EventKind = "backup"
 	EventKindCatalog   EventKind = "catalog"
 	EventKindChange    EventKind = "change"
+	EventKindCluster   EventKind = "cluster"
 	EventKindFlag      EventKind = "flag"
 	EventKindInventory EventKind = "inventory"
 	EventKindMachine   EventKind = "machine"
@@ -320,6 +321,8 @@ func (e EventKind) Valid() bool {
 	case EventKindCatalog:
 		return true
 	case EventKindChange:
+		return true
+	case EventKindCluster:
 		return true
 	case EventKindFlag:
 		return true
@@ -348,6 +351,24 @@ func (e FlagLevel) Valid() bool {
 	case ActNow:
 		return true
 	case Attention:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GuestKind.
+const (
+	Lxc  GuestKind = "lxc"
+	Qemu GuestKind = "qemu"
+)
+
+// Valid indicates whether the value is a known member of the GuestKind enum.
+func (e GuestKind) Valid() bool {
+	switch e {
+	case Lxc:
+		return true
+	case Qemu:
 		return true
 	default:
 		return false
@@ -1095,6 +1116,80 @@ type ChosenPackage struct {
 // ChosenPackageOrigin Where it came from; unknown while the machine has no package lists.
 type ChosenPackageOrigin string
 
+// Cluster A Proxmox VE cluster, identified by Proxmox VE's own cluster ID, with
+// what Lanvoy read of it last, at readAt; an unreachable cluster keeps
+// it. A lone member is a cluster of one.
+type Cluster struct {
+	ConnectedAt time.Time `json:"connectedAt"`
+	Id          int64     `json:"id"`
+	MissedReads int       `json:"missedReads"`
+
+	// Name Its name, or its lone member's.
+	Name string `json:"name"`
+
+	// PlatformId Proxmox VE's own cluster ID.
+	PlatformId string `json:"platformId"`
+	Reachable  bool   `json:"reachable"`
+
+	// ReadAt Absent until read.
+	ReadAt    *time.Time `json:"readAt,omitempty"`
+	ReadError string     `json:"readError"`
+
+	// Status What the cluster said of itself when last read.
+	Status *ClusterStatus `json:"status,omitempty"`
+}
+
+// ClusterMember defines model for ClusterMember.
+type ClusterMember struct {
+	Address string `json:"address"`
+
+	// CpuUsed How busy its processors are, from 0 to 1.
+	CpuUsed  float32 `json:"cpuUsed"`
+	Cpus     int     `json:"cpus"`
+	Disk     int64   `json:"disk"`
+	DiskUsed int64   `json:"diskUsed"`
+
+	// Machine The machine Lanvoy knows it as; absent when Lanvoy does not reach it.
+	Machine    *int64 `json:"machine,omitempty"`
+	Memory     int64  `json:"memory"`
+	MemoryUsed int64  `json:"memoryUsed"`
+	Name       string `json:"name"`
+	Online     bool   `json:"online"`
+}
+
+// ClusterStatus What the cluster said of itself when last read.
+type ClusterStatus struct {
+	// Majority It holds a majority; without one it refuses every change.
+	Majority bool            `json:"majority"`
+	Members  []ClusterMember `json:"members"`
+
+	// Standalone A lone member, a cluster of one.
+	Standalone bool             `json:"standalone"`
+	Storage    []ClusterStorage `json:"storage"`
+
+	// Version The Proxmox VE version its members run.
+	Version string `json:"version"`
+}
+
+// ClusterStorage defines model for ClusterStorage.
+type ClusterStorage struct {
+	Name   string `json:"name"`
+	Node   string `json:"node"`
+	Shared bool   `json:"shared"`
+	Size   int64  `json:"size"`
+	Type   string `json:"type"`
+	Used   int64  `json:"used"`
+}
+
+// ConnectClusterRequest defines model for ConnectClusterRequest.
+type ConnectClusterRequest struct {
+	// Address The address of one of the cluster's members.
+	Address string `json:"address"`
+
+	// Credentials The handle of credentials kept for the members Lanvoy does not reach yet; absent when it reaches them all.
+	Credentials *string `json:"credentials,omitempty"`
+}
+
 // ConnectInterfaceRequest defines model for ConnectInterfaceRequest.
 type ConnectInterfaceRequest struct {
 	// Address The interface's host, with its port when it is not the protocol's own, 443 or 623.
@@ -1248,6 +1343,79 @@ type Flag struct {
 
 // FlagLevel defines model for Flag.Level.
 type FlagLevel string
+
+// Guest What a cluster reads of one guest, at readAt.
+type Guest struct {
+	// AddressesNote Why its addresses are not known; absent when they are.
+	AddressesNote *string     `json:"addressesNote,omitempty"`
+	Cards         []GuestCard `json:"cards"`
+
+	// Cpus Its processors; zero for a container that may use every processor of its member.
+	Cpus  int         `json:"cpus"`
+	Disks []GuestDisk `json:"disks"`
+
+	// Id Its ID in the cluster.
+	Id int `json:"id"`
+
+	// Interfaces What it reports while it runs.
+	Interfaces []GuestInterface `json:"interfaces"`
+
+	// Kind A virtual machine, qemu, or a container, lxc, as Proxmox VE names them.
+	Kind GuestKind `json:"kind"`
+
+	// Memory Bytes.
+	Memory int64  `json:"memory"`
+	Name   string `json:"name"`
+
+	// Node The member that hosts it.
+	Node      string          `json:"node"`
+	ReadAt    time.Time       `json:"readAt"`
+	Snapshots []GuestSnapshot `json:"snapshots"`
+
+	// State As Proxmox VE says, such as running or stopped.
+	State    string `json:"state"`
+	Template bool   `json:"template"`
+}
+
+// GuestKind A virtual machine, qemu, or a container, lxc, as Proxmox VE names them.
+type GuestKind string
+
+// GuestCard defines model for GuestCard.
+type GuestCard struct {
+	Bridge string `json:"bridge"`
+	Mac    string `json:"mac"`
+
+	// Name Its name in the guest's configuration, such as net0.
+	Name string `json:"name"`
+	Vlan *int   `json:"vlan,omitempty"`
+}
+
+// GuestDisk defines model for GuestDisk.
+type GuestDisk struct {
+	// Name Its name in the guest's configuration, such as scsi0 or rootfs.
+	Name string `json:"name"`
+
+	// Size Bytes.
+	Size    int64  `json:"size"`
+	Storage string `json:"storage"`
+	Volume  string `json:"volume"`
+}
+
+// GuestInterface defines model for GuestInterface.
+type GuestInterface struct {
+	// Addresses In CIDR form.
+	Addresses []string `json:"addresses"`
+	Mac       string   `json:"mac"`
+	Name      string   `json:"name"`
+}
+
+// GuestSnapshot defines model for GuestSnapshot.
+type GuestSnapshot struct {
+	Description *string   `json:"description,omitempty"`
+	Name        string    `json:"name"`
+	Parent      *string   `json:"parent,omitempty"`
+	Taken       time.Time `json:"taken"`
+}
 
 // Hardware defines model for Hardware.
 type Hardware struct {
@@ -1449,9 +1617,14 @@ type Machine struct {
 	ApprovalForEveryChange bool `json:"approvalForEveryChange"`
 
 	// Asset Its asset; absent for a machine that is not physical.
-	Asset        *int64    `json:"asset,omitempty"`
-	ConnectedAt  time.Time `json:"connectedAt"`
-	Distribution string    `json:"distribution"`
+	Asset *int64 `json:"asset,omitempty"`
+
+	// Cluster How a machine belongs to a cluster: as a member, under the name the
+	// cluster knows it by, or as a guest, with what the cluster reads of
+	// it and the machine of the member that hosts it now.
+	Cluster      *MachineCluster `json:"cluster,omitempty"`
+	ConnectedAt  time.Time       `json:"connectedAt"`
+	Distribution string          `json:"distribution"`
 
 	// GoneAt When it left the model, wiped with its asset spare or retired; absent while it is in it.
 	GoneAt   *time.Time `json:"goneAt,omitempty"`
@@ -1527,6 +1700,25 @@ type Machine struct {
 
 // MachineState defines model for Machine.State.
 type MachineState string
+
+// MachineCluster How a machine belongs to a cluster: as a member, under the name the
+// cluster knows it by, or as a guest, with what the cluster reads of
+// it and the machine of the member that hosts it now.
+type MachineCluster struct {
+	// Guest What a cluster reads of one guest, at readAt.
+	Guest *Guest `json:"guest,omitempty"`
+
+	// Host The machine of the member that hosts a guest now; absent when Lanvoy does not reach that member.
+	Host *int64 `json:"host,omitempty"`
+	Id   int64  `json:"id"`
+
+	// Majority The cluster held a majority when last read; a cluster without one refuses every change.
+	Majority bool `json:"majority"`
+
+	// Member The name the cluster knows a member by; absent for a guest.
+	Member *string `json:"member,omitempty"`
+	Name   string  `json:"name"`
+}
 
 // MachineNetwork The machine's network, once read; IPv4 only, without loopback and the interfaces guests and containers bring.
 type MachineNetwork struct {
@@ -1759,10 +1951,11 @@ type NewReservedRange struct {
 	Purpose string `json:"purpose"`
 }
 
-// NewScope defines model for NewScope.
+// NewScope A scope on a machine or on a cluster, one of the two.
 type NewScope struct {
+	Cluster *int64        `json:"cluster,omitempty"`
 	Level   NewScopeLevel `json:"level"`
-	Machine int64         `json:"machine"`
+	Machine *int64        `json:"machine,omitempty"`
 }
 
 // NewScopeLevel defines model for NewScope.Level.
@@ -1997,11 +2190,13 @@ type Scanning struct {
 	On bool `json:"on"`
 }
 
-// Scope A machine a person may change, at a level.
+// Scope A machine or a cluster a person may change, at a level.
 type Scope struct {
-	HostName string     `json:"hostName"`
-	Level    ScopeLevel `json:"level"`
-	Machine  int64      `json:"machine"`
+	Cluster     *int64     `json:"cluster,omitempty"`
+	ClusterName *string    `json:"clusterName,omitempty"`
+	HostName    *string    `json:"hostName,omitempty"`
+	Level       ScopeLevel `json:"level"`
+	Machine     *int64     `json:"machine,omitempty"`
 }
 
 // ScopeLevel defines model for Scope.Level.
@@ -2279,6 +2474,9 @@ type WipeRequest struct {
 // ChangeID defines model for ChangeID.
 type ChangeID = int64
 
+// ClusterID defines model for ClusterID.
+type ClusterID = int64
+
 // LocalUsername defines model for LocalUsername.
 type LocalUsername = string
 
@@ -2354,6 +2552,9 @@ type PreviewCertificateJSONRequestBody = NewCertificate
 
 // ApproveChangeJSONRequestBody defines body for ApproveChange for application/json ContentType.
 type ApproveChangeJSONRequestBody = ApprovalRequest
+
+// PreviewConnectClusterJSONRequestBody defines body for PreviewConnectCluster for application/json ContentType.
+type PreviewConnectClusterJSONRequestBody = ConnectClusterRequest
 
 // PreviewConsoleJSONRequestBody defines body for PreviewConsole for application/json ContentType.
 type PreviewConsoleJSONRequestBody = ConsoleRequest
@@ -2549,6 +2750,15 @@ type ServerInterface interface {
 	// PreviewUndo Preview the change that undoes this one
 	// (POST /changes/{change}/undo)
 	PreviewUndo(w http.ResponseWriter, r *http.Request, change ChangeID)
+	// ListClusters The clusters
+	// (GET /clusters)
+	ListClusters(w http.ResponseWriter, r *http.Request)
+	// PreviewConnectCluster Preview connecting a Proxmox VE cluster
+	// (POST /clusters/connect)
+	PreviewConnectCluster(w http.ResponseWriter, r *http.Request)
+	// GetCluster One cluster
+	// (GET /clusters/{cluster})
+	GetCluster(w http.ResponseWriter, r *http.Request, cluster ClusterID)
 	// PreviewConsole Preview sending the console of machines to serial, or taking Lanvoy's part off
 	// (POST /console)
 	PreviewConsole(w http.ResponseWriter, r *http.Request)
@@ -2687,6 +2897,9 @@ type ServerInterface interface {
 	// PreviewCreateAccount Preview creating an account
 	// (POST /people)
 	PreviewCreateAccount(w http.ResponseWriter, r *http.Request)
+	// PreviewRemoveClusterScope Preview removing a person's scope on a cluster
+	// (POST /people/{person}/cluster-scopes/{cluster}/remove)
+	PreviewRemoveClusterScope(w http.ResponseWriter, r *http.Request, person PersonID, cluster ClusterID)
 	// PreviewDisableAccount Preview disabling a person
 	// (POST /people/{person}/disable)
 	PreviewDisableAccount(w http.ResponseWriter, r *http.Request, person PersonID)
@@ -2699,7 +2912,7 @@ type ServerInterface interface {
 	// PreviewSetRole Preview changing a person's role
 	// (POST /people/{person}/role)
 	PreviewSetRole(w http.ResponseWriter, r *http.Request, person PersonID)
-	// PreviewGiveScope Preview giving a person a scope on a machine
+	// PreviewGiveScope Preview giving a person a scope on a machine or a cluster
 	// (POST /people/{person}/scopes)
 	PreviewGiveScope(w http.ResponseWriter, r *http.Request, person PersonID)
 	// PreviewRemoveScope Preview removing a person's scope on a machine
@@ -3069,6 +3282,60 @@ func (siw *ServerInterfaceWrapper) PreviewUndo(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewUndo(w, r, change)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListClusters operation middleware
+func (siw *ServerInterfaceWrapper) ListClusters(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListClusters(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewConnectCluster operation middleware
+func (siw *ServerInterfaceWrapper) PreviewConnectCluster(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewConnectCluster(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCluster operation middleware
+func (siw *ServerInterfaceWrapper) GetCluster(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCluster(w, r, cluster)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4160,6 +4427,41 @@ func (siw *ServerInterfaceWrapper) PreviewCreateAccount(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewRemoveClusterScope operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRemoveClusterScope(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "person" -------------
+	var person PersonID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRemoveClusterScope(w, r, person, cluster)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewDisableAccount operation middleware
 func (siw *ServerInterfaceWrapper) PreviewDisableAccount(w http.ResponseWriter, r *http.Request) {
 
@@ -5103,6 +5405,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines", wrapper.ListMachines)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect", wrapper.PreviewConnect)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect-interface", wrapper.PreviewConnectInterface)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/clusters", wrapper.ListClusters)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/connect", wrapper.PreviewConnectCluster)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/clusters/{cluster}", wrapper.GetCluster)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}", wrapper.GetMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/identity", wrapper.ConfirmIdentity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/adopt", wrapper.PreviewAdopt)
@@ -5177,6 +5482,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/role", wrapper.PreviewSetRole)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/scopes", wrapper.PreviewGiveScope)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/scopes/{machine}/remove", wrapper.PreviewRemoveScope)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/cluster-scopes/{cluster}/remove", wrapper.PreviewRemoveClusterScope)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/keys/remove", wrapper.PreviewRemovePersonKey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/profile/keys", wrapper.ListOwnKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/profile/keys", wrapper.PreviewAddOwnKey)
@@ -6025,6 +6331,141 @@ func (response PreviewUndo409JSONResponse) VisitPreviewUndoResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListClustersRequestObject struct {
+}
+
+type ListClustersResponseObject interface {
+	VisitListClustersResponse(w http.ResponseWriter) error
+}
+
+type ListClusters200JSONResponse []Cluster
+
+func (response ListClusters200JSONResponse) VisitListClustersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListClusters401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListClusters401JSONResponse) VisitListClustersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectClusterRequestObject struct {
+	Body *PreviewConnectClusterJSONRequestBody
+}
+
+type PreviewConnectClusterResponseObject interface {
+	VisitPreviewConnectClusterResponse(w http.ResponseWriter) error
+}
+
+type PreviewConnectCluster201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewConnectCluster201JSONResponse) VisitPreviewConnectClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectCluster401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewConnectCluster401JSONResponse) VisitPreviewConnectClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectCluster422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewConnectCluster422JSONResponse) VisitPreviewConnectClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetClusterRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+}
+
+type GetClusterResponseObject interface {
+	VisitGetClusterResponse(w http.ResponseWriter) error
+}
+
+type GetCluster200JSONResponse Cluster
+
+func (response GetCluster200JSONResponse) VisitGetClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCluster401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetCluster401JSONResponse) VisitGetClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCluster404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetCluster404JSONResponse) VisitGetClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8905,6 +9346,85 @@ func (response PreviewCreateAccount422JSONResponse) VisitPreviewCreateAccountRes
 	return err
 }
 
+type PreviewRemoveClusterScopeRequestObject struct {
+	Person  PersonID  `json:"person"`
+	Cluster ClusterID `json:"cluster"`
+}
+
+type PreviewRemoveClusterScopeResponseObject interface {
+	VisitPreviewRemoveClusterScopeResponse(w http.ResponseWriter) error
+}
+
+type PreviewRemoveClusterScope201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRemoveClusterScope201JSONResponse) VisitPreviewRemoveClusterScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveClusterScope401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRemoveClusterScope401JSONResponse) VisitPreviewRemoveClusterScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveClusterScope403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewRemoveClusterScope403JSONResponse) VisitPreviewRemoveClusterScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveClusterScope404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRemoveClusterScope404JSONResponse) VisitPreviewRemoveClusterScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveClusterScope422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRemoveClusterScope422JSONResponse) VisitPreviewRemoveClusterScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewDisableAccountRequestObject struct {
 	Person PersonID `json:"person"`
 }
@@ -11758,6 +12278,15 @@ type StrictServerInterface interface {
 	// PreviewUndo Preview the change that undoes this one
 	// (POST /changes/{change}/undo)
 	PreviewUndo(ctx context.Context, request PreviewUndoRequestObject) (PreviewUndoResponseObject, error)
+	// ListClusters The clusters
+	// (GET /clusters)
+	ListClusters(ctx context.Context, request ListClustersRequestObject) (ListClustersResponseObject, error)
+	// PreviewConnectCluster Preview connecting a Proxmox VE cluster
+	// (POST /clusters/connect)
+	PreviewConnectCluster(ctx context.Context, request PreviewConnectClusterRequestObject) (PreviewConnectClusterResponseObject, error)
+	// GetCluster One cluster
+	// (GET /clusters/{cluster})
+	GetCluster(ctx context.Context, request GetClusterRequestObject) (GetClusterResponseObject, error)
 	// PreviewConsole Preview sending the console of machines to serial, or taking Lanvoy's part off
 	// (POST /console)
 	PreviewConsole(ctx context.Context, request PreviewConsoleRequestObject) (PreviewConsoleResponseObject, error)
@@ -11896,6 +12425,9 @@ type StrictServerInterface interface {
 	// PreviewCreateAccount Preview creating an account
 	// (POST /people)
 	PreviewCreateAccount(ctx context.Context, request PreviewCreateAccountRequestObject) (PreviewCreateAccountResponseObject, error)
+	// PreviewRemoveClusterScope Preview removing a person's scope on a cluster
+	// (POST /people/{person}/cluster-scopes/{cluster}/remove)
+	PreviewRemoveClusterScope(ctx context.Context, request PreviewRemoveClusterScopeRequestObject) (PreviewRemoveClusterScopeResponseObject, error)
 	// PreviewDisableAccount Preview disabling a person
 	// (POST /people/{person}/disable)
 	PreviewDisableAccount(ctx context.Context, request PreviewDisableAccountRequestObject) (PreviewDisableAccountResponseObject, error)
@@ -11908,7 +12440,7 @@ type StrictServerInterface interface {
 	// PreviewSetRole Preview changing a person's role
 	// (POST /people/{person}/role)
 	PreviewSetRole(ctx context.Context, request PreviewSetRoleRequestObject) (PreviewSetRoleResponseObject, error)
-	// PreviewGiveScope Preview giving a person a scope on a machine
+	// PreviewGiveScope Preview giving a person a scope on a machine or a cluster
 	// (POST /people/{person}/scopes)
 	PreviewGiveScope(ctx context.Context, request PreviewGiveScopeRequestObject) (PreviewGiveScopeResponseObject, error)
 	// PreviewRemoveScope Preview removing a person's scope on a machine
@@ -12411,6 +12943,87 @@ func (sh *strictHandler) PreviewUndo(w http.ResponseWriter, r *http.Request, cha
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewUndoResponseObject); ok {
 		if err := validResponse.VisitPreviewUndoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListClusters operation middleware
+func (sh *strictHandler) ListClusters(w http.ResponseWriter, r *http.Request) {
+	var request ListClustersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListClusters(ctx, request.(ListClustersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListClusters")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListClustersResponseObject); ok {
+		if err := validResponse.VisitListClustersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewConnectCluster operation middleware
+func (sh *strictHandler) PreviewConnectCluster(w http.ResponseWriter, r *http.Request) {
+	var request PreviewConnectClusterRequestObject
+
+	var body PreviewConnectClusterJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewConnectCluster(ctx, request.(PreviewConnectClusterRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewConnectCluster")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewConnectClusterResponseObject); ok {
+		if err := validResponse.VisitPreviewConnectClusterResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCluster operation middleware
+func (sh *strictHandler) GetCluster(w http.ResponseWriter, r *http.Request, cluster ClusterID) {
+	var request GetClusterRequestObject
+
+	request.Cluster = cluster
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetCluster(ctx, request.(GetClusterRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCluster")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetClusterResponseObject); ok {
+		if err := validResponse.VisitGetClusterResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -13754,6 +14367,33 @@ func (sh *strictHandler) PreviewCreateAccount(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewCreateAccountResponseObject); ok {
 		if err := validResponse.VisitPreviewCreateAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRemoveClusterScope operation middleware
+func (sh *strictHandler) PreviewRemoveClusterScope(w http.ResponseWriter, r *http.Request, person PersonID, cluster ClusterID) {
+	var request PreviewRemoveClusterScopeRequestObject
+
+	request.Person = person
+	request.Cluster = cluster
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRemoveClusterScope(ctx, request.(PreviewRemoveClusterScopeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRemoveClusterScope")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRemoveClusterScopeResponseObject); ok {
+		if err := validResponse.VisitPreviewRemoveClusterScopeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -5,6 +5,14 @@ import { $api, message, type Schemas } from "../api/client";
 import { when } from "../format";
 
 type Role = Schemas["NewAccount"]["role"];
+type Level = Schemas["NewScope"]["level"];
+
+/** What a scope is on, as the people list writes it. */
+function scopeOn(s: Schemas["Scope"]): string {
+  return s.cluster !== undefined
+    ? `the cluster ${s.clusterName ?? ""}`
+    : (s.hostName ?? "");
+}
 
 const states: Record<Schemas["Account"]["state"], string> = {
   pending: "waits for its setup",
@@ -36,11 +44,21 @@ export function People() {
     "/people/{person}/scopes/{machine}/remove",
     { onSuccess: toChange },
   );
+  const removeClusterScope = $api.useMutation(
+    "post",
+    "/people/{person}/cluster-scopes/{cluster}/remove",
+    { onSuccess: toChange },
+  );
   const machines = $api.useQuery("get", "/machines");
+  const clusters = $api.useQuery("get", "/clusters");
   const removeKey = $api.useMutation("post", "/people/{person}/keys/remove", {
     onSuccess: toChange,
   });
-  const [scopeFor, setScopeFor] = useState({ person: 0, machine: 0 });
+  const [scopeFor, setScopeFor] = useState<{
+    person: number;
+    target: string;
+    level: Level;
+  }>({ person: 0, target: "", level: "whole" });
   const [codeFor, setCodeFor] = useState<Schemas["Account"] | undefined>();
   const [form, setForm] = useState<{
     name: string;
@@ -60,13 +78,20 @@ export function People() {
     setupCode,
     giveScope,
     removeScope,
+    removeClusterScope,
     removeKey,
   ].find((m) => m.isError);
   const submitScope = (event: SubmitEvent) => {
     event.preventDefault();
+    const [kind, target] = scopeFor.target.split(":");
     giveScope.mutate({
       params: { path: { person: scopeFor.person } },
-      body: { machine: scopeFor.machine, level: "whole" },
+      body: {
+        ...(kind === "cluster"
+          ? { cluster: Number(target) }
+          : { machine: Number(target) }),
+        level: scopeFor.level,
+      },
     });
   };
 
@@ -120,20 +145,33 @@ export function People() {
                     {p.scopes.length === 0
                       ? "none"
                       : p.scopes.map((s) => (
-                          <span key={s.machine}>
-                            {s.hostName}, {s.level}{" "}
+                          <span
+                            key={`${String(s.cluster ?? "")}-${String(s.machine ?? "")}`}
+                          >
+                            {scopeOn(s)}, {s.level}{" "}
                             <button
                               type="button"
-                              aria-label={`Remove the scope of ${p.name} on ${s.hostName}`}
+                              aria-label={`Remove the scope of ${p.name} on ${scopeOn(s)}`}
                               onClick={() => {
-                                removeScope.mutate({
-                                  params: {
-                                    path: {
-                                      person: p.person,
-                                      machine: s.machine,
+                                if (s.cluster !== undefined) {
+                                  removeClusterScope.mutate({
+                                    params: {
+                                      path: {
+                                        person: p.person,
+                                        cluster: s.cluster,
+                                      },
                                     },
-                                  },
-                                });
+                                  });
+                                } else if (s.machine !== undefined) {
+                                  removeScope.mutate({
+                                    params: {
+                                      path: {
+                                        person: p.person,
+                                        machine: s.machine,
+                                      },
+                                    },
+                                  });
+                                }
                               }}
                             >
                               Remove
@@ -215,8 +253,10 @@ export function People() {
       )}
       <h2>Give a scope</h2>
       <p>
-        The whole scope on a machine covers it and everything that runs on it.
-        Scopes on guests and workloads come with virtual machines and services.
+        The whole scope on a machine covers it and everything that runs on it. A
+        cluster&apos;s whole scope covers its members and guests; its guests
+        scope, its guests alone. A member&apos;s own scope covers that member
+        alone, whichever guests it hosts.
       </p>
       <form onSubmit={submitScope}>
         <label>
@@ -240,32 +280,53 @@ export function People() {
           </select>
         </label>
         <label>
-          Machine
+          On
           <select
-            name="machine"
-            value={scopeFor.machine}
+            name="target"
+            value={scopeFor.target}
             onChange={(e) => {
-              setScopeFor({ ...scopeFor, machine: Number(e.target.value) });
+              setScopeFor({ ...scopeFor, target: e.target.value });
             }}
             required
           >
-            <option value={0} disabled>
-              Choose a machine
+            <option value="" disabled>
+              Choose a cluster or a machine
             </option>
-            {machines.data?.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.hostName}
-              </option>
-            ))}
+            <optgroup label="Clusters">
+              {clusters.data?.map((c) => (
+                <option key={c.id} value={`cluster:${String(c.id)}`}>
+                  {c.name}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Machines">
+              {machines.data?.map((m) => (
+                <option key={m.id} value={`machine:${String(m.id)}`}>
+                  {m.hostName}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </label>
+        <label>
+          Level
+          <select
+            name="level"
+            value={scopeFor.level}
+            onChange={(e) => {
+              setScopeFor({ ...scopeFor, level: e.target.value as Level });
+            }}
+          >
+            <option value="whole">Whole</option>
+            <option value="guests">Guests</option>
+            <option value="workloads">Workloads</option>
           </select>
         </label>
         <button
           type="submit"
-          disabled={
-            giveScope.isPending || !scopeFor.person || !scopeFor.machine
-          }
+          disabled={giveScope.isPending || !scopeFor.person || !scopeFor.target}
         >
-          Preview giving the whole scope
+          Preview giving the scope
         </button>
       </form>
 
