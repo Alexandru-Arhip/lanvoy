@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,10 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/history"
+	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
@@ -60,7 +64,71 @@ func labFixtureAt(t *testing.T, address string) (*Service, *changes.Engine, int6
 		t.Fatalf("add Grace: %v", err)
 	}
 	svc := New(db.Core, box, sshconn.Client{})
+	labUseAssets(svc, db)
 	return svc, changes.New(db.Core, fakeApprovers{admin: grace}, svc.Kinds()), grace, given
+}
+
+// labUseAssets has svc keep machines' assets in the inventory, which tells
+// it when a machine's asset is out of use, as Lanvoy wires them.
+func labUseAssets(svc *Service, db *recordtest.DB) *inventory.Service {
+	inv := inventory.New(db.Core)
+	inv.UseFlags(flags.New(db.Core))
+	inv.OnOutOfUse(func(ctx context.Context, machine, person int64) { _ = svc.LeaveIfDone(ctx, machine, person) })
+	svc.UseAssets(inv)
+	return inv
+}
+
+// labFlag returns a flag's message, or "" while it is not raised.
+func labFlag(t *testing.T, svc *Service, subject string) string {
+	t.Helper()
+	list, err := flags.New(svc.db).List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range list {
+		if f.Subject == subject {
+			return f.Message
+		}
+	}
+	return ""
+}
+
+// labAsset returns the asset of a machine; its ID is zero for none.
+func labAsset(t *testing.T, svc *Service, machine int64) inventory.Asset {
+	t.Helper()
+	inv := svc.assets.(*inventory.Service)
+	id, err := inv.AssetOf(t.Context(), machine)
+	if err != nil || id == 0 {
+		return inventory.Asset{}
+	}
+	a, err := inv.Asset(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// labGuest checks a KVM guest reached over SSH: its system says it runs on
+// kvm, so it has no asset, and reads its hardware: processors, memory, its
+// disk and its first card.
+func labGuest(t *testing.T, svc *Service, m Machine) {
+	t.Helper()
+	if m.Virtualization != "kvm" || m.Physical() {
+		t.Errorf("%s runs on %q, physical %v", m.HostName, m.Virtualization, m.Physical())
+	}
+	if a := labAsset(t, svc, m.ID); a.ID != 0 {
+		t.Errorf("%s, a guest, has an asset: %+v", m.HostName, a)
+	}
+	hw := m.Hardware
+	if hw == nil {
+		t.Fatalf("%s's hardware is not read", m.HostName)
+	}
+	t.Logf("%s's hardware, as its system reads it: %+v", m.HostName, *hw)
+	vda := slices.IndexFunc(hw.Disks, func(d management.Disk) bool { return d.Name == "vda" && d.CapacityBytes > 0 })
+	card := slices.IndexFunc(hw.NetworkCards, func(c management.NetworkCard) bool { return c.Name == "enp1s0" && c.MAC != "" && c.Link == "LinkUp" })
+	if len(hw.Processors) == 0 || hw.Processors[0].Cores < 1 || hw.Processors[0].Model == "" || hw.MemoryGiB < 0.9 || vda < 0 || card < 0 {
+		t.Errorf("%s's hardware: %+v", m.HostName, *hw)
+	}
 }
 
 func TestLabConnectAMachine(t *testing.T) {
@@ -124,6 +192,21 @@ func TestLabConnectAMachine(t *testing.T) {
 
 	if _, kept, err := svc.credentials(ctx, handle); err != nil || kept {
 		t.Errorf("the given credentials are kept: %t, %v; want them forgotten", kept, err)
+	}
+
+	// lab-1 and lab-2 are KVM guests: they get no asset.
+	labGuest(t, svc, m)
+	other, err := (sshconn.Client{}).Dial(ctx, "192.168.150.12", "debian", given.auth(), nil)
+	if err != nil {
+		t.Fatalf("sign in to lab-2: %v", err)
+	}
+	defer func() { _ = other.Close() }()
+	facts, err := read(ctx, other)
+	if err != nil {
+		t.Fatalf("read lab-2: %v", err)
+	}
+	if lab2 := (Machine{Facts: facts}); lab2.Virtualization != "kvm" || lab2.Physical() {
+		t.Errorf("lab-2 runs on %q, physical %v", lab2.Virtualization, lab2.Physical())
 	}
 }
 
@@ -368,8 +451,9 @@ func TestLabAdoptProxmoxAndUbuntu(t *testing.T) {
 		{"lab-3", "192.168.150.15", "ubuntu 24.04", "none", "Ubuntu 24.04 LTS"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, engine, grace, m := labConnectAt(t, c.address)
+			svc, engine, grace, m := labConnectAt(t, c.address)
 			ctx := t.Context()
+			labGuest(t, svc, m)
 			if got := m.Distribution + " " + m.Version; got != c.system {
 				t.Errorf("%s runs %s, want %s", c.name, got, c.system)
 			}

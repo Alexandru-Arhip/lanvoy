@@ -62,6 +62,10 @@ type ManagementInterface struct {
 	// VirtualMedia is whether the last full read found a CD the interface
 	// offers as virtual media; nil until read.
 	VirtualMedia *bool
+
+	// AnsweredUUID is the system UUID the interface answered with through
+	// Lanvoy's own account once it no longer matched; empty without one.
+	AnsweredUUID string
 }
 
 // ConsoleAccess is where a machine's serial-over-LAN answers, or why its
@@ -104,11 +108,11 @@ func (s *Service) interfaceWhere(ctx context.Context, where string, args ...any)
 	err := s.db.QueryRow(ctx, `
 		SELECT machine_id, protocol, address, certificate, system_path, cipher_suite, uuid, serial_number, connected_at,
 		       read_at, power, health, reachable, missed_reads, read_error, hardware, hardware_read_at, hardware_error,
-		       console_note, console_address, virtual_media
+		       console_note, console_address, virtual_media, coalesce(answered_uuid, '')
 		FROM live.machine_interfaces WHERE `+where, args...).Scan(
 		&i.MachineID, &i.Protocol, &i.Address, &i.Certificate, &i.SystemPath, &suite, &i.UUID, &i.SerialNumber, &i.ConnectedAt,
 		&readAt, &power, &health, &i.Reachable, &i.MissedReads, &i.ReadError, &i.Hardware, &hardwareReadAt, &i.HardwareError,
-		&consoleNote, &consoleAddress, &i.VirtualMedia)
+		&consoleNote, &consoleAddress, &i.VirtualMedia, &i.AnsweredUUID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -549,8 +553,14 @@ func (s *interfaceRecordStep) Do(ctx context.Context) error {
 	err := pgx.BeginFunc(ctx, s.c.s.db, func(tx pgx.Tx) error {
 		if s.seen.joins != nil {
 			machineID = s.seen.joins.ID
-			if _, err := tx.Exec(ctx, "UPDATE live.machines SET serial_number = $2 WHERE id = $1 AND serial_number = '' AND $2 <> ''",
-				machineID, serial); err != nil {
+			// The interface tells the maker and model; a machine gone comes
+			// back.
+			if _, err := tx.Exec(ctx, `
+				UPDATE live.machines
+				SET serial_number = CASE WHEN serial_number = '' THEN $2 ELSE serial_number END,
+				    maker = CASE WHEN $3 <> '' THEN $3 ELSE maker END, model = CASE WHEN $4 <> '' THEN $4 ELSE model END, gone_at = NULL
+				WHERE id = $1`,
+				machineID, serial, strings.TrimSpace(id.Manufacturer), strings.TrimSpace(id.Model)); err != nil {
 				return err
 			}
 			// A Redfish interface takes the place of the machine's IPMI one.
@@ -559,9 +569,9 @@ func (s *interfaceRecordStep) Do(ctx context.Context) error {
 			}
 		} else if err := tx.QueryRow(ctx, `
 			INSERT INTO live.machines (system_uuid, serial_number, address, state, connected_at, connected_by,
-			                           host_name, distribution, version, kernel, time_zone)
-			VALUES ($1, $2, '', $3, $4, $5, $6, '', '', '', '') RETURNING id`,
-			id.UUID, serial, Observed, now, connectedBy, label(id)).Scan(&machineID); err != nil {
+			                           host_name, distribution, version, kernel, time_zone, maker, model)
+			VALUES ($1, $2, '', $3, $4, $5, $6, '', '', '', '', $7, $8) RETURNING id`,
+			id.UUID, serial, Observed, now, connectedBy, label(id), strings.TrimSpace(id.Manufacturer), strings.TrimSpace(id.Model)).Scan(&machineID); err != nil {
 			return err
 		}
 		sealed := s.c.s.box.Seal([]byte(management.NewPassword(passwordLength(protocol))), interfacePlace(machineID, protocol))
@@ -594,6 +604,7 @@ func (s *interfaceRecordStep) Do(ctx context.Context) error {
 	if s.c.s.flags != nil {
 		_ = s.c.s.flags.Clear(ctx, certificateFlag(machineID))
 	}
+	s.c.s.keepAssetOf(ctx, machineID)
 	s.c.s.notify(machineID)
 	return nil
 }

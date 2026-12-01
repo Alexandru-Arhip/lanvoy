@@ -474,6 +474,7 @@ func TestAStickPastItsTimeIsRefusedGivesItsAddressBackAndSwitchesOff(t *testing.
 
 func TestAMachineAStickBringsInIsInNoScopeUntilItIsBuilt(t *testing.T) {
 	f := interfaceFixture(t)
+	inv := f.withAssets(t)
 	d := &stickDialer{t: t, uuid: "4c4c4544-0042-3510-8051-b4c04f4e3232", mediumSize: 8e9}
 	f.sticksFor(t, d)
 	k, _ := f.startStick(t, d)
@@ -483,6 +484,11 @@ func TestAMachineAStickBringsInIsInNoScopeUntilItIsBuilt(t *testing.T) {
 	}
 	if m.State != Observed || m.HostName != "MX2041" || m.Management != nil || m.OSReached {
 		t.Errorf("the machine: %+v", m)
+	}
+	// The boot image starts on hardware alone: the machine has its asset.
+	a := assetOf(t, inv, m.ID)
+	if !m.Physical() || a.Name != "MX2041" || a.SerialNumber != "MX2041" {
+		t.Errorf("the asset of a machine a stick brought in: %+v", a)
 	}
 	if n := f.count(t, "SELECT count(*) FROM accounts.scopes WHERE machine_id = $1", m.ID); n != 0 {
 		t.Errorf("%d scopes on a machine a stick brought in", n)
@@ -503,6 +509,9 @@ func TestAMachineAStickBringsInIsInNoScopeUntilItIsBuilt(t *testing.T) {
 	}
 	if n := f.count(t, "SELECT count(*) FROM accounts.scopes WHERE machine_id = $1 AND person_id = $2 AND level = 'whole'", m.ID, f.grace); n != 1 {
 		t.Error("who asked holds no whole scope on the built machine")
+	}
+	if built := assetOf(t, inv, m.ID); built.ID != a.ID {
+		t.Errorf("the built machine's asset: %d, before %d", built.ID, a.ID)
 	}
 }
 

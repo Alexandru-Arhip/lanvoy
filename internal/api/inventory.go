@@ -94,8 +94,15 @@ func assetOut(a inventory.Asset) Asset {
 		RackUnit: a.RackUnit, RackUnits: a.RackUnits, Owner: a.Owner, Supplier: a.Supplier,
 		PurchasedOn: dateOut(a.PurchasedOn), Price: a.Price, Currency: a.Currency, OrderReference: a.OrderReference,
 		WarrantyEnds: dateOut(a.WarrantyEnds), WarrantyProvider: a.WarrantyProvider, Notes: a.Notes,
-		Warranty: AssetWarranty(a.Warranty),
+		Warranty: AssetWarranty(a.Warranty), Machine: optionalID(a.Machine), MachineName: optionalText(a.MachineName),
 	}
+}
+
+func optionalText(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // parseDate reads a date such as 2026-03-31, empty for none.
@@ -168,6 +175,18 @@ func (s *Server) GetAsset(ctx context.Context, req GetAssetRequestObject) (GetAs
 		return nil, err
 	}
 	out := GetAsset200JSONResponse{Asset: assetOut(a), Edits: make([]InventoryEdit, len(edits))}
+	// Its machine's hardware: from its management interface, or else its
+	// system.
+	if a.Machine != 0 {
+		m, err := s.Machines.Machine(ctx, a.Machine)
+		if err != nil {
+			return nil, err
+		}
+		out.Hardware = hardware(m.Hardware)
+		if m.Management != nil && m.Management.Hardware != nil {
+			out.Hardware = hardware(m.Management.Hardware)
+		}
+	}
 	for i, e := range edits {
 		out.Edits[i] = InventoryEdit{At: e.At, Who: e.Who, Part: e.Part, Before: e.Before, After: e.After}
 	}

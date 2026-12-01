@@ -204,15 +204,23 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 			if usableSerial(facts.SerialNumber) {
 				serial = facts.SerialNumber
 			}
+			// A management interface tells the maker and model, where the
+			// machine has one.
+			maker, model := facts.Maker, facts.Model
+			if m.Management != nil {
+				maker, model = m.Maker, m.Model
+			}
 			if _, err := tx.Exec(ctx, `
 				UPDATE live.machines
 				SET read_at = $2, host_name = $3, distribution = $4, version = $5, kernel = $6,
 				    started_at = $7, time_zone = $8, boot_id = $9, products = $10, local_users = $11, settings = $12, packages = $13, updates = $14, network = $15,
 				    serial_number = CASE WHEN $16 <> '' THEN $16 ELSE serial_number END,
+				    maker = $17, model = $18, virtualization = $19, hardware = $20, answered_uuid = NULL, answered_serial = '',
 				    reachable = true, missed_reads = 0, read_error = ''
 				WHERE id = $1`,
 				id, now, facts.HostName, facts.Distribution, facts.Version, facts.Kernel,
-				facts.StartedAt, facts.TimeZone, facts.BootID, facts.Products, facts.Users, facts.Settings, facts.Packages, updates, facts.Network, serial); err != nil {
+				facts.StartedAt, facts.TimeZone, facts.BootID, facts.Products, facts.Users, facts.Settings, facts.Packages, updates, facts.Network, serial,
+				maker, model, facts.Virtualization, facts.Hardware); err != nil {
 				return err
 			}
 			if err := s.recordSeen(ctx, tx, m, facts.Network, now); err != nil {
@@ -231,6 +239,15 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 			id, missed, stillReachable, readErr.Error()); err != nil {
 			return err
 		}
+		// Through Lanvoy's own account, so with its host key, the machine
+		// tells another identity: an engineer confirms whether it is the
+		// same machine.
+		if answered := (*identityError)(nil); errors.As(readErr, &answered) {
+			if _, err := tx.Exec(ctx, "UPDATE live.machines SET answered_uuid = $2, answered_serial = $3 WHERE id = $1",
+				id, answered.uuid, answered.serial); err != nil {
+				return err
+			}
+		}
 		if reachable && !stillReachable {
 			return recordReachability(ctx, tx, id, "lost", readErr.Error())
 		}
@@ -242,6 +259,14 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 	if err == nil && readErr == nil {
 		_ = s.flagPlan(ctx, m, facts.Network)
 		_ = s.checkSupport(ctx, m, facts)
+		// The interface's rounds keep the asset of a machine that has one.
+		if m.Management == nil {
+			m.Virtualization = facts.Virtualization
+			s.keepAsset(ctx, m)
+		}
+	}
+	if answered := (*identityError)(nil); err == nil && (errors.As(readErr, &answered) || readErr == nil && m.Answered != nil) {
+		s.flagIdentity(ctx, id)
 	}
 	return err
 }
@@ -261,7 +286,7 @@ func (s *Service) readMachine(ctx context.Context, m Machine) (Facts, error) {
 		return Facts{}, err
 	}
 	if facts.SystemUUID != m.SystemUUID {
-		return Facts{}, fmt.Errorf("another machine answers at %s: system UUID %s", m.Address, facts.SystemUUID)
+		return Facts{}, &identityError{what: "machine", address: m.Address, uuid: facts.SystemUUID, serial: facts.SerialNumber}
 	}
 	return facts, nil
 }

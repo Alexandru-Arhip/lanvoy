@@ -41,7 +41,8 @@ var (
 	// ErrInvalid means the inventory refuses what was asked, as the error
 	// says.
 	ErrInvalid = errors.New("the inventory refuses it")
-	// ErrInUse means the place still holds places or assets.
+	// ErrInUse means the place still holds places or assets, or the asset
+	// records a machine.
 	ErrInUse = errors.New("it is in use")
 	// ErrNotFound means the inventory has no such entry.
 	ErrNotFound = errors.New("the inventory has no such entry")
@@ -89,6 +90,9 @@ type Service struct {
 	flags   *flags.Service
 	changed func()
 	now     func() time.Time
+	// outOfUse is told when a machine's asset becomes spare or retired;
+	// nil until set.
+	outOfUse func(ctx context.Context, machine, person int64)
 }
 
 // New returns a Service that keeps the inventory in db, connected as the
@@ -124,18 +128,28 @@ func (s *Service) edit(ctx context.Context, f func(tx pgx.Tx) error) error {
 	return nil
 }
 
-// record writes one edit of the inventory to the history, in tx.
-func record(ctx context.Context, tx pgx.Tx, person, asset, place int64, part, before, after string) error {
-	var a, p *int64
-	if asset != 0 {
-		a = &asset
+func nullID(id int64) *int64 {
+	if id == 0 {
+		return nil
 	}
-	if place != 0 {
-		p = &place
-	}
+	return &id
+}
+
+// record writes one edit of a place to the history, in tx.
+func record(ctx context.Context, tx pgx.Tx, person, place int64, part, before, after string) error {
 	_, err := tx.Exec(ctx, `
-		INSERT INTO history.inventory_edits (person_id, asset_id, place_id, part, before, after) VALUES ($1, $2, $3, $4, $5, $6)`,
-		person, a, p, part, before, after)
+		INSERT INTO history.inventory_edits (person_id, place_id, part, before, after) VALUES ($1, $2, $3, $4, $5)`,
+		person, place, part, before, after)
+	return err
+}
+
+// recordAsset writes one edit of an asset to the history, in tx: by person,
+// or by Lanvoy itself for zero, naming the machine the asset records, if
+// any.
+func recordAsset(ctx context.Context, tx pgx.Tx, person, asset, machine int64, part, before, after string) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO history.inventory_edits (person_id, asset_id, machine_id, part, before, after) VALUES ($1, $2, $3, $4, $5, $6)`,
+		nullID(person), asset, nullID(machine), part, before, after)
 	return err
 }
 
@@ -295,7 +309,7 @@ func (s *Service) AddPlace(ctx context.Context, person int64, in PlaceInput) (in
 			in.Parent, in.Name, in.Rack, in.Height).Scan(&id); err != nil {
 			return err
 		}
-		return record(ctx, tx, person, 0, id, "place "+joinPath(within, in.Name), "none", describePlace(in, within))
+		return record(ctx, tx, person, id, "place "+joinPath(within, in.Name), "none", describePlace(in, within))
 	})
 	return id, err
 }
@@ -370,7 +384,7 @@ func (s *Service) EditPlace(ctx context.Context, person, id int64, in PlaceInput
 		if before == in {
 			return nil
 		}
-		return record(ctx, tx, person, 0, id, "place "+old.Path,
+		return record(ctx, tx, person, id, "place "+old.Path,
 			old.Name+", "+describePlace(before, oldWithin), in.Name+", "+describePlace(in, within))
 	})
 }
@@ -408,7 +422,7 @@ func (s *Service) DeletePlace(ctx context.Context, person, id int64) error {
 		if p := byID[old.Parent]; p != nil {
 			within = p.Path
 		}
-		return record(ctx, tx, person, 0, id, "place "+old.Path,
+		return record(ctx, tx, person, id, "place "+old.Path,
 			describePlace(PlaceInput{Rack: old.Rack, Height: old.Height}, within), "none")
 	})
 }
@@ -449,6 +463,10 @@ type Asset struct {
 	PlacePath string
 	// Warranty is "ends soon" or "ended" where the warranty is flagged.
 	Warranty string
+	// Machine is the physical machine the asset records, zero for none,
+	// named MachineName.
+	Machine     int64
+	MachineName string
 }
 
 var (
@@ -529,14 +547,15 @@ func (in AssetInput) check() error {
 // assetColumns are an asset's columns, as scanAsset reads them.
 const assetColumns = `a.id, coalesce(a.tag, ''), a.name, a.kind, a.maker, a.model, coalesce(a.serial_number, ''), a.state,
 	coalesce(a.place_id, 0), coalesce(a.rack_unit, 0), coalesce(a.rack_units, 0), a.owner, a.supplier, a.purchased_on,
-	coalesce(a.price::text, ''), coalesce(a.currency, ''), a.order_reference, a.warranty_ends, a.warranty_provider, a.notes`
+	coalesce(a.price::text, ''), coalesce(a.currency, ''), a.order_reference, a.warranty_ends, a.warranty_provider, a.notes,
+	coalesce(a.machine_id, 0), coalesce((SELECT m.host_name FROM live.machines m WHERE m.id = a.machine_id), '')`
 
 func scanAsset(row pgx.Row) (Asset, error) {
 	var a Asset
 	var purchased, ends *time.Time
 	err := row.Scan(&a.ID, &a.Tag, &a.Name, &a.Kind, &a.Maker, &a.Model, &a.SerialNumber, &a.State,
 		&a.Place, &a.RackUnit, &a.RackUnits, &a.Owner, &a.Supplier, &purchased,
-		&a.Price, &a.Currency, &a.OrderReference, &ends, &a.WarrantyProvider, &a.Notes)
+		&a.Price, &a.Currency, &a.OrderReference, &ends, &a.WarrantyProvider, &a.Notes, &a.Machine, &a.MachineName)
 	if purchased != nil {
 		a.PurchasedOn = *purchased
 	}
@@ -729,7 +748,7 @@ func (s *Service) AddAsset(ctx context.Context, person int64, in AssetInput) (in
 			writeArgs(in)...).Scan(&id); err != nil {
 			return err
 		}
-		return record(ctx, tx, person, id, 0, "asset "+label(in), "none", fmt.Sprintf("%s, %s", in.Kind, in.State))
+		return recordAsset(ctx, tx, person, id, 0, "asset "+label(in), "none", fmt.Sprintf("%s, %s", in.Kind, in.State))
 	})
 	if err != nil {
 		return 0, err
@@ -744,8 +763,10 @@ func (s *Service) EditAsset(ctx context.Context, person, id int64, in AssetInput
 	if err := in.check(); err != nil {
 		return err
 	}
+	var old Asset
 	err := s.edit(ctx, func(tx pgx.Tx) error {
-		old, err := scanAsset(tx.QueryRow(ctx, "SELECT "+assetColumns+" FROM facts.assets a WHERE a.id = $1 FOR UPDATE", id))
+		var err error
+		old, err = scanAsset(tx.QueryRow(ctx, "SELECT "+assetColumns+" FROM facts.assets a WHERE a.id = $1 FOR UPDATE", id))
 		if err != nil {
 			return notFound(err)
 		}
@@ -766,7 +787,7 @@ func (s *Service) EditAsset(ctx context.Context, person, id int64, in AssetInput
 		}
 		for _, f := range fields(byID) {
 			if before, after := f.text(old.AssetInput), f.text(in); before != after {
-				if err := record(ctx, tx, person, id, 0, "asset "+label(old.AssetInput)+": "+f.name, before, after); err != nil {
+				if err := recordAsset(ctx, tx, person, id, old.Machine, "asset "+label(old.AssetInput)+": "+f.name, before, after); err != nil {
 					return err
 				}
 			}
@@ -775,6 +796,14 @@ func (s *Service) EditAsset(ctx context.Context, person, id int64, in AssetInput
 	})
 	if err != nil {
 		return err
+	}
+	if old.Machine != 0 {
+		if err := s.flagDisagreement(ctx, id); err != nil {
+			return err
+		}
+		if in.State != old.State && outOfUse(in.State) && s.outOfUse != nil {
+			s.outOfUse(ctx, old.Machine, person)
+		}
 	}
 	return s.flagWarranty(ctx, id, in)
 }
@@ -839,10 +868,13 @@ func (s *Service) DeleteAsset(ctx context.Context, person, id int64) error {
 		if err != nil {
 			return notFound(err)
 		}
+		if old.Machine != 0 {
+			return fmt.Errorf("%w: %s is the asset of %s, and every physical machine keeps its asset", ErrInUse, label(old.AssetInput), old.MachineName)
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM facts.assets WHERE id = $1", id); err != nil {
 			return err
 		}
-		return record(ctx, tx, person, id, 0, "asset "+label(old.AssetInput), fmt.Sprintf("%s, %s", old.Kind, old.State), "none")
+		return recordAsset(ctx, tx, person, id, 0, "asset "+label(old.AssetInput), fmt.Sprintf("%s, %s", old.Kind, old.State), "none")
 	})
 	if err != nil || s.flags == nil {
 		return err
@@ -916,8 +948,8 @@ type Edit struct {
 // Edits returns an asset's edits, newest first.
 func (s *Service) Edits(ctx context.Context, asset int64) ([]Edit, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT e.recorded_at, p.name, e.part, e.before, e.after
-		FROM history.inventory_edits e JOIN accounts.people p ON p.id = e.person_id
+		SELECT e.recorded_at, coalesce(p.name, 'Lanvoy'), e.part, e.before, e.after
+		FROM history.inventory_edits e LEFT JOIN accounts.people p ON p.id = e.person_id
 		WHERE e.asset_id = $1 ORDER BY e.recorded_at DESC, e.id DESC`, asset)
 	if err != nil {
 		return nil, fmt.Errorf("read the asset's edits: %w", err)

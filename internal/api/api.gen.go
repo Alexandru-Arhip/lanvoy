@@ -57,6 +57,24 @@ func (e AccountState) Valid() bool {
 	}
 }
 
+// Defines values for AnsweredIdentityThrough.
+const (
+	ItsManagementInterface AnsweredIdentityThrough = "its management interface"
+	ItsSystem              AnsweredIdentityThrough = "its system"
+)
+
+// Valid indicates whether the value is a known member of the AnsweredIdentityThrough enum.
+func (e AnsweredIdentityThrough) Valid() bool {
+	switch e {
+	case ItsManagementInterface:
+		return true
+	case ItsSystem:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AssetWarranty.
 const (
 	Empty    AssetWarranty = ""
@@ -178,7 +196,9 @@ const (
 	EntryKindBackup                   EntryKind = "backup"
 	EntryKindChange                   EntryKind = "change"
 	EntryKindConsoleSession           EntryKind = "console session"
+	EntryKindIdentityChange           EntryKind = "identity change"
 	EntryKindInventoryEdit            EntryKind = "inventory edit"
+	EntryKindMachineGone              EntryKind = "machine gone"
 	EntryKindMachineInterfaceLost     EntryKind = "machine interface lost"
 	EntryKindMachineInterfaceRegained EntryKind = "machine interface regained"
 	EntryKindMachineLost              EntryKind = "machine lost"
@@ -215,7 +235,11 @@ func (e EntryKind) Valid() bool {
 		return true
 	case EntryKindConsoleSession:
 		return true
+	case EntryKindIdentityChange:
+		return true
 	case EntryKindInventoryEdit:
+		return true
+	case EntryKindMachineGone:
 		return true
 	case EntryKindMachineInterfaceLost:
 		return true
@@ -755,6 +779,19 @@ type AddressPlan struct {
 	Vlans       []Vlan            `json:"vlans"`
 }
 
+// AnsweredIdentity Another identity a machine answers with through Lanvoy's own account,
+// until someone confirms it is the same machine. Nothing reaches the
+// machine meanwhile.
+type AnsweredIdentity struct {
+	// SerialNumber The serial number its system reads; empty through a management interface.
+	SerialNumber string                  `json:"serialNumber"`
+	Through      AnsweredIdentityThrough `json:"through"`
+	Uuid         string                  `json:"uuid"`
+}
+
+// AnsweredIdentityThrough defines model for AnsweredIdentity.Through.
+type AnsweredIdentityThrough string
+
 // ApplyUpdate defines model for ApplyUpdate.
 type ApplyUpdate struct {
 	// Version The version to apply, as the state of updates showed it.
@@ -794,16 +831,22 @@ type ApprovalRequest struct {
 
 // Asset An asset, as AssetFields describes, with what the inventory adds.
 type Asset struct {
-	Currency       string    `json:"currency"`
-	Id             int64     `json:"id"`
-	Kind           AssetKind `json:"kind"`
-	Maker          string    `json:"maker"`
-	Model          string    `json:"model"`
-	Name           string    `json:"name"`
-	Notes          string    `json:"notes"`
-	OrderReference string    `json:"orderReference"`
-	Owner          string    `json:"owner"`
-	Place          int64     `json:"place"`
+	Currency string    `json:"currency"`
+	Id       int64     `json:"id"`
+	Kind     AssetKind `json:"kind"`
+
+	// Machine The physical machine it records; absent for none.
+	Machine *int64 `json:"machine,omitempty"`
+
+	// MachineName The machine's host name; absent for none.
+	MachineName    *string `json:"machineName,omitempty"`
+	Maker          string  `json:"maker"`
+	Model          string  `json:"model"`
+	Name           string  `json:"name"`
+	Notes          string  `json:"notes"`
+	OrderReference string  `json:"orderReference"`
+	Owner          string  `json:"owner"`
+	Place          int64   `json:"place"`
 
 	// PlacePath Its place's path; empty for none.
 	PlacePath    string     `json:"placePath"`
@@ -875,6 +918,9 @@ type AssetPage struct {
 
 	// Edits Its edits, newest first.
 	Edits []InventoryEdit `json:"edits"`
+
+	// Hardware Its machine's hardware, as its management interface last read it, or else its system; absent without a machine or a read.
+	Hardware *Hardware `json:"hardware,omitempty"`
 }
 
 // AssetState defines model for AssetState.
@@ -1146,6 +1192,12 @@ type Hardware struct {
 	Sensors      []Sensor       `json:"sensors"`
 }
 
+// IdentityConfirmation defines model for IdentityConfirmation.
+type IdentityConfirmation struct {
+	// Uuid The system UUID the machine answers with, as shown.
+	Uuid string `json:"uuid"`
+}
+
 // InspectRequest defines model for InspectRequest.
 type InspectRequest struct {
 	// Subnet The plan's subnet whose next free address the boot image takes.
@@ -1318,12 +1370,23 @@ type LocalUserMachines struct {
 type Machine struct {
 	Address string `json:"address"`
 
+	// AnsweredIdentity Another identity a machine answers with through Lanvoy's own account,
+	// until someone confirms it is the same machine. Nothing reaches the
+	// machine meanwhile.
+	AnsweredIdentity *AnsweredIdentity `json:"answeredIdentity,omitempty"`
+
 	// ApprovalForEveryChange Every change reaching the machine needs approval, not only risky ones.
-	ApprovalForEveryChange bool      `json:"approvalForEveryChange"`
-	ConnectedAt            time.Time `json:"connectedAt"`
-	Distribution           string    `json:"distribution"`
-	HostName               string    `json:"hostName"`
-	Id                     int64     `json:"id"`
+	ApprovalForEveryChange bool `json:"approvalForEveryChange"`
+
+	// Asset Its asset; absent for a machine that is not physical.
+	Asset        *int64    `json:"asset,omitempty"`
+	ConnectedAt  time.Time `json:"connectedAt"`
+	Distribution string    `json:"distribution"`
+
+	// GoneAt When it left the model, wiped with its asset spare or retired; absent while it is in it.
+	GoneAt   *time.Time `json:"goneAt,omitempty"`
+	HostName string     `json:"hostName"`
+	Id       int64      `json:"id"`
 
 	// Inspection What Lanvoy's boot image last read of a machine.
 	Inspection *Inspection `json:"inspection,omitempty"`
@@ -1332,11 +1395,15 @@ type Machine struct {
 	// LocalUsers Its local users, UID 1000 and up, once read.
 	LocalUsers []LocalUser `json:"localUsers"`
 
+	// Maker The maker its hardware identity reads, from its management interface where it has one, or else from its system or Lanvoy's boot image.
+	Maker string `json:"maker"`
+
 	// ManagementInterface A machine's management interface: the power and health read each
 	// round, and the hardware read every hour and after each change of
 	// Lanvoy's. Over IPMI, each round reads every sensor too.
 	ManagementInterface *ManagementInterface `json:"managementInterface,omitempty"`
 	MissedReads         int                  `json:"missedReads"`
+	Model               string               `json:"model"`
 
 	// Network The machine's network, once read; IPv4 only, without loopback and the interfaces guests and containers bring.
 	Network *MachineNetwork `json:"network,omitempty"`
@@ -1346,6 +1413,9 @@ type Machine struct {
 
 	// Packages The packages installed by choice, once read.
 	Packages *Packages `json:"packages,omitempty"`
+
+	// Physical It is physical, so it has an asset; it has a management interface, its system runs on no hypervisor, or Lanvoy's boot image read it.
+	Physical bool `json:"physical"`
 
 	// Products What the machine runs beyond its distribution, such as Proxmox VE.
 	Products  []Product `json:"products"`
@@ -1360,14 +1430,20 @@ type Machine struct {
 	Settings *Settings `json:"settings,omitempty"`
 
 	// StartedAt When its operating system started; absent until Lanvoy reaches one.
-	StartedAt  *time.Time   `json:"startedAt,omitempty"`
-	State      MachineState `json:"state"`
-	SystemUuid string       `json:"systemUuid"`
-	TimeZone   string       `json:"timeZone"`
+	StartedAt *time.Time   `json:"startedAt,omitempty"`
+	State     MachineState `json:"state"`
+
+	// SystemHardware Its processors, memory, disks and network cards, as its system reads them; absent until read.
+	SystemHardware *Hardware `json:"systemHardware,omitempty"`
+	SystemUuid     string    `json:"systemUuid"`
+	TimeZone       string    `json:"timeZone"`
 
 	// Updates The machine's updates, once read.
 	Updates *MachineUpdates `json:"updates,omitempty"`
 	Version string          `json:"version"`
+
+	// Virtualization What its system runs on, as systemd-detect-virt reports it, "none" on hardware; empty where unknown.
+	Virtualization string `json:"virtualization"`
 
 	// WaitingStick A USB stick's copy of Lanvoy's boot image, made for one installation.
 	WaitingStick *Stick `json:"waitingStick,omitempty"`
@@ -2247,6 +2323,9 @@ type PreviewConnectInterfaceJSONRequestBody = ConnectInterfaceRequest
 // PreviewApprovalForEveryChangeJSONRequestBody defines body for PreviewApprovalForEveryChange for application/json ContentType.
 type PreviewApprovalForEveryChangeJSONRequestBody = ApprovalMark
 
+// ConfirmIdentityJSONRequestBody defines body for ConfirmIdentity for application/json ContentType.
+type ConfirmIdentityJSONRequestBody = IdentityConfirmation
+
 // PreviewInspectJSONRequestBody defines body for PreviewInspect for application/json ContentType.
 type PreviewInspectJSONRequestBody = InspectRequest
 
@@ -2477,6 +2556,9 @@ type ServerInterface interface {
 	// PreviewConsoleGrant Preview a grant to open the console of a machine where every change needs approval, once
 	// (POST /machines/{machine}/console/grant)
 	PreviewConsoleGrant(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// ConfirmIdentity Confirm that a machine answering with another system UUID is the same machine
+	// (POST /machines/{machine}/identity)
+	ConfirmIdentity(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// PreviewInspect Preview inspecting a machine through Lanvoy's boot image, started as virtual media
 	// (POST /machines/{machine}/inspect)
 	PreviewInspect(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -3577,6 +3659,32 @@ func (siw *ServerInterfaceWrapper) PreviewConsoleGrant(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewConsoleGrant(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfirmIdentity operation middleware
+func (siw *ServerInterfaceWrapper) ConfirmIdentity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfirmIdentity(w, r, machine)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4820,6 +4928,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect", wrapper.PreviewConnect)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect-interface", wrapper.PreviewConnectInterface)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}", wrapper.GetMachine)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/identity", wrapper.ConfirmIdentity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/adopt", wrapper.PreviewAdopt)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/approval", wrapper.PreviewApprovalForEveryChange)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/terminal/check", wrapper.CheckTerminal)
@@ -6247,6 +6356,20 @@ func (response RemoveAsset404JSONResponse) VisitRemoveAssetResponse(w http.Respo
 	return err
 }
 
+type RemoveAsset409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveAsset409JSONResponse) VisitRemoveAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetAssetRequestObject struct {
 	Asset int64 `json:"asset"`
 }
@@ -7387,6 +7510,93 @@ func (response PreviewConsoleGrant422JSONResponse) VisitPreviewConsoleGrantRespo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmIdentityRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *ConfirmIdentityJSONRequestBody
+}
+
+type ConfirmIdentityResponseObject interface {
+	VisitConfirmIdentityResponse(w http.ResponseWriter) error
+}
+
+type ConfirmIdentity204Response struct {
+}
+
+func (response ConfirmIdentity204Response) VisitConfirmIdentityResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ConfirmIdentity400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ConfirmIdentity400JSONResponse) VisitConfirmIdentityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmIdentity401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ConfirmIdentity401JSONResponse) VisitConfirmIdentityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmIdentity403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ConfirmIdentity403JSONResponse) VisitConfirmIdentityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmIdentity404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ConfirmIdentity404JSONResponse) VisitConfirmIdentityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmIdentity409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ConfirmIdentity409JSONResponse) VisitConfirmIdentityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11267,6 +11477,9 @@ type StrictServerInterface interface {
 	// PreviewConsoleGrant Preview a grant to open the console of a machine where every change needs approval, once
 	// (POST /machines/{machine}/console/grant)
 	PreviewConsoleGrant(ctx context.Context, request PreviewConsoleGrantRequestObject) (PreviewConsoleGrantResponseObject, error)
+	// ConfirmIdentity Confirm that a machine answering with another system UUID is the same machine
+	// (POST /machines/{machine}/identity)
+	ConfirmIdentity(ctx context.Context, request ConfirmIdentityRequestObject) (ConfirmIdentityResponseObject, error)
 	// PreviewInspect Preview inspecting a machine through Lanvoy's boot image, started as virtual media
 	// (POST /machines/{machine}/inspect)
 	PreviewInspect(ctx context.Context, request PreviewInspectRequestObject) (PreviewInspectResponseObject, error)
@@ -12650,6 +12863,39 @@ func (sh *strictHandler) PreviewConsoleGrant(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewConsoleGrantResponseObject); ok {
 		if err := validResponse.VisitPreviewConsoleGrantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConfirmIdentity operation middleware
+func (sh *strictHandler) ConfirmIdentity(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request ConfirmIdentityRequestObject
+
+	request.Machine = machine
+
+	var body ConfirmIdentityJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ConfirmIdentity(ctx, request.(ConfirmIdentityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmIdentity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConfirmIdentityResponseObject); ok {
+		if err := validResponse.VisitConfirmIdentityResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

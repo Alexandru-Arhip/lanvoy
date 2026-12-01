@@ -175,6 +175,21 @@ func (s *Service) MayApprove(ctx context.Context, person int64, targets []string
 	return true, nil
 }
 
+// MayDecide reports whether person may decide about a machine without a
+// change, as confirming its identity: they hold the whole scope on it, or
+// may approve changes reaching it.
+func (s *Service) MayDecide(ctx context.Context, person, machine int64) (bool, error) {
+	targets := []string{fmt.Sprintf("machine:%d", machine)}
+	reached, err := s.reaches(ctx, person, targets)
+	if err != nil {
+		return false, err
+	}
+	if len(reached) == 1 && reached[0].covered {
+		return true, nil
+	}
+	return s.MayApprove(ctx, person, targets)
+}
+
 // GiveScopeParameters give a person a scope on a machine, and name the level
 // they had there, if any, which undoing gives back.
 type GiveScopeParameters struct {

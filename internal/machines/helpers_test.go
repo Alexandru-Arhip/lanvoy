@@ -77,6 +77,9 @@ type pretendMachine struct {
 	// dropsAtPoweroff: the connection ends before poweroff's status
 	// arrives.
 	dropsAtPoweroff bool
+	// hardware is what readHardwareShell prints of its parts; empty for
+	// nothing.
+	hardware string
 	// sudoLater: sudo is missing for this many checks, as on Proxmox before
 	// it fetches sudo.
 	sudoLater int
@@ -520,6 +523,8 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 		f := p.facts
 		out := fmt.Appendf(nil, "system_uuid=%s\nserial_number=%s\nhost_name=%s\ndistribution=%s\nversion=%s\nkernel=%s\nstarted=%d\ntime_zone=%s\nboot_id=%s\n",
 			strings.ToUpper(f.SystemUUID), f.SerialNumber, f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt.Unix(), f.TimeZone, f.BootID)
+		// As readHardwareShell prints them.
+		out = fmt.Appendf(out, "virtualization=%s\nmaker=%s\nmodel=%s\n%s", f.Virtualization, f.Maker, f.Model, p.hardware)
 		// As the read script prints them: each user, then that they were read.
 		names := slices.Sorted(maps.Keys(p.users))
 		for _, name := range names {

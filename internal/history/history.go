@@ -35,6 +35,8 @@ const (
 	PlanEdit        = "plan edit"
 	USBStick        = "USB stick"
 	InventoryEdit   = "inventory edit"
+	IdentityChange  = "identity change"
+	MachineGone     = "machine gone"
 )
 
 // Entry is one event in the history.

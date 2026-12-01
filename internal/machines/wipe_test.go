@@ -472,7 +472,8 @@ func TestAWipeForgetsTheOperatingSystemAndItsAddresses(t *testing.T) {
 	}
 	for _, sql := range []string{
 		`INSERT INTO live.machine_access (machine_id, username, private_key, host_key) VALUES ($1, 'lanvoy', '\x00', 'ssh-ed25519 AAAA')`,
-		`UPDATE live.machines SET address = '127.0.0.12', host_name = 'web-1', distribution = 'debian', version = '13', state = 'built' WHERE id = $1`,
+		`UPDATE live.machines SET address = '127.0.0.12', host_name = 'web-1', distribution = 'debian', version = '13', state = 'built',
+		                         virtualization = 'none', hardware = '{"memoryGiB": 64}' WHERE id = $1`,
 	} {
 		if _, err := f.db.Superuser.Exec(t.Context(), sql, m.ID); err != nil {
 			t.Fatal(err)
@@ -485,7 +486,8 @@ func TestAWipeForgetsTheOperatingSystemAndItsAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wiped.OSReached || wiped.Address != "" || wiped.HostName != "MX2041" || wiped.Distribution != "" || wiped.State != Observed || wiped.Management == nil {
+	if wiped.OSReached || wiped.Address != "" || wiped.HostName != "MX2041" || wiped.Distribution != "" || wiped.State != Observed || wiped.Management == nil ||
+		wiped.Virtualization != "" || wiped.Hardware != nil {
 		t.Errorf("the machine: %+v", wiped)
 	}
 	if !strings.Contains(fmt.Sprint(plan.entries()), "take back 127.0.0.12") {

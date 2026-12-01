@@ -226,6 +226,8 @@ func (s *Service) Inspection(ctx context.Context, machine int64) (*Inspection, e
 	return &i, nil
 }
 
+// recordInspection keeps what the boot image read of a machine, which is
+// physical, since the image starts on hardware alone.
 func (s *Service) recordInspection(ctx context.Context, machine int64, report boot.Report) error {
 	_, err := s.db.Exec(ctx, `
 		INSERT INTO live.inspections (machine_id, inspected_at, report) VALUES ($1, $2, $3)
@@ -234,6 +236,7 @@ func (s *Service) recordInspection(ctx context.Context, machine int64, report bo
 	if err != nil {
 		return fmt.Errorf("record the inspection: %w", err)
 	}
+	s.keepAssetOf(ctx, machine)
 	s.notify(machine)
 	return nil
 }

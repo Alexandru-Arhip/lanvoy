@@ -127,6 +127,8 @@ type Service struct {
 	wipePoll time.Duration
 	// stickReaches holds the sticks Lanvoy is reaching, one reach each.
 	stickReaches sync.Map
+	// assets keeps the asset of every physical machine; nil until set.
+	assets Assets
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it
@@ -329,11 +331,35 @@ type Machine struct {
 
 	// Updates are what the record holds of its updates; nil until read.
 	Updates *Updates
+
+	// Answered is the identity it answered with through Lanvoy's own
+	// account once that no longer matched, until an engineer confirms it
+	// is the same machine; nil without one.
+	Answered *AnsweredIdentity
+	// GoneAt is when it left the model; zero while it is in it.
+	GoneAt time.Time
 }
 
-// Machines returns every connected machine.
+// AnsweredIdentity is an identity a machine answered with through Lanvoy's
+// own account, other than its own: Through says where, "its system" or "its
+// management interface". A management interface reports no serial number
+// each round.
+type AnsweredIdentity struct {
+	UUID         string
+	SerialNumber string
+	Through      string
+}
+
+// Physical reports whether a machine is physical: it has a management
+// interface, its system reports running on no hypervisor, or Lanvoy's boot
+// image read it, which starts on hardware alone.
+func (m Machine) Physical() bool {
+	return m.Management != nil || m.Virtualization == "none" || m.Inspection != nil
+}
+
+// Machines returns every connected machine, leaving out those gone.
 func (s *Service) Machines(ctx context.Context) ([]Machine, error) {
-	rows, err := s.db.Query(ctx, "SELECT id FROM live.machines ORDER BY id")
+	rows, err := s.db.Query(ctx, "SELECT id FROM live.machines WHERE gone_at IS NULL ORDER BY id")
 	if err != nil {
 		return nil, fmt.Errorf("list the machines: %w", err)
 	}
@@ -370,17 +396,21 @@ func (s *Service) machineAt(ctx context.Context, address string) (Machine, error
 func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Machine, error) {
 	var m Machine
 	var local []string
-	var readAt, startedAt, wipedAt *time.Time
+	var readAt, startedAt, wipedAt, goneAt *time.Time
+	var answeredUUID *string
+	var answeredSerial string
 	err := s.db.QueryRow(ctx, `
 		SELECT id, system_uuid::text, serial_number, address, state, connected_at, read_at,
 		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, updates, network,
 		       reachable, missed_reads, read_error, approval_for_every_change, wiped_at, coalesce(wiped_by, 0),
 		       ARRAY(SELECT username FROM live.local_users u WHERE u.machine_id = live.machines.id),
-		       EXISTS (SELECT FROM live.machine_access a WHERE a.machine_id = live.machines.id)
+		       EXISTS (SELECT FROM live.machine_access a WHERE a.machine_id = live.machines.id),
+		       maker, model, virtualization, hardware, answered_uuid::text, answered_serial, gone_at
 		FROM live.machines WHERE `+where, arg).Scan(
 		&m.ID, &m.SystemUUID, &m.SerialNumber, &m.Address, &m.State, &m.ConnectedAt, &readAt,
 		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &startedAt, &m.TimeZone, &m.BootID, &m.Products, &m.Users, &m.Settings, &m.Packages, &m.Updates, &m.Network,
-		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange, &wipedAt, &m.WipedBy, &local, &m.OSReached)
+		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange, &wipedAt, &m.WipedBy, &local, &m.OSReached,
+		&m.Maker, &m.Model, &m.Virtualization, &m.Hardware, &answeredUUID, &answeredSerial, &goneAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Machine{}, ErrNoMachine
 	}
@@ -396,6 +426,9 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 	if wipedAt != nil {
 		m.WipedAt = *wipedAt
 	}
+	if goneAt != nil {
+		m.GoneAt = *goneAt
+	}
 	for i := range m.Users {
 		m.Users[i].Local = slices.Contains(local, m.Users[i].Name)
 	}
@@ -407,6 +440,12 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 	}
 	if m.WaitingStick, err = s.waitingStick(ctx, m.ID); err != nil {
 		return Machine{}, err
+	}
+	switch {
+	case answeredUUID != nil:
+		m.Answered = &AnsweredIdentity{UUID: *answeredUUID, SerialNumber: answeredSerial, Through: "its system"}
+	case m.Management != nil && m.Management.AnsweredUUID != "":
+		m.Answered = &AnsweredIdentity{UUID: m.Management.AnsweredUUID, Through: "its management interface"}
 	}
 	return m, nil
 }

@@ -122,6 +122,7 @@ export function Inventory() {
               <th>Place</th>
               <th>Serial number</th>
               <th>Warranty</th>
+              <th>Machine</th>
             </tr>
           </thead>
           <tbody>
@@ -138,6 +139,16 @@ export function Inventory() {
                 <td>{whereText(a)}</td>
                 <td>{a.serialNumber}</td>
                 <td>{warrantyText(a)}</td>
+                <td>
+                  {a.machine !== undefined && (
+                    <Link
+                      to="/machines/$machine"
+                      params={{ machine: a.machine }}
+                    >
+                      {a.machineName}
+                    </Link>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

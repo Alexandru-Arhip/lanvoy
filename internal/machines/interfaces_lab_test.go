@@ -5,6 +5,7 @@ package machines
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/ipmi"
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
@@ -83,6 +85,16 @@ func TestLabTheBlankMachineThroughItsInterface(t *testing.T) {
 		}
 	})
 
+	// An engineer entered lab-metal's asset before it was connected, with
+	// its serial number, and another maker and model than it reads.
+	serial := strings.ToUpper(strings.ReplaceAll(uuid, "-", ""))
+	inv := svc.assets.(*inventory.Service)
+	entered, err := inv.AddAsset(ctx, grace, inventory.AssetInput{Name: "Metal box", Kind: "server", Tag: "IT-0716",
+		Maker: "Dell Inc.", Model: "PowerEdge R650", SerialNumber: strings.ToLower(serial)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	labConnectInterface(t, svc, engine, grace, labMetalInterface)
 	mi, err := svc.interfaceAt(ctx, labMetalInterface, Redfish)
 	if err != nil || mi == nil {
@@ -92,7 +104,13 @@ func TestLabTheBlankMachineThroughItsInterface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serial := strings.ToUpper(strings.ReplaceAll(uuid, "-", ""))
+	// sushy-tools gives its own name as the maker, and no model.
+	a := labAsset(t, svc, m.ID)
+	flag := labFlag(t, svc, fmt.Sprintf("asset disagreement:%d", entered))
+	t.Logf("lab-metal: maker %q, model %q; its asset %d, flagged %q", m.Maker, m.Model, a.ID, flag)
+	if a.ID != entered || !m.Physical() || flag != "The asset Metal box (IT-0716) disagrees with "+serial+", which reads maker Sushy Emulator, not Dell Inc." {
+		t.Errorf("lab-metal's asset: %+v, flagged %q", a, flag)
+	}
 	if m.SystemUUID != uuid || m.HostName != serial || m.OSReached || m.State != Observed {
 		t.Fatalf("lab-metal: %+v", m)
 	}
@@ -125,6 +143,9 @@ func TestLabTheBlankMachineThroughItsInterface(t *testing.T) {
 	hw := m.Management.Hardware
 	if m.Management.State.Power != management.PowerOff || hw == nil {
 		t.Fatalf("read: %+v", m.Management)
+	}
+	if m.Maker != "Sushy Emulator" {
+		t.Errorf("the maker read: %q", m.Maker)
 	}
 	t.Logf("hardware: %+v", *hw)
 	// sushy-tools gives the cores as a string, as some interfaces do.
@@ -469,6 +490,12 @@ func TestLabAnInterfaceJoinsTheMachineManagedOverSSH(t *testing.T) {
 		return engine.Preview(ctx, grace, AdoptKind, MachineParameters{Machine: m.ID})
 	})
 
+	// Over SSH alone, lab-1 is a KVM guest, with no asset; its interface
+	// makes it physical, and its asset holds the hardware the interface
+	// reads.
+	if a := labAsset(t, svc, m.ID); a.ID != 0 {
+		t.Errorf("lab-1 over SSH has an asset: %+v", a)
+	}
 	p := labConnectInterface(t, svc, engine, grace, labOneInterface)
 	if want := "as the interface of lab-1, which Lanvoy knows already: its system UUID, " + m.SystemUUID + ", matches"; !strings.Contains(p.Steps[0].Name, want) {
 		t.Fatalf("record step: %s", p.Steps[0].Name)
@@ -486,6 +513,12 @@ func TestLabAnInterfaceJoinsTheMachineManagedOverSSH(t *testing.T) {
 	}
 	svc.pendingWork.Wait()
 	boot := joined.BootID
+	joined, _ = svc.Machine(ctx, m.ID)
+	// The interface tells the maker, not the system, which reads QEMU.
+	if a := labAsset(t, svc, m.ID); a.ID == 0 || a.Name != "lab-1" || a.Kind != "server" || a.Maker != "Sushy Emulator" || joined.Maker != "Sushy Emulator" ||
+		joined.Management.Hardware == nil || len(joined.Management.Hardware.Processors) == 0 {
+		t.Errorf("lab-1's asset: %+v, hardware %+v", a, joined.Management.Hardware)
+	}
 
 	report := labRun(t, engine, grace, func() (changes.Preview, error) {
 		return engine.Preview(ctx, grace, ShutDownKind, PowerParameters{Machines: []int64{m.ID}})
