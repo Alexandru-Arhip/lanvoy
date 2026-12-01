@@ -1300,16 +1300,107 @@ describe("scopes", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Person" }), {
       target: { value: "2" },
     });
-    fireEvent.change(screen.getByRole("combobox", { name: "Machine" }), {
-      target: { value: "3" },
+    fireEvent.change(screen.getByRole("combobox", { name: "On" }), {
+      target: { value: "machine:3" },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Preview giving the whole scope" }),
+      screen.getByRole("button", { name: "Preview giving the scope" }),
     );
     await waitFor(() => {
       expect(
         requests.find((r) => r.path === "/api/v1/people/2/scopes")?.body,
       ).toEqual({ machine: 3, level: "whole" });
+    });
+  });
+
+  test("a cluster's guests scope is given, and a cluster's scope removed", async () => {
+    const requests = renderApp("/people", [
+      session,
+      {
+        method: "GET",
+        path: "/people",
+        status: 200,
+        body: peopleList.map((p) =>
+          p.person === 2
+            ? {
+                ...p,
+                scopes: [{ cluster: 4, clusterName: "office", level: "whole" }],
+              }
+            : p,
+        ),
+      },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      {
+        method: "GET",
+        path: "/clusters",
+        status: 200,
+        body: [{ id: 4, name: "office" }],
+      },
+      {
+        method: "POST",
+        path: "/people/2/scopes",
+        status: 201,
+        body: { ...report, change: 12 },
+      },
+      { method: "GET", path: "/changes/12", status: 200, body: report },
+    ]);
+    expect((await screen.findByTestId("scopes-ada")).textContent).toContain(
+      "the cluster office, whole",
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: "Person" }), {
+      target: { value: "2" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "On" }), {
+      target: { value: "cluster:4" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Level" }), {
+      target: { value: "guests" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview giving the scope" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/people/2/scopes")?.body,
+      ).toEqual({ cluster: 4, level: "guests" });
+    });
+  });
+
+  test("a cluster's scope is removed through its own path", async () => {
+    const requests = renderApp("/people", [
+      session,
+      {
+        method: "GET",
+        path: "/people",
+        status: 200,
+        body: peopleList.map((p) =>
+          p.person === 2
+            ? {
+                ...p,
+                scopes: [{ cluster: 4, clusterName: "office", level: "whole" }],
+              }
+            : p,
+        ),
+      },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      { method: "GET", path: "/clusters", status: 200, body: [] },
+      {
+        method: "POST",
+        path: "/people/2/cluster-scopes/4/remove",
+        status: 201,
+        body: { ...report, change: 13 },
+      },
+      { method: "GET", path: "/changes/13", status: 200, body: report },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Remove the scope of Ada Example on the cluster office",
+      }),
+    );
+    await waitFor(() => {
+      expect(requests.map((r) => r.path)).toContain(
+        "/api/v1/people/2/cluster-scopes/4/remove",
+      );
     });
   });
 
@@ -3271,5 +3362,230 @@ describe("spreadsheets of assets", () => {
         .getByRole("link", { name: "import a spreadsheet" })
         .getAttribute("href"),
     ).toBe("/inventory/import");
+  });
+});
+
+describe("clusters", () => {
+  const office: Schemas["Cluster"] = {
+    id: 4,
+    platformId: "mhnvtcwukmwyjjsbshvv",
+    name: "office",
+    connectedAt: "2026-12-01T10:00:00Z",
+    readAt: "2026-12-01T10:05:00Z",
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+    status: {
+      standalone: false,
+      majority: false,
+      version: "9.3.1",
+      members: [
+        {
+          name: "pve-1",
+          address: "192.168.150.21",
+          online: true,
+          cpus: 8,
+          cpuUsed: 0.25,
+          memory: 16 * 2 ** 30,
+          memoryUsed: 4 * 2 ** 30,
+          disk: 100 * 2 ** 30,
+          diskUsed: 25 * 2 ** 30,
+          machine: 3,
+        },
+        {
+          name: "pve-2",
+          address: "192.168.150.22",
+          online: false,
+          cpus: 8,
+          cpuUsed: 0,
+          memory: 16 * 2 ** 30,
+          memoryUsed: 0,
+          disk: 100 * 2 ** 30,
+          diskUsed: 0,
+        },
+      ],
+      storage: [
+        {
+          name: "local-lvm",
+          node: "pve-1",
+          type: "lvmthin",
+          shared: false,
+          size: 100 * 2 ** 30,
+          used: 40 * 2 ** 30,
+        },
+      ],
+    },
+  };
+  const guest: Schemas["Guest"] = {
+    kind: "qemu",
+    id: 100,
+    name: "db",
+    node: "pve-1",
+    state: "running",
+    template: false,
+    cpus: 2,
+    memory: 2 * 2 ** 30,
+    disks: [
+      {
+        name: "scsi0",
+        storage: "local-lvm",
+        volume: "vm-100-disk-0",
+        size: 32 * 2 ** 30,
+      },
+    ],
+    cards: [
+      { name: "net0", mac: "bc:24:11:00:00:01", bridge: "vmbr0", vlan: 20 },
+    ],
+    snapshots: [],
+    interfaces: [
+      {
+        name: "eth0",
+        mac: "bc:24:11:00:00:01",
+        addresses: ["192.168.20.5/24"],
+      },
+    ],
+    readAt: "2026-12-01T10:05:00Z",
+  };
+  const guestMachine = {
+    id: 9,
+    systemUuid: "6f1c2a9e-0000-4000-8000-000000000100",
+    serialNumber: "",
+    osReached: false,
+    address: "",
+    state: "observed",
+    connectedAt: "2026-12-01T10:00:00Z",
+    hostName: "db",
+    distribution: "",
+    version: "",
+    kernel: "",
+    timeZone: "",
+    products: [],
+    approvalForEveryChange: false,
+    localUsers: [],
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+    maker: "",
+    model: "",
+    virtualization: "",
+    physical: false,
+    cluster: { id: 4, name: "office", guest, host: 3, majority: false },
+  };
+
+  test("the list shows each cluster's members and majority, and one connects through a member Lanvoy reaches", async () => {
+    const requests = renderApp("/clusters", [
+      session,
+      { method: "GET", path: "/clusters", status: 200, body: [office] },
+      {
+        method: "POST",
+        path: "/clusters/connect",
+        status: 201,
+        body: { ...report, change: 21 },
+      },
+      { method: "GET", path: "/changes/21", status: 200, body: report },
+    ]);
+    const row = await screen.findByTestId("cluster-4");
+    expect(row.textContent).toContain("1 of 2 members online");
+    expect(row.textContent).toContain("lost");
+    fireEvent.change(screen.getByLabelText("Address of a member"), {
+      target: { value: "192.168.150.14" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview connecting the cluster" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/clusters/connect")?.body,
+      ).toEqual({ address: "192.168.150.14" });
+    });
+    expect(requests.some((r) => r.path === "/api/v1/credentials")).toBe(false);
+  });
+
+  test("an account for the members Lanvoy does not reach is kept apart first", async () => {
+    const requests = renderApp("/clusters", [
+      session,
+      { method: "GET", path: "/clusters", status: 200, body: [] },
+      {
+        method: "POST",
+        path: "/credentials",
+        status: 201,
+        body: { handle: "h-1" },
+      },
+      {
+        method: "POST",
+        path: "/clusters/connect",
+        status: 201,
+        body: { ...report, change: 21 },
+      },
+      { method: "GET", path: "/changes/21", status: 200, body: report },
+    ]);
+    fireEvent.change(await screen.findByLabelText("Address of a member"), {
+      target: { value: "192.168.150.21" },
+    });
+    fireEvent.change(screen.getByLabelText(/^User name for the members/), {
+      target: { value: "root" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "correct horse battery" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview connecting the cluster" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/clusters/connect")?.body,
+      ).toEqual({ address: "192.168.150.21", credentials: "h-1" });
+    });
+    expect(
+      requests.find((r) => r.path === "/api/v1/credentials")?.body,
+    ).toEqual({ username: "root", password: "correct horse battery" });
+  });
+
+  test("a cluster's page shows its members, storage and guests, and that it lost its majority", async () => {
+    renderApp("/clusters/4", [
+      session,
+      { method: "GET", path: "/clusters/4", status: 200, body: office },
+      { method: "GET", path: "/machines", status: 200, body: [guestMachine] },
+    ]);
+    expect((await screen.findByTestId("majority")).textContent).toBe("lost");
+    expect(screen.getByRole("alert").textContent).toContain(
+      "office has lost its majority",
+    );
+    expect(screen.getByTestId("member-pve-1").textContent).toContain(
+      "4 GiB of 16 GiB",
+    );
+    expect(screen.getByTestId("member-pve-2").textContent).toContain(
+      "pve-2, which Lanvoy does not reach",
+    );
+    const row = await screen.findByTestId("guest-100");
+    expect(row.textContent).toContain("virtual machine");
+    expect(row.textContent).toContain("192.168.20.5/24");
+  });
+
+  test("a guest's page shows what its cluster reads of it, and how to connect its system", async () => {
+    renderApp("/machines/9", [
+      session,
+      { method: "GET", path: "/machines/9", status: 200, body: guestMachine },
+      { method: "GET", path: "/history", status: 200, body: [] },
+    ]);
+    expect((await screen.findByTestId("guest-state")).textContent).toBe(
+      "running",
+    );
+    const section = screen.getByTestId("machine-cluster");
+    expect(section.textContent).toContain(
+      "A virtual machine of the cluster office, ID 100",
+    );
+    expect(section.textContent).toContain(
+      "net0 bc:24:11:00:00:01 on vmbr0, VLAN 20",
+    );
+    expect(screen.getByTestId("guest-addresses").textContent).toBe(
+      "192.168.20.5/24",
+    );
+    expect(
+      screen.getByText(/Lanvoy knows this guest through its cluster alone/),
+    ).toBeDefined();
+    expect(screen.queryByText(/through its management interface alone/)).toBe(
+      null,
+    );
   });
 });

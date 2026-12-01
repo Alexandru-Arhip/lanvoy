@@ -10,6 +10,7 @@ import { code, step } from "./totp";
 // The lab's machine and the credentials make lab-up gave it, and the blank
 // machine's management interface with the password lab-up gave it.
 const lab1 = "192.168.150.11";
+const labPVE = "192.168.150.14";
 const labKey = "../.dev/lab_ed25519";
 const labMetalInterface = "192.168.150.1:8016";
 const labMetalIPMI = "192.168.150.1:6216";
@@ -897,11 +898,9 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .getByRole("combobox", { name: /^Person/ })
     .selectOption({ label: "Ada Example (ada)" });
   await page
-    .getByRole("combobox", { name: /^Machine/ })
+    .getByRole("combobox", { name: /^On/ })
     .selectOption({ label: "lab-1" });
-  await page
-    .getByRole("button", { name: "Preview giving the whole scope" })
-    .click();
+  await page.getByRole("button", { name: "Preview giving the scope" }).click();
   await expect(
     page.getByText(/Give Ada Example \(ada\) the whole scope on lab-1/),
   ).toBeVisible();
@@ -938,6 +937,39 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await startAndSucceed(page);
   await ada.reload();
   await expect(ada.getByLabel("User name")).toBeVisible();
+
+  // lab-pve, a lone Proxmox VE host Lanvoy does not reach yet, connected as
+  // a cluster of one through its address, with the lab's key for it.
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByLabel("Address of a member").fill(labPVE);
+  await page.getByLabel(/^User name for the members/).fill("debian");
+  await page.getByLabel(/private key/).fill(readFileSync(labKey, "utf8"));
+  await page
+    .getByRole("button", { name: "Preview connecting the cluster" })
+    .click();
+  await expect(page.getByText(/Record the machine lab-pve/)).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    page.getByText(/as a Proxmox VE cluster of one, ID [a-z2-7]{20}/),
+  ).toBeVisible();
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await expect(
+    page.getByRole("row").filter({ hasText: "lab-pve" }),
+  ).toContainText("1 of 1 member online");
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  await expect(page.getByTestId("majority")).toHaveText(
+    "held: a cluster of one",
+  );
+  await page
+    .getByTestId("member-lab-pve")
+    .getByRole("link", { name: "lab-pve" })
+    .click();
+  await expect(page.getByTestId("machine-cluster")).toHaveText(
+    "A member of the cluster lab-pve, which knows it as lab-pve.",
+  );
 
   // The history, filtered by person: Grace's changes, approvals and runs.
   await page.getByRole("link", { name: "History" }).click();

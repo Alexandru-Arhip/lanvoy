@@ -407,6 +407,9 @@ func (s *Service) localUserMachine(ctx context.Context, machine int64, username 
 	if err != nil {
 		return Machine{}, err
 	}
+	if err := majorityRefusal(m); err != nil {
+		return Machine{}, err
+	}
 	if m.State == Observed {
 		return Machine{}, fmt.Errorf("%s is only observed; adopt it before changing its users", m.HostName)
 	}

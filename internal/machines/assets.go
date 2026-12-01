@@ -122,7 +122,7 @@ func (s *Service) ConfirmIdentity(ctx context.Context, person, id int64, uuid st
 		var answeredSystem, answeredInterface *string
 		var answeredSerial string
 		if err := tx.QueryRow(ctx, `
-			SELECT system_uuid::text, serial_number, answered_uuid::text, answered_serial,
+			SELECT coalesce(system_uuid::text, ''), serial_number, answered_uuid::text, answered_serial,
 			       (SELECT answered_uuid FROM live.machine_interfaces i WHERE i.machine_id = m.id)
 			FROM live.machines m WHERE id = $1 FOR UPDATE`, id).Scan(
 			&system, &beforeSerial, &answeredSystem, &answeredSerial, &answeredInterface); err != nil {

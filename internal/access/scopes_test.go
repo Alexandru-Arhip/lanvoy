@@ -139,3 +139,160 @@ func TestAnAdminGivesAndRemovesScopes(t *testing.T) {
 		t.Errorf("after undoing the removal Ada holds %+v, want the guests scope", scopes)
 	}
 }
+
+// addCluster records a cluster with a member and a guest, as connecting and
+// reading it would, and returns the cluster, its member and its guest.
+func (p *people) addCluster(t *testing.T, name string) (int64, int64, int64) {
+	t.Helper()
+	ctx := t.Context()
+	var cluster int64
+	if err := p.db.Superuser.QueryRow(ctx, `
+		INSERT INTO live.clusters (platform_id, name, authority, connected_at) VALUES ($1, $1, 'authority', now()) RETURNING id`,
+		name).Scan(&cluster); err != nil {
+		t.Fatalf("add the cluster %s: %v", name, err)
+	}
+	member := p.addMachine(t, name+"-pve")
+	if _, err := p.db.Superuser.Exec(ctx, "UPDATE live.machines SET cluster_id = $1, member_name = $2 WHERE id = $3", cluster, name+"-pve", member); err != nil {
+		t.Fatal(err)
+	}
+	guest := p.addMachine(t, name+"-db")
+	if _, err := p.db.Superuser.Exec(ctx, "UPDATE live.machines SET cluster_id = $1, guest_id = 100, guest_kind = 'qemu' WHERE id = $2", cluster, guest); err != nil {
+		t.Fatal(err)
+	}
+	return cluster, member, guest
+}
+
+// giveCluster gives person a scope on a cluster directly.
+func (p *people) giveCluster(t *testing.T, person, cluster int64, level ScopeLevel) {
+	t.Helper()
+	if _, err := p.db.Superuser.Exec(t.Context(),
+		"INSERT INTO accounts.scopes (person_id, cluster_id, level, given_at) VALUES ($1, $2, $3, $4)", person, cluster, level, time.Now()); err != nil {
+		t.Fatalf("give a scope: %v", err)
+	}
+}
+
+func TestAClustersScopeCoversItsMembersAndGuestsByLevel(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	ctx := t.Context()
+	cluster, member, guest := p.addCluster(t, "office")
+	ada := p.create(t, "Ada Example", "ada", Engineer)
+	onMember, onGuest := []string{fmt.Sprintf("machine:%d", member)}, []string{fmt.Sprintf("machine:%d", guest)}
+	outside := func(targets []string) []string {
+		t.Helper()
+		reasons, err := p.svc.ScopeReasons(ctx, ada.ID, targets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reasons
+	}
+	// A member's own scope covers that member alone.
+	p.give(t, ada.ID, member, Whole)
+	if outside(onMember) != nil || !slices.Equal(outside(onGuest), []string{"it reaches outside its requester's scopes: office-db"}) {
+		t.Errorf("the member's scope: %q %q", outside(onMember), outside(onGuest))
+	}
+	if _, err := p.db.Superuser.Exec(ctx, "DELETE FROM accounts.scopes WHERE person_id = $1", ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The cluster's guests scope covers its guests, not its members.
+	p.giveCluster(t, ada.ID, cluster, Guests)
+	if outside(onGuest) != nil || !slices.Equal(outside(onMember), []string{"it reaches outside its requester's scopes: office-pve"}) {
+		t.Errorf("the cluster's guests scope: %q %q", outside(onGuest), outside(onMember))
+	}
+	if covered, _ := p.svc.coveredMachines(ctx, ada.ID); !slices.Equal(covered, []int64{guest}) {
+		t.Errorf("Ada's accounts with the guests scope go on %v", covered)
+	}
+	if _, err := p.db.Superuser.Exec(ctx, "UPDATE accounts.scopes SET level = 'whole' WHERE person_id = $1", ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	if outside(onGuest) != nil || outside(onMember) != nil || outside([]string{fmt.Sprintf("cluster:%d", cluster)}) != nil {
+		t.Errorf("the cluster's whole scope: %q %q", outside(onGuest), outside(onMember))
+	}
+	if covered, _ := p.svc.coveredMachines(ctx, ada.ID); !slices.Equal(covered, []int64{member, guest}) {
+		t.Errorf("Ada's accounts with the whole scope go on %v", covered)
+	}
+	// An admin whose whole scope covers the cluster approves changes on it.
+	bob := p.create(t, "Bob Example", "bob", Admin)
+	p.setUp(t, bob, "a password long enough")
+	p.giveCluster(t, p.grace, cluster, Whole)
+	for _, target := range [][]string{onMember, onGuest, {fmt.Sprintf("cluster:%d", cluster)}} {
+		if may, _ := p.svc.MayApprove(ctx, p.grace, target); !may {
+			t.Errorf("Grace may not approve on %v", target)
+		}
+		if may, _ := p.svc.MayApprove(ctx, bob.ID, target); may {
+			t.Errorf("Bob may approve on %v", target)
+		}
+	}
+}
+
+func TestAnAdminGivesAndRemovesAClustersScope(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	ctx := t.Context()
+	cluster, _, _ := p.addCluster(t, "office")
+	p.giveCluster(t, p.grace, cluster, Whole)
+	ada := p.create(t, "Ada Example", "ada", Engineer)
+	params, err := p.svc.GiveClusterScopeParametersFor(ctx, ada.ID, cluster, Guests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	given := p.run(t, GiveScopeKind, params)
+	if given.Steps[0].Name != "Give Ada Example (ada) the guests scope on the cluster office" {
+		t.Errorf("the step reads %q", given.Steps[0].Name)
+	}
+	if scopes, _ := p.svc.Scopes(ctx, ada.ID); len(scopes) != 1 || scopes[0].Cluster != cluster || scopes[0].ClusterName != "office" || scopes[0].Level != Guests {
+		t.Errorf("Ada's scopes are %+v", scopes)
+	}
+	remove, err := p.svc.RemoveClusterScopeParametersFor(ctx, ada.ID, cluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := p.run(t, RemoveScopeKind, remove)
+	if scopes, _ := p.svc.Scopes(ctx, ada.ID); len(scopes) != 0 {
+		t.Errorf("after the removal Ada holds %+v", scopes)
+	}
+	preview, err := p.engine.Undo(ctx, removed.ChangeID, p.grace)
+	if err != nil {
+		t.Fatalf("undo the removal: %v", err)
+	}
+	p.finish(t, preview, p.grace, p.secret)
+	if scopes, _ := p.svc.Scopes(ctx, ada.ID); len(scopes) != 1 || scopes[0].Cluster != cluster || scopes[0].Level != Guests {
+		t.Errorf("after undoing the removal Ada holds %+v", scopes)
+	}
+	if _, err := p.svc.RemoveClusterScopeParametersFor(ctx, p.create(t, "Cy Example", "cy", Engineer).ID, cluster); err == nil {
+		t.Error("removing a scope no one holds")
+	}
+}
+
+func TestAClustersScopeGivesAndTakesAccountsOnlyWhereNoOtherScopeCovers(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	ctx := t.Context()
+	cluster, member, guest := p.addCluster(t, "office")
+	ada := p.create(t, "Ada Example", "ada", Engineer)
+	p.give(t, ada.ID, member, Whole)
+	changesOf := func(level, previous ScopeLevel) ([]int64, []int64) {
+		t.Helper()
+		a, err := p.svc.newScopeChange(ada.ID, scopeOn{cluster: cluster}, level, previous)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gained, lost, err := a.(*scopeChange).accountChanges(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gained, lost
+	}
+	if gained, lost := changesOf(Whole, ""); !slices.Equal(gained, []int64{guest}) || lost != nil {
+		t.Errorf("giving the whole scope: gained %v, lost %v; the member's own scope gives its account", gained, lost)
+	}
+	if gained, lost := changesOf(Guests, Whole); gained != nil || lost != nil {
+		t.Errorf("narrowing to the guests: gained %v, lost %v", gained, lost)
+	}
+	if gained, lost := changesOf("", Guests); gained != nil || !slices.Equal(lost, []int64{guest}) {
+		t.Errorf("removing the guests scope: gained %v, lost %v", gained, lost)
+	}
+	if gained, lost := changesOf(Workloads, ""); gained != nil || lost != nil {
+		t.Errorf("giving the workloads scope: gained %v, lost %v", gained, lost)
+	}
+}

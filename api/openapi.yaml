@@ -208,6 +208,66 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /clusters:
+    get:
+      operationId: listClusters
+      summary: The clusters
+      responses:
+        "200":
+          description: Every connected cluster, with what was last read from it.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Cluster"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /clusters/connect:
+    post:
+      operationId: previewConnectCluster
+      summary: Preview connecting a Proxmox VE cluster
+      description: |
+        An access change, which an admin approves. Lanvoy reads the cluster
+        through one member: with its own account where it reaches that
+        member, or else with the kept credentials, with which it also
+        connects each member it does not reach yet, as connecting a machine
+        does. It then creates its own account on the cluster's API,
+        lanvoy@pam, with the Administrator role and an API token, trusts the
+        members' certificates through the cluster's own certificate
+        authority, and gives the person who asks the whole scope on the
+        cluster. It needs Proxmox VE 9 with pve-cluster 9.1.13 or later,
+        which gives the cluster its ID.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectClusterRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+    get:
+      operationId: getCluster
+      summary: One cluster
+      responses:
+        "200":
+          description: The cluster.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cluster"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /machines/{machine}:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -1845,8 +1905,12 @@ paths:
       - $ref: "#/components/parameters/PersonID"
     post:
       operationId: previewGiveScope
-      summary: Preview giving a person a scope on a machine
-      description: Only admins may. An access change; it replaces the person's scope on that machine, if any.
+      summary: Preview giving a person a scope on a machine or a cluster
+      description: |
+        Only admins may. An access change; it replaces the person's scope on
+        that machine or cluster, if any. A cluster's whole scope covers its
+        members and guests; its guests scope, its guests alone. A member's
+        own scope covers that member alone.
       requestBody:
         required: true
         content:
@@ -1873,6 +1937,25 @@ paths:
     post:
       operationId: previewRemoveScope
       summary: Preview removing a person's scope on a machine
+      description: Only admins may. An access change.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /people/{person}/cluster-scopes/{cluster}/remove:
+    parameters:
+      - $ref: "#/components/parameters/PersonID"
+      - $ref: "#/components/parameters/ClusterID"
+    post:
+      operationId: previewRemoveClusterScope
+      summary: Preview removing a person's scope on a cluster
       description: Only admins may. An access change.
       responses:
         "201":
@@ -2280,6 +2363,13 @@ components:
         type: string
     MachineID:
       name: machine
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    ClusterID:
+      name: cluster
       in: path
       required: true
       schema:
@@ -2900,6 +2990,17 @@ components:
         credentials:
           type: string
           description: The handle of credentials kept for this.
+    ConnectClusterRequest:
+      type: object
+      additionalProperties: false
+      required: [address]
+      properties:
+        address:
+          description: The address of one of the cluster's members.
+          type: string
+        credentials:
+          description: The handle of credentials kept for the members Lanvoy does not reach yet; absent when it reaches them all.
+          type: string
     ConnectInterfaceRequest:
       type: object
       additionalProperties: false
@@ -3699,6 +3800,242 @@ components:
           description: When it left the model, wiped with its asset spare or retired; absent while it is in it.
           type: string
           format: date-time
+        cluster:
+          $ref: "#/components/schemas/MachineCluster"
+    MachineCluster:
+      type: object
+      description: |
+        How a machine belongs to a cluster: as a member, under the name the
+        cluster knows it by, or as a guest, with what the cluster reads of
+        it and the machine of the member that hosts it now.
+      required: [id, name, majority]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        member:
+          description: The name the cluster knows a member by; absent for a guest.
+          type: string
+        guest:
+          $ref: "#/components/schemas/Guest"
+        host:
+          description: The machine of the member that hosts a guest now; absent when Lanvoy does not reach that member.
+          type: integer
+          format: int64
+        majority:
+          description: The cluster held a majority when last read; a cluster without one refuses every change.
+          type: boolean
+    Guest:
+      type: object
+      description: What a cluster reads of one guest, at readAt.
+      required: [kind, id, name, node, state, template, cpus, memory, disks, cards, snapshots, interfaces, readAt]
+      properties:
+        kind:
+          description: A virtual machine, qemu, or a container, lxc, as Proxmox VE names them.
+          type: string
+          enum: [qemu, lxc]
+        id:
+          description: Its ID in the cluster.
+          type: integer
+        name:
+          type: string
+        node:
+          description: The member that hosts it.
+          type: string
+        state:
+          description: As Proxmox VE says, such as running or stopped.
+          type: string
+        template:
+          type: boolean
+        cpus:
+          description: Its processors; zero for a container that may use every processor of its member.
+          type: integer
+        memory:
+          description: Bytes.
+          type: integer
+          format: int64
+        disks:
+          type: array
+          items:
+            $ref: "#/components/schemas/GuestDisk"
+        cards:
+          type: array
+          items:
+            $ref: "#/components/schemas/GuestCard"
+        snapshots:
+          type: array
+          items:
+            $ref: "#/components/schemas/GuestSnapshot"
+        interfaces:
+          description: What it reports while it runs.
+          type: array
+          items:
+            $ref: "#/components/schemas/GuestInterface"
+        addressesNote:
+          description: Why its addresses are not known; absent when they are.
+          type: string
+        readAt:
+          type: string
+          format: date-time
+    GuestDisk:
+      type: object
+      required: [name, storage, volume, size]
+      properties:
+        name:
+          description: Its name in the guest's configuration, such as scsi0 or rootfs.
+          type: string
+        storage:
+          type: string
+        volume:
+          type: string
+        size:
+          description: Bytes.
+          type: integer
+          format: int64
+    GuestCard:
+      type: object
+      required: [name, mac, bridge]
+      properties:
+        name:
+          description: Its name in the guest's configuration, such as net0.
+          type: string
+        mac:
+          type: string
+        bridge:
+          type: string
+        vlan:
+          type: integer
+    GuestSnapshot:
+      type: object
+      required: [name, taken]
+      properties:
+        name:
+          type: string
+        taken:
+          type: string
+          format: date-time
+        description:
+          type: string
+        parent:
+          type: string
+    GuestInterface:
+      type: object
+      required: [name, mac, addresses]
+      properties:
+        name:
+          type: string
+        mac:
+          type: string
+        addresses:
+          description: In CIDR form.
+          type: array
+          items:
+            type: string
+    Cluster:
+      type: object
+      description: |
+        A Proxmox VE cluster, identified by Proxmox VE's own cluster ID, with
+        what Lanvoy read of it last, at readAt; an unreachable cluster keeps
+        it. A lone member is a cluster of one.
+      required: [id, platformId, name, connectedAt, reachable, missedReads, readError]
+      properties:
+        id:
+          type: integer
+          format: int64
+        platformId:
+          description: Proxmox VE's own cluster ID.
+          type: string
+        name:
+          description: Its name, or its lone member's.
+          type: string
+        connectedAt:
+          type: string
+          format: date-time
+        readAt:
+          description: Absent until read.
+          type: string
+          format: date-time
+        reachable:
+          type: boolean
+        missedReads:
+          type: integer
+        readError:
+          type: string
+        status:
+          $ref: "#/components/schemas/ClusterStatus"
+    ClusterStatus:
+      type: object
+      description: What the cluster said of itself when last read.
+      required: [standalone, majority, version, members, storage]
+      properties:
+        standalone:
+          description: A lone member, a cluster of one.
+          type: boolean
+        majority:
+          description: It holds a majority; without one it refuses every change.
+          type: boolean
+        version:
+          description: The Proxmox VE version its members run.
+          type: string
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClusterMember"
+        storage:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClusterStorage"
+    ClusterMember:
+      type: object
+      required: [name, address, online, cpus, cpuUsed, memory, memoryUsed, disk, diskUsed]
+      properties:
+        name:
+          type: string
+        address:
+          type: string
+        online:
+          type: boolean
+        cpus:
+          type: integer
+        cpuUsed:
+          description: How busy its processors are, from 0 to 1.
+          type: number
+        memory:
+          type: integer
+          format: int64
+        memoryUsed:
+          type: integer
+          format: int64
+        disk:
+          type: integer
+          format: int64
+        diskUsed:
+          type: integer
+          format: int64
+        machine:
+          description: The machine Lanvoy knows it as; absent when Lanvoy does not reach it.
+          type: integer
+          format: int64
+    ClusterStorage:
+      type: object
+      required: [name, node, type, shared, size, used]
+      properties:
+        name:
+          type: string
+        node:
+          type: string
+        type:
+          type: string
+        shared:
+          type: boolean
+        size:
+          type: integer
+          format: int64
+        used:
+          type: integer
+          format: int64
     AnsweredIdentity:
       type: object
       description: |
@@ -4262,23 +4599,32 @@ components:
             type: integer
             format: int64
     Scope:
-      description: A machine a person may change, at a level.
+      description: A machine or a cluster a person may change, at a level.
       type: object
-      required: [machine, hostName, level]
+      required: [level]
       properties:
         machine:
           type: integer
           format: int64
         hostName:
           type: string
+        cluster:
+          type: integer
+          format: int64
+        clusterName:
+          type: string
         level:
           type: string
           enum: [whole, guests, workloads]
     NewScope:
+      description: A scope on a machine or on a cluster, one of the two.
       type: object
-      required: [machine, level]
+      required: [level]
       properties:
         machine:
+          type: integer
+          format: int64
+        cluster:
           type: integer
           format: int64
         level:
@@ -4474,7 +4820,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [machine, change, backup, flag, update, plan, catalog, inventory]
+          enum: [machine, cluster, change, backup, flag, update, plan, catalog, inventory]
         id:
           type: integer
           format: int64

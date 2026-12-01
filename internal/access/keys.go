@@ -124,7 +124,7 @@ func (s *Service) RemoveKeyParameters(ctx context.Context, person, requester int
 // coveredMachines lists the machines person's scopes cover at the whole or
 // guests level, where they have an account.
 func (s *Service) coveredMachines(ctx context.Context, person int64) ([]int64, error) {
-	return s.machineIDs(ctx, "SELECT machine_id FROM accounts.scopes WHERE person_id = $1 AND level IN ('whole', 'guests') ORDER BY machine_id", person)
+	return s.machineIDs(ctx, "SELECT DISTINCT machine_id FROM accounts.coverage WHERE person_id = $1 AND level IN ('whole', 'guests') ORDER BY machine_id", person)
 }
 
 // accountMachines lists the machines where the record keeps an active
@@ -133,8 +133,8 @@ func (s *Service) accountMachines(ctx context.Context, person int64) ([]int64, e
 	return s.machineIDs(ctx, "SELECT machine_id FROM live.machine_accounts WHERE person_id = $1 AND active ORDER BY machine_id", person)
 }
 
-func (s *Service) machineIDs(ctx context.Context, query string, person int64) ([]int64, error) {
-	rows, err := s.db.Query(ctx, query, person)
+func (s *Service) machineIDs(ctx context.Context, query string, args ...any) ([]int64, error) {
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

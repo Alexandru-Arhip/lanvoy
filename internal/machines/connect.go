@@ -120,7 +120,7 @@ func (c *connect) Steps(ctx context.Context) ([]changes.Step, error) {
 		}
 		steps = append(steps, &scopeStep{s: c.s, person: c.p.RequestedBy, name: name, machine: seen.facts.HostName,
 			find: func(ctx context.Context) (int64, error) {
-				m, err := c.s.machineByUUID(ctx, seen.facts.SystemUUID)
+				m, err := c.s.recorded(ctx, seen)
 				if errors.Is(err, ErrNoMachine) {
 					return 0, nil
 				}
@@ -159,6 +159,14 @@ func (c *connect) look(ctx context.Context) (sight, error) {
 		return sight{}, err
 	}
 	seen := sight{facts: facts, hostKey: m.HostKey()}
+	if Container(facts.Virtualization) {
+		guest, err := c.s.containerGuest(ctx, facts)
+		if err != nil {
+			return sight{}, err
+		}
+		seen.joins, seen.match = &guest, byMAC
+		return seen, nil
+	}
 	joins, match, found, err := c.s.matchMachine(ctx, facts.SystemUUID, facts.SerialNumber, true)
 	if err != nil {
 		return sight{}, err
@@ -178,10 +186,17 @@ type recordStep struct {
 }
 
 func (s *recordStep) Name() string {
-	name := fmt.Sprintf("Record the machine %s (%s) at %s, host key %s",
-		s.seen.facts.HostName, s.seen.facts.SystemUUID, s.c.p.Address, sshconn.Fingerprint(s.seen.hostKey))
-	if s.seen.joins != nil {
-		name += fmt.Sprintf(", as %s, which Lanvoy knows through its management interface: its %s matches", s.seen.joins.HostName, s.seen.match)
+	identity := ""
+	if s.seen.facts.SystemUUID != "" {
+		identity = " (" + s.seen.facts.SystemUUID + ")"
+	}
+	name := fmt.Sprintf("Record the machine %s%s at %s, host key %s",
+		s.seen.facts.HostName, identity, s.c.p.Address, sshconn.Fingerprint(s.seen.hostKey))
+	switch j := s.seen.joins; {
+	case j != nil && j.Cluster != nil && j.Cluster.Guest != nil:
+		name += fmt.Sprintf(", as the %s %s of the cluster %s: its %s matches", j.Cluster.Guest.KindName(), j.HostName, j.Cluster.Name, s.seen.match)
+	case j != nil:
+		name += fmt.Sprintf(", as %s, which Lanvoy knows through its management interface: its %s matches", j.HostName, s.seen.match)
 	}
 	return name
 }
@@ -191,7 +206,7 @@ func (s *recordStep) Effects() changes.Effects {
 }
 
 func (s *recordStep) Done(ctx context.Context) (bool, error) {
-	m, err := s.c.s.machineByUUID(ctx, s.seen.facts.SystemUUID)
+	m, err := s.c.s.recorded(ctx, s.seen)
 	if errors.Is(err, ErrNoMachine) {
 		return false, nil
 	}
@@ -225,7 +240,8 @@ func (s *recordStep) Do(ctx context.Context) error {
 			id = s.seen.joins.ID
 			if _, err := tx.Exec(ctx, `
 				UPDATE live.machines
-				SET system_uuid = $2, serial_number = CASE WHEN $3 <> '' THEN $3 ELSE serial_number END, address = $4, read_at = $5,
+				SET system_uuid = coalesce(nullif($2::text, '')::uuid, system_uuid),
+				    serial_number = CASE WHEN $3 <> '' THEN $3 ELSE serial_number END, address = $4, read_at = $5,
 				    host_name = $6, distribution = $7, version = $8, kernel = $9, started_at = $10, time_zone = $11, boot_id = $12,
 				    products = $13, local_users = $14, settings = $15, packages = $16, network = $17,
 				    maker = CASE WHEN maker = '' THEN $18 ELSE maker END, model = CASE WHEN model = '' THEN $19 ELSE model END,
@@ -263,7 +279,7 @@ func (s *recordStep) Do(ctx context.Context) error {
 }
 
 func (s *recordStep) Check(ctx context.Context) error {
-	_, err := s.c.s.machineByUUID(ctx, s.seen.facts.SystemUUID)
+	_, err := s.c.s.recorded(ctx, s.seen)
 	return err
 }
 
@@ -284,7 +300,7 @@ func (s *accountStep) Effects() changes.Effects {
 
 // Done reports whether Lanvoy can sign in with its own account and use sudo.
 func (s *accountStep) Done(ctx context.Context) (bool, error) {
-	machine, err := s.c.s.machineByUUID(ctx, s.seen.facts.SystemUUID)
+	machine, err := s.c.s.recorded(ctx, s.seen)
 	if err != nil {
 		return false, err
 	}
@@ -308,7 +324,7 @@ func (s *accountStep) Do(ctx context.Context) error {
 	if !ok {
 		return ErrCredentialsGone
 	}
-	machine, err := s.c.s.machineByUUID(ctx, s.seen.facts.SystemUUID)
+	machine, err := s.c.s.recorded(ctx, s.seen)
 	if err != nil {
 		return err
 	}
@@ -445,4 +461,51 @@ func (s *Service) publicKey(ctx context.Context, machineID int64) ([]byte, error
 		return nil, err
 	}
 	return ssh.MarshalAuthorizedKey(signer.PublicKey()), nil
+}
+
+// recorded returns the machine a connection records: the one it joins, or
+// else the one with the system UUID it read.
+func (s *Service) recorded(ctx context.Context, seen sight) (Machine, error) {
+	if seen.joins != nil {
+		return s.Machine(ctx, seen.joins.ID)
+	}
+	return s.machineByUUID(ctx, seen.facts.SystemUUID)
+}
+
+// containerGuest finds the container a read over SSH comes from, as
+// design/concepts/model.md says: a container has no firmware of its own, so
+// its cluster identifies it, by the MAC address it gave its card. A
+// container no connected cluster holds is refused.
+func (s *Service) containerGuest(ctx context.Context, facts Facts) (Machine, error) {
+	if facts.Virtualization != "lxc" {
+		return Machine{}, fmt.Errorf("%s runs in a %s container; Lanvoy connects a container only as an LXC guest of a Proxmox VE cluster it reads",
+			facts.HostName, facts.Virtualization)
+	}
+	var macs []string
+	if facts.Network != nil {
+		for _, i := range facts.Network.Interfaces {
+			if i.MAC != "" {
+				macs = append(macs, strings.ToLower(i.MAC))
+			}
+		}
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT id FROM live.machines
+		WHERE guest_kind = 'lxc' AND gone_at IS NULL
+		  AND EXISTS (SELECT FROM jsonb_array_elements(coalesce(guest->'cards', '[]')) c WHERE lower(c->>'mac') = ANY($1))
+		ORDER BY id`, macs)
+	if err != nil {
+		return Machine{}, fmt.Errorf("find the container's cluster: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return Machine{}, fmt.Errorf("find the container's cluster: %w", err)
+	}
+	switch len(ids) {
+	case 0:
+		return Machine{}, fmt.Errorf("%s is an LXC container that no cluster Lanvoy reads holds; connect its cluster first", facts.HostName)
+	case 1:
+		return s.Machine(ctx, ids[0])
+	}
+	return Machine{}, fmt.Errorf("%s's MAC addresses are those of several containers Lanvoy reads, so it cannot tell which it is", facts.HostName)
 }

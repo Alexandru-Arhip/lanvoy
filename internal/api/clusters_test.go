@@ -1,0 +1,111 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// addCluster records a cluster of one, lab-pve, holding a virtual machine,
+// as connecting and reading it would, and returns the cluster, its member
+// and its guest.
+func (f *fixture) addCluster(t *testing.T) (int64, int64, int64) {
+	t.Helper()
+	ctx := t.Context()
+	var cluster, member, guest int64
+	if err := f.db.Superuser.QueryRow(ctx, `
+		INSERT INTO live.clusters (platform_id, name, authority, connected_at, read_at, status)
+		VALUES ('mhnvtcwukmwyjjsbshvv', 'lab-pve', 'authority', now(), now(),
+		        '{"standalone": true, "majority": true, "version": "9.3.1",
+		          "members": [{"name": "lab-pve", "address": "192.168.150.14", "online": true, "cpus": 2, "cpuUsed": 0.25,
+		                       "memory": 4294967296, "memoryUsed": 1073741824, "disk": 21474836480, "diskUsed": 6442450944}],
+		          "storage": [{"name": "local", "node": "lab-pve", "type": "dir", "shared": false, "size": 21474836480, "used": 6442450944}]}')
+		RETURNING id`).Scan(&cluster); err != nil {
+		t.Fatalf("add the cluster: %v", err)
+	}
+	if err := f.db.Superuser.QueryRow(ctx, `
+		INSERT INTO live.machines (system_uuid, address, state, connected_at, read_at, host_name, distribution, version, kernel, started_at, time_zone,
+		                           cluster_id, member_name)
+		VALUES (gen_random_uuid(), '192.168.150.14', 'adopted', now(), now(), 'lab-pve', 'debian', '13', '7.0', now(), 'Etc/UTC', $1, 'lab-pve')
+		RETURNING id`, cluster).Scan(&member); err != nil {
+		t.Fatalf("add the member: %v", err)
+	}
+	if err := f.db.Superuser.QueryRow(ctx, `
+		INSERT INTO live.machines (system_uuid, address, state, connected_at, host_name, distribution, version, kernel, time_zone,
+		                           cluster_id, guest_id, guest_kind, host_id, guest)
+		VALUES (gen_random_uuid(), '', 'observed', now(), 'db', '', '', '', '', $1, 100, 'qemu', $2,
+		        '{"kind": "qemu", "id": 100, "name": "db", "node": "lab-pve", "state": "running", "cpus": 1, "memory": 536870912,
+		          "disks": [{"name": "scsi0", "storage": "local", "volume": "100/vm-100-disk-0.qcow2", "size": 3221225472}],
+		          "cards": [{"name": "net0", "mac": "bc:24:11:00:00:01", "bridge": "vmbr0", "vlan": 20}],
+		          "snapshots": [], "interfaces": [{"name": "eth0", "mac": "bc:24:11:00:00:01", "addresses": ["192.168.150.50/24"]}],
+		          "readAt": "2026-12-01T10:00:00Z"}')
+		RETURNING id`, cluster, member).Scan(&guest); err != nil {
+		t.Fatalf("add the guest: %v", err)
+	}
+	return cluster, member, guest
+}
+
+func TestClustersAndTheirGuestsShowThroughTheAPI(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	cluster, member, guestID := f.addCluster(t)
+	_, body := f.do(t, http.MethodGet, "/clusters", "")
+	list := decode[[]Cluster](t, body)
+	if len(list) != 1 || list[0].Id != cluster || list[0].PlatformId != "mhnvtcwukmwyjjsbshvv" || list[0].Status == nil ||
+		!list[0].Status.Standalone || len(list[0].Status.Members) != 1 || value(list[0].Status.Members[0].Machine) != member ||
+		list[0].Status.Members[0].CpuUsed != 0.25 || len(list[0].Status.Storage) != 1 {
+		t.Errorf("the clusters: %s", body)
+	}
+	if resp, _ := f.do(t, http.MethodGet, fmt.Sprintf("/clusters/%d", cluster+1), ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a cluster that is not: %d", resp.StatusCode)
+	}
+	_, body = f.do(t, http.MethodGet, fmt.Sprintf("/machines/%d", guestID), "")
+	g := decode[Machine](t, body)
+	if g.Cluster == nil || g.Cluster.Id != cluster || g.Cluster.Member != nil || value(g.Cluster.Host) != member || !g.Cluster.Majority {
+		t.Fatalf("the guest's cluster: %s", body)
+	}
+	if gg := g.Cluster.Guest; gg == nil || gg.Kind != Qemu || gg.Id != 100 || gg.State != "running" || value(gg.Cards[0].Vlan) != 20 ||
+		!slices.Equal(gg.Interfaces[0].Addresses, []string{"192.168.150.50/24"}) || gg.Disks[0].Size != 3<<30 {
+		t.Errorf("the guest: %s", body)
+	}
+	_, body = f.do(t, http.MethodGet, fmt.Sprintf("/machines/%d", member), "")
+	if m := decode[Machine](t, body); m.Cluster == nil || value(m.Cluster.Member) != "lab-pve" || m.Cluster.Guest != nil {
+		t.Errorf("the member's cluster: %s", body)
+	}
+	// Connecting a cluster through a member Lanvoy does not reach needs
+	// credentials.
+	resp, body := f.do(t, http.MethodPost, "/clusters/connect", `{"address": "192.168.150.99"}`)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "give credentials that work on it") {
+		t.Errorf("connecting without credentials: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestAnAdminGivesAndRemovesAClustersScopeThroughTheAPI(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	cluster, _, _ := f.addCluster(t)
+	if _, err := f.db.Superuser.Exec(t.Context(),
+		"INSERT INTO accounts.scopes (person_id, cluster_id, level, given_at) VALUES ($1, $2, 'whole', now())", f.grace, cluster); err != nil {
+		t.Fatal(err)
+	}
+	_, bobID := f.newPerson(t, "Bob Example", "bob", "engineer")
+	if resp, _ := f.do(t, http.MethodPost, fmt.Sprintf("/people/%d/scopes", bobID), `{"machine": 1, "cluster": 1, "level": "whole"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("a scope on both a machine and a cluster: %d", resp.StatusCode)
+	}
+	f.runChange(t, fmt.Sprintf("/people/%d/scopes", bobID), fmt.Sprintf(`{"cluster": %d, "level": "guests"}`, cluster))
+	_, body := f.do(t, http.MethodGet, "/people", "")
+	people := decode[[]Account](t, body)
+	i := slices.IndexFunc(people, func(a Account) bool { return a.Person == bobID })
+	if i < 0 || len(people[i].Scopes) != 1 || value(people[i].Scopes[0].Cluster) != cluster || value(people[i].Scopes[0].ClusterName) != "lab-pve" ||
+		people[i].Scopes[0].Machine != nil || people[i].Scopes[0].Level != ScopeLevelGuests {
+		t.Errorf("the people are %s, want Bob with the guests of lab-pve", body)
+	}
+	f.runChange(t, fmt.Sprintf("/people/%d/cluster-scopes/%d/remove", bobID, cluster), "")
+	_, body = f.do(t, http.MethodGet, "/people", "")
+	people = decode[[]Account](t, body)
+	if i := slices.IndexFunc(people, func(a Account) bool { return a.Person == bobID }); i < 0 || len(people[i].Scopes) != 0 {
+		t.Errorf("after the removal: %s", body)
+	}
+}

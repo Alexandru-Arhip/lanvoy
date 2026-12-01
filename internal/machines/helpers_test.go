@@ -20,6 +20,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
+	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox/proxmoxtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish/redfishtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
@@ -77,6 +78,10 @@ type pretendMachine struct {
 	// dropsAtPoweroff: the connection ends before poweroff's status
 	// arrives.
 	dropsAtPoweroff bool
+	// cluster is the pretend Proxmox VE cluster the machine is a member of;
+	// nil for none. pveVersion is the Proxmox VE it runs; empty for 9.3.1.
+	cluster    *proxmoxtest.Cluster
+	pveVersion string
 	// hardware is what readHardwareShell prints of its parts; empty for
 	// nothing.
 	hardware string
@@ -480,6 +485,9 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 	defer p.mu.Unlock()
 	u := p.users[s.username]
 	privileged := s.username == "root" || u.sudo
+	if out, ok, err := p.clusterRun(s.username, privileged, script); ok {
+		return out, err
+	}
 	if rest, ok := strings.CutPrefix(script, "sudo -n sh -s -- "); ok && string(stdin) == netconfScript {
 		if !privileged {
 			return nil, errors.New("exit status 1: sudo: a password is required")

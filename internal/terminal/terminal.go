@@ -220,7 +220,7 @@ func (s *Service) allowed(ctx context.Context, kind string, person, machine int6
 	}
 	var covered, inPlace bool
 	if err := s.db.QueryRow(ctx, `
-		SELECT EXISTS (SELECT FROM accounts.scopes WHERE person_id = $1 AND machine_id = $2 AND level IN ('whole', 'guests')),
+		SELECT EXISTS (SELECT FROM accounts.coverage WHERE person_id = $1 AND machine_id = $2 AND level IN ('whole', 'guests')),
 		       EXISTS (SELECT FROM live.machine_accounts WHERE person_id = $1 AND machine_id = $2 AND active AND owed_since IS NULL)`,
 		person, machine).Scan(&covered, &inPlace); err != nil {
 		return access.Person{}, 0, err

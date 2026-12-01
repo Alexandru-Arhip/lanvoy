@@ -187,7 +187,7 @@ func machine(m machines.Machine) Machine {
 		LocalUsers: localUsers(m.Users), Settings: settings(m.Settings), Packages: packages(m.Packages), Updates: machineUpdates(m.Updates), Network: network(m.Network),
 		Reachable: m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
 		Maker: m.Maker, Model: m.Model, Virtualization: m.Virtualization, Physical: m.Physical(), SystemHardware: hardware(m.Hardware),
-		AnsweredIdentity: answeredIdentity(m.Answered), GoneAt: optionalTime(m.GoneAt),
+		AnsweredIdentity: answeredIdentity(m.Answered), GoneAt: optionalTime(m.GoneAt), Cluster: machineCluster(m.Cluster),
 	}
 }
 

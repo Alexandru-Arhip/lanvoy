@@ -8,6 +8,7 @@ import "sync"
 // The kinds of things an event names.
 const (
 	Machine   = "machine"
+	Cluster   = "cluster"
 	Change    = "change"
 	Backup    = "backup"    // A backup ended; its ID is zero.
 	Update    = "update"    // What Lanvoy knows of updates changed; its ID is zero.

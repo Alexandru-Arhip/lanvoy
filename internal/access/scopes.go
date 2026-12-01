@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,15 +40,18 @@ func (l ScopeLevel) valid() bool {
 	return l == Whole || l == Guests || l == Workloads
 }
 
-// Scope is a machine a person may change, at a level.
+// Scope is a machine or a cluster a person may change, at a level: Machine
+// and HostName name a machine, Cluster and ClusterName a cluster.
 type Scope struct {
-	Machine  int64
-	HostName string
-	Level    ScopeLevel
-	GivenAt  time.Time
+	Machine     int64
+	HostName    string
+	Cluster     int64
+	ClusterName string
+	Level       ScopeLevel
+	GivenAt     time.Time
 }
 
-// Scopes lists the scopes of person, by machine.
+// Scopes lists the scopes of person: on clusters, then on machines.
 func (s *Service) Scopes(ctx context.Context, person int64) ([]Scope, error) {
 	all, err := s.allScopes(ctx)
 	return all[person], err
@@ -56,9 +60,12 @@ func (s *Service) Scopes(ctx context.Context, person int64) ([]Scope, error) {
 // allScopes lists everyone's scopes, by person.
 func (s *Service) allScopes(ctx context.Context) (map[int64][]Scope, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT s.person_id, s.machine_id, m.host_name, s.level, s.given_at
-		FROM accounts.scopes s JOIN live.machines m ON m.id = s.machine_id
-		ORDER BY m.host_name, m.id`)
+		SELECT s.person_id, coalesce(s.machine_id, 0), coalesce(m.host_name, ''), coalesce(s.cluster_id, 0), coalesce(c.name, ''),
+		       s.level, s.given_at
+		FROM accounts.scopes s
+		LEFT JOIN live.machines m ON m.id = s.machine_id
+		LEFT JOIN live.clusters c ON c.id = s.cluster_id
+		ORDER BY s.cluster_id IS NULL, c.name, c.id, m.host_name, m.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +74,7 @@ func (s *Service) allScopes(ctx context.Context) (map[int64][]Scope, error) {
 	for rows.Next() {
 		var person int64
 		var sc Scope
-		if err := rows.Scan(&person, &sc.Machine, &sc.HostName, &sc.Level, &sc.GivenAt); err != nil {
+		if err := rows.Scan(&person, &sc.Machine, &sc.HostName, &sc.Cluster, &sc.ClusterName, &sc.Level, &sc.GivenAt); err != nil {
 			return nil, err
 		}
 		all[person] = append(all[person], sc)
@@ -81,11 +88,26 @@ func machineTarget(id int64) string {
 	return fmt.Sprintf("machine:%d", id)
 }
 
+// clusterTarget names a cluster for the engine's locks, as the machines
+// package does.
+func clusterTarget(id int64) string {
+	return fmt.Sprintf("cluster:%d", id)
+}
+
 // targetMachines returns the machines among a change's targets.
 func targetMachines(targets []string) []int64 {
+	return targetIDs(targets, "machine:")
+}
+
+// targetClusters returns the clusters among a change's targets.
+func targetClusters(targets []string) []int64 {
+	return targetIDs(targets, "cluster:")
+}
+
+func targetIDs(targets []string, prefix string) []int64 {
 	var ids []int64
 	for _, t := range targets {
-		if rest, ok := strings.CutPrefix(t, "machine:"); ok {
+		if rest, ok := strings.CutPrefix(t, prefix); ok {
 			if id, err := strconv.ParseInt(rest, 10, 64); err == nil {
 				ids = append(ids, id)
 			}
@@ -94,29 +116,39 @@ func targetMachines(targets []string) []int64 {
 	return ids
 }
 
-// reach is what scopes say about one machine a change reaches.
+// reach is what scopes say about one machine or cluster a change reaches.
 type reach struct {
 	id          int64
 	hostName    string
-	covered     bool // By the person asked about: a whole scope on it.
+	covered     bool // By the person asked about: a whole scope covers it.
 	everyChange bool // The machine asks approval for every change.
 	orphan      bool // No active admin's scopes cover it.
 }
 
-// reaches reads what scopes say about the machines among targets, for
-// person.
+// reaches reads what scopes say about the machines and clusters among
+// targets, for person. A machine is covered by a whole scope on it, or on
+// the cluster it is a member or a guest of, or by its cluster's guests scope
+// for a guest, as accounts.coverage reads them.
 func (s *Service) reaches(ctx context.Context, person int64, targets []string) ([]reach, error) {
-	ids := targetMachines(targets)
-	if len(ids) == 0 {
+	ids, clusters := targetMachines(targets), targetClusters(targets)
+	if len(ids) == 0 && len(clusters) == 0 {
 		return nil, nil
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT m.id, m.host_name, m.approval_for_every_change,
-		       EXISTS (SELECT FROM accounts.scopes s WHERE s.machine_id = m.id AND s.person_id = $2 AND s.level = 'whole'),
-		       NOT EXISTS (SELECT FROM accounts.scopes s JOIN accounts.accounts a ON a.person_id = s.person_id
-		                   WHERE s.machine_id = m.id AND s.level = 'whole' AND a.role = 'admin'
+		       EXISTS (SELECT FROM accounts.coverage v WHERE v.machine_id = m.id AND v.person_id = $2 AND v.level = 'whole'),
+		       NOT EXISTS (SELECT FROM accounts.coverage v JOIN accounts.accounts a ON a.person_id = v.person_id
+		                   WHERE v.machine_id = m.id AND v.level = 'whole' AND a.role = 'admin'
 		                     AND a.disabled_at IS NULL AND a.password_hash IS NOT NULL)
-		FROM live.machines m WHERE m.id = ANY($1) ORDER BY m.host_name, m.id`, ids, person)
+		FROM live.machines m WHERE m.id = ANY($1)
+		UNION ALL
+		SELECT c.id, 'the cluster ' || c.name, false,
+		       EXISTS (SELECT FROM accounts.scopes s WHERE s.cluster_id = c.id AND s.person_id = $2 AND s.level = 'whole'),
+		       NOT EXISTS (SELECT FROM accounts.scopes s JOIN accounts.accounts a ON a.person_id = s.person_id
+		                   WHERE s.cluster_id = c.id AND s.level = 'whole' AND a.role = 'admin'
+		                     AND a.disabled_at IS NULL AND a.password_hash IS NOT NULL)
+		FROM live.clusters c WHERE c.id = ANY($3)
+		ORDER BY 2, 1`, ids, person, clusters)
 	if err != nil {
 		return nil, err
 	}
@@ -190,27 +222,43 @@ func (s *Service) MayDecide(ctx context.Context, person, machine int64) (bool, e
 	return s.MayApprove(ctx, person, targets)
 }
 
-// GiveScopeParameters give a person a scope on a machine, and name the level
-// they had there, if any, which undoing gives back.
+// GiveScopeParameters give a person a scope on a machine or a cluster, and
+// name the level they had there, if any, which undoing gives back.
 type GiveScopeParameters struct {
 	Person   int64      `json:"person"`
-	Machine  int64      `json:"machine"`
+	Machine  int64      `json:"machine,omitempty"`
+	Cluster  int64      `json:"cluster,omitempty"`
 	Level    ScopeLevel `json:"level"`
 	Previous ScopeLevel `json:"previous,omitempty"`
 }
 
-// RemoveScopeParameters remove a person's scope on a machine, and name its
-// level, which undoing gives back.
+// RemoveScopeParameters remove a person's scope on a machine or a cluster,
+// and name its level, which undoing gives back.
 type RemoveScopeParameters struct {
 	Person   int64      `json:"person"`
-	Machine  int64      `json:"machine"`
+	Machine  int64      `json:"machine,omitempty"`
+	Cluster  int64      `json:"cluster,omitempty"`
 	Previous ScopeLevel `json:"previous"`
 }
 
-// currentLevel returns person's level on machine, or nothing.
-func (s *Service) currentLevel(ctx context.Context, person, machine int64) (ScopeLevel, error) {
+// scopeOn names what a scope is on: a machine or a cluster.
+type scopeOn struct {
+	machine, cluster int64
+}
+
+func (o scopeOn) where() (string, int64) {
+	if o.cluster != 0 {
+		return "cluster_id", o.cluster
+	}
+	return "machine_id", o.machine
+}
+
+// currentLevel returns person's level on a machine or a cluster, or
+// nothing.
+func (s *Service) currentLevel(ctx context.Context, person int64, on scopeOn) (ScopeLevel, error) {
+	column, id := on.where()
 	var level ScopeLevel
-	err := s.db.QueryRow(ctx, "SELECT level FROM accounts.scopes WHERE person_id = $1 AND machine_id = $2", person, machine).Scan(&level)
+	err := s.db.QueryRow(ctx, "SELECT level FROM accounts.scopes WHERE person_id = $1 AND "+column+" = $2", person, id).Scan(&level)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -219,17 +267,32 @@ func (s *Service) currentLevel(ctx context.Context, person, machine int64) (Scop
 
 // GiveScopeParametersFor gives person a scope at level on machine.
 func (s *Service) GiveScopeParametersFor(ctx context.Context, person, machine int64, level ScopeLevel) (GiveScopeParameters, error) {
-	previous, err := s.currentLevel(ctx, person, machine)
+	previous, err := s.currentLevel(ctx, person, scopeOn{machine: machine})
 	return GiveScopeParameters{Person: person, Machine: machine, Level: level, Previous: previous}, err
 }
 
 // RemoveScopeParametersFor removes person's scope on machine.
 func (s *Service) RemoveScopeParametersFor(ctx context.Context, person, machine int64) (RemoveScopeParameters, error) {
-	previous, err := s.currentLevel(ctx, person, machine)
+	previous, err := s.currentLevel(ctx, person, scopeOn{machine: machine})
 	if err == nil && previous == "" {
 		err = errors.New("the person holds no scope on that machine")
 	}
 	return RemoveScopeParameters{Person: person, Machine: machine, Previous: previous}, err
+}
+
+// GiveClusterScopeParametersFor gives person a scope at level on cluster.
+func (s *Service) GiveClusterScopeParametersFor(ctx context.Context, person, cluster int64, level ScopeLevel) (GiveScopeParameters, error) {
+	previous, err := s.currentLevel(ctx, person, scopeOn{cluster: cluster})
+	return GiveScopeParameters{Person: person, Cluster: cluster, Level: level, Previous: previous}, err
+}
+
+// RemoveClusterScopeParametersFor removes person's scope on cluster.
+func (s *Service) RemoveClusterScopeParametersFor(ctx context.Context, person, cluster int64) (RemoveScopeParameters, error) {
+	previous, err := s.currentLevel(ctx, person, scopeOn{cluster: cluster})
+	if err == nil && previous == "" {
+		err = errors.New("the person holds no scope on that cluster")
+	}
+	return RemoveScopeParameters{Person: person, Cluster: cluster, Previous: previous}, err
 }
 
 func (s *Service) machineName(ctx context.Context, id int64) (string, error) {
@@ -241,6 +304,28 @@ func (s *Service) machineName(ctx context.Context, id int64) (string, error) {
 	return name, err
 }
 
+// scopeName is what a scope's steps call what it is on.
+func (s *Service) scopeName(ctx context.Context, on scopeOn) (string, error) {
+	if on.cluster == 0 {
+		return s.machineName(ctx, on.machine)
+	}
+	var name string
+	err := s.db.QueryRow(ctx, "SELECT name FROM live.clusters WHERE id = $1", on.cluster).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("no cluster %d", on.cluster)
+	}
+	return "the cluster " + name, err
+}
+
+// scopeTarget returns what a scope is on from parameters, which name a
+// machine or a cluster.
+func scopeTarget(machine, cluster int64) (scopeOn, error) {
+	if (machine == 0) == (cluster == 0) {
+		return scopeOn{}, errors.New("a scope is on a machine or a cluster")
+	}
+	return scopeOn{machine: machine, cluster: cluster}, nil
+}
+
 func (s *Service) giveScopeAction(raw json.RawMessage) (changes.Action, error) {
 	var p GiveScopeParameters
 	if err := json.Unmarshal(raw, &p); err != nil {
@@ -249,7 +334,11 @@ func (s *Service) giveScopeAction(raw json.RawMessage) (changes.Action, error) {
 	if !p.Level.valid() {
 		return nil, fmt.Errorf("the level is %s, %s or %s", Whole, Guests, Workloads)
 	}
-	return s.newScopeChange(p.Person, p.Machine, p.Level, p.Previous)
+	on, err := scopeTarget(p.Machine, p.Cluster)
+	if err != nil {
+		return nil, err
+	}
+	return s.newScopeChange(p.Person, on, p.Level, p.Previous)
 }
 
 func (s *Service) removeScopeAction(raw json.RawMessage) (changes.Action, error) {
@@ -257,33 +346,40 @@ func (s *Service) removeScopeAction(raw json.RawMessage) (changes.Action, error)
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
-	return s.newScopeChange(p.Person, p.Machine, "", p.Previous)
+	on, err := scopeTarget(p.Machine, p.Cluster)
+	if err != nil {
+		return nil, err
+	}
+	return s.newScopeChange(p.Person, on, "", p.Previous)
 }
 
 // scopeChange gives a scope, or removes one when level is empty.
 type scopeChange struct {
 	s        *Service
 	person   Person
-	machine  int64
-	hostName string
+	on       scopeOn
+	hostName string // What the scope is on, as its steps call it.
 	level    ScopeLevel
 	previous ScopeLevel
 }
 
-func (s *Service) newScopeChange(person, machine int64, level, previous ScopeLevel) (changes.Action, error) {
+func (s *Service) newScopeChange(person int64, on scopeOn, level, previous ScopeLevel) (changes.Action, error) {
 	p, err := s.Person(context.Background(), person)
 	if err != nil {
 		return nil, err
 	}
-	name, err := s.machineName(context.Background(), machine)
+	name, err := s.scopeName(context.Background(), on)
 	if err != nil {
 		return nil, err
 	}
-	return &scopeChange{s: s, person: p, machine: machine, hostName: name, level: level, previous: previous}, nil
+	return &scopeChange{s: s, person: p, on: on, hostName: name, level: level, previous: previous}, nil
 }
 
 func (a *scopeChange) Targets() []string {
-	return []string{accountTarget(a.person.Username), machineTarget(a.machine)}
+	if a.on.cluster != 0 {
+		return []string{accountTarget(a.person.Username), clusterTarget(a.on.cluster)}
+	}
+	return []string{accountTarget(a.person.Username), machineTarget(a.on.machine)}
 }
 
 // Access: a change to scopes.
@@ -295,13 +391,82 @@ func (a *scopeChange) Steps(ctx context.Context) ([]changes.Step, error) {
 	}
 	steps := []changes.Step{&scopeStep{a: a}}
 	// A person has an account on the machines their whole or guests scopes
-	// cover: one comes with the scope, and goes, locked, with it.
-	before, after := hasAccount(a.previous), hasAccount(a.level)
-	if before == after {
-		return steps, nil
+	// cover: one comes with the scope, and goes, locked, with it, unless
+	// another of their scopes covers the machine.
+	gained, lost, err := a.accountChanges(ctx)
+	if err != nil {
+		return nil, err
 	}
-	more, err := a.s.accountSteps(ctx, a.person, after, nil, []int64{a.machine})
+	more, err := a.s.accountSteps(ctx, a.person, true, nil, gained)
+	if err != nil {
+		return nil, err
+	}
+	steps = append(steps, more...)
+	more, err = a.s.accountSteps(ctx, a.person, false, nil, lost)
 	return append(steps, more...), err
+}
+
+// accountChanges returns the machines where the person gains an account
+// with the change, and those where they lose it.
+func (a *scopeChange) accountChanges(ctx context.Context) ([]int64, []int64, error) {
+	before, err := a.s.accountCovered(ctx, a.on, a.previous)
+	if err != nil {
+		return nil, nil, err
+	}
+	after, err := a.s.accountCovered(ctx, a.on, a.level)
+	if err != nil {
+		return nil, nil, err
+	}
+	others, err := a.s.otherAccountCovered(ctx, a.person.ID, a.on)
+	if err != nil {
+		return nil, nil, err
+	}
+	var gained, lost []int64
+	for _, id := range after {
+		if !slices.Contains(before, id) && !slices.Contains(others, id) {
+			gained = append(gained, id)
+		}
+	}
+	for _, id := range before {
+		if !slices.Contains(after, id) && !slices.Contains(others, id) {
+			lost = append(lost, id)
+		}
+	}
+	return gained, lost, nil
+}
+
+// accountCovered lists the machines where a scope at level gives an
+// account: the machine itself; or a cluster's members and guests for its
+// whole scope, and its guests for its guests scope.
+func (s *Service) accountCovered(ctx context.Context, on scopeOn, level ScopeLevel) ([]int64, error) {
+	switch {
+	case !hasAccount(level):
+		return nil, nil
+	case on.cluster == 0:
+		return []int64{on.machine}, nil
+	}
+	return s.machineIDs(ctx, `
+		SELECT id FROM live.machines
+		WHERE cluster_id = $1 AND gone_at IS NULL AND (guest_id IS NOT NULL OR $2 = 'whole') ORDER BY id`, on.cluster, level)
+}
+
+// otherAccountCovered lists the machines where the person's scopes other
+// than the one on on give an account.
+func (s *Service) otherAccountCovered(ctx context.Context, person int64, on scopeOn) ([]int64, error) {
+	var machine, cluster *int64
+	if on.cluster != 0 {
+		cluster = &on.cluster
+	} else {
+		machine = &on.machine
+	}
+	return s.machineIDs(ctx, `
+		SELECT machine_id FROM accounts.scopes
+		WHERE person_id = $1 AND machine_id IS NOT NULL AND machine_id IS DISTINCT FROM $2 AND level IN ('whole', 'guests')
+		UNION
+		SELECT m.id FROM accounts.scopes s JOIN live.machines m ON m.cluster_id = s.cluster_id AND m.gone_at IS NULL
+		WHERE s.person_id = $1 AND s.cluster_id IS DISTINCT FROM $3
+		  AND (s.level = 'whole' OR s.level = 'guests' AND m.guest_id IS NOT NULL)
+		ORDER BY 1`, person, machine, cluster)
 }
 
 // hasAccount reports whether a scope at level gives an account on the
@@ -313,9 +478,9 @@ func hasAccount(level ScopeLevel) bool {
 // Undo gives back the scope as it was.
 func (a *scopeChange) Undo() (string, any) {
 	if a.previous == "" {
-		return RemoveScopeKind, RemoveScopeParameters{Person: a.person.ID, Machine: a.machine, Previous: a.level}
+		return RemoveScopeKind, RemoveScopeParameters{Person: a.person.ID, Machine: a.on.machine, Cluster: a.on.cluster, Previous: a.level}
 	}
-	return GiveScopeKind, GiveScopeParameters{Person: a.person.ID, Machine: a.machine, Level: a.previous, Previous: a.level}
+	return GiveScopeKind, GiveScopeParameters{Person: a.person.ID, Machine: a.on.machine, Cluster: a.on.cluster, Level: a.previous, Previous: a.level}
 }
 
 type scopeStep struct{ a *scopeChange }
@@ -335,22 +500,29 @@ func (s *scopeStep) Name() string {
 func (s *scopeStep) Effects() changes.Effects { return changes.Effects{Undoable: true} }
 
 func (s *scopeStep) Done(ctx context.Context) (bool, error) {
-	level, err := s.a.s.currentLevel(ctx, s.a.person.ID, s.a.machine)
+	level, err := s.a.s.currentLevel(ctx, s.a.person.ID, s.a.on)
 	return level == s.a.level, err
 }
 
 func (s *scopeStep) Do(ctx context.Context) error {
-	if hasAccount(s.a.previous) && !hasAccount(s.a.level) {
-		defer s.a.s.lost(s.a.person.ID, s.a.machine)
-	}
-	if s.a.level == "" {
-		_, err := s.a.s.db.Exec(ctx, "DELETE FROM accounts.scopes WHERE person_id = $1 AND machine_id = $2", s.a.person.ID, s.a.machine)
+	_, lost, err := s.a.accountChanges(ctx)
+	if err != nil {
 		return err
 	}
-	_, err := s.a.s.db.Exec(ctx, `
-		INSERT INTO accounts.scopes (person_id, machine_id, level, given_at) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (person_id, machine_id) DO UPDATE SET level = EXCLUDED.level, given_at = EXCLUDED.given_at`,
-		s.a.person.ID, s.a.machine, s.a.level, s.a.s.now())
+	defer func() {
+		for _, m := range lost {
+			s.a.s.lost(s.a.person.ID, m)
+		}
+	}()
+	column, id := s.a.on.where()
+	if s.a.level == "" {
+		_, err := s.a.s.db.Exec(ctx, "DELETE FROM accounts.scopes WHERE person_id = $1 AND "+column+" = $2", s.a.person.ID, id)
+		return err
+	}
+	_, err = s.a.s.db.Exec(ctx, `
+		INSERT INTO accounts.scopes (person_id, `+column+`, level, given_at) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (person_id, `+column+`) DO UPDATE SET level = EXCLUDED.level, given_at = EXCLUDED.given_at`,
+		s.a.person.ID, id, s.a.level, s.a.s.now())
 	return err
 }
 
