@@ -77,8 +77,10 @@ func TestStartingAnswersBeforeTheStepsEnd(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("start waited for the steps, want it to answer at once")
 	}
-	if report := f.waitFor(t, change, ReportStateRunning); report.Steps[0].Result != StepReportResultRunning {
-		t.Errorf("the step is %s, want it running", report.Steps[0].Result)
+	// The change runs once its run is recorded, and its step a moment later.
+	report := f.waitUntil(t, change, "its step running", func(r Report) bool { return r.Steps[0].Result == StepReportResultRunning })
+	if report.State != ReportStateRunning {
+		t.Errorf("the change is %s while its step runs, want it running", report.State)
 	}
 
 	release()

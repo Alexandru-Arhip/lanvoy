@@ -127,9 +127,9 @@ func labCopy(t *testing.T) (string, ssh.PublicKey, []byte) {
 
 // labReach waits for the started image and checks what it tells of
 // lab-metal: its UUID as libvirt gives it, its serial number as its
-// management interfaces report it, its network card, and its empty disk,
-// the boot medium left out.
-func labReach(t *testing.T, hostKey ssh.PublicKey, key []byte) {
+// management interfaces report it, its network card, its empty disk, and
+// the medium it started from, apart from the disks: a USB stick, or a CD.
+func labReach(t *testing.T, hostKey ssh.PublicKey, key []byte, stick bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
@@ -139,7 +139,14 @@ func labReach(t *testing.T, hostKey ssh.PublicKey, key []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("reached after %s: %+v", time.Since(started).Round(time.Second), r)
+	t.Logf("reached after %s: %+v, from %+v", time.Since(started).Round(time.Second), r, r.Medium)
+	want := "the CD"
+	if stick {
+		want = "the USB stick"
+	}
+	if r.Medium == nil || r.Medium.Stick != stick {
+		t.Errorf("the medium %+v, want %s", r.Medium, want)
+	}
 	uuid := virsh(t, "domuuid", labMetal)
 	if r.UUID != uuid {
 		t.Errorf("UUID %s, libvirt's %s", r.UUID, uuid)
@@ -204,7 +211,7 @@ func TestLabBootImageStartsFromAUSBStick(t *testing.T) {
 	}
 	define(t, changed)
 	virsh(t, "start", "--reset-nvram", labMetal)
-	labReach(t, hostKey, key)
+	labReach(t, hostKey, key, true)
 
 	// The firmware started the image with Secure Boot enforced.
 	address, _, _ := strings.Cut(labAddress, "/")
@@ -320,5 +327,5 @@ func TestLabBootImageStartsAsVirtualMedia(t *testing.T) {
 	redfish(t, http.MethodPost, cd+"/Actions/VirtualMedia.InsertMedia", map[string]any{"Image": url, "Inserted": true, "WriteProtected": true})
 	redfish(t, http.MethodPatch, system, map[string]any{"Boot": map[string]any{"BootSourceOverrideTarget": "Cd", "BootSourceOverrideEnabled": "Once"}})
 	redfish(t, http.MethodPost, system+"/Actions/ComputerSystem.Reset", map[string]any{"ResetType": "On"})
-	labReach(t, hostKey, key)
+	labReach(t, hostKey, key, false)
 }

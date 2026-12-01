@@ -12,8 +12,9 @@ import (
 // from the firmware's tables; the card that reached the gateway, or Lanvoy,
 // which holds the image's address, by its name now, since udev may rename a
 // card after it came up; each network card's port; the disks, as lsblk
-// sees them; and the signatures wipefs lists on each, or a question mark
-// where it cannot read the disk.
+// sees them once the image's medium is there and udev has settled; and the
+// signatures wipefs lists on each, or a question mark where it cannot read
+// the disk.
 const readScript = `set -eu
 dmi=/sys/class/dmi/id
 for field in product_uuid product_serial sys_vendor product_name; do
@@ -25,6 +26,8 @@ for path in /sys/class/net/*; do
 	[ -e "$path/device" ] || continue
 	printf 'card=%s %s\n' "${path##*/}" "$(cat "$path/address")"
 done
+` + mediumScript + `
+udevadm settle --timeout=10 || true
 echo '--- lsblk'
 lsblk --json --bytes --output NAME,TYPE,SIZE,MODEL,SERIAL,TRAN,ROTA,LABEL,FSTYPE,PTTYPE
 echo '--- signatures'
@@ -39,6 +42,15 @@ done
 
 // reachedScript prints the card that holds $address, the image's.
 const reachedScript = `ip -o address show | awk -v a="${address%/*}" '{ split($4, p, "/"); if (p[1] == a) { print $2; exit } }'`
+
+// mediumScript waits for the image's own medium, labeled by udev, until 30
+// seconds after the image started. The image may answer sooner than its
+// medium appears: a USB stick comes a second after its port, as usb-storage
+// waits that long before reading it. A medium taken out since is not
+// waited for.
+const mediumScript = `while ! lsblk --noheadings --list --output LABEL | grep -qxE 'LANVOY_BOOT|LANVOYBOOT' && [ "$(cut -d. -f1 /proc/uptime)" -lt 30 ]; do
+	sleep 1
+done`
 
 // bootLabels are the image's own labels: the hybrid image's, on a USB
 // stick's whole disk, and its boot partition's.

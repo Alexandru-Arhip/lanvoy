@@ -50,6 +50,13 @@ func emergencyKey(t *testing.T) string {
 // waitFor fetches a change until it reaches state, or fails after 5 seconds.
 func (f *fixture) waitFor(t *testing.T, change int64, state ReportState) Report {
 	t.Helper()
+	return f.waitUntil(t, change, string(state), func(r Report) bool { return r.State == state })
+}
+
+// waitUntil reads the change until ok holds of its report, for 5 seconds at
+// most; want says what ok waits for.
+func (f *fixture) waitUntil(t *testing.T, change int64, want string, ok func(Report) bool) Report {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		resp, body := f.do(t, http.MethodGet, fmt.Sprintf("/changes/%d", change), "")
@@ -57,11 +64,11 @@ func (f *fixture) waitFor(t *testing.T, change int64, state ReportState) Report 
 			t.Fatalf("get the change: %d %s", resp.StatusCode, body)
 		}
 		report := decode[Report](t, body)
-		if report.State == state {
+		if ok(report) {
 			return report
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the change is %s after 5 seconds, want %s", report.State, state)
+			t.Fatalf("the change is %s after 5 seconds, want %s", report.State, want)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
