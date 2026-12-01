@@ -96,6 +96,30 @@ func (e AssetWarranty) Valid() bool {
 	}
 }
 
+// Defines values for AssetImportRowStatus.
+const (
+	AssetImportRowStatusConflict  AssetImportRowStatus = "conflict"
+	AssetImportRowStatusNew       AssetImportRowStatus = "new"
+	AssetImportRowStatusUnchanged AssetImportRowStatus = "unchanged"
+	AssetImportRowStatusUpdate    AssetImportRowStatus = "update"
+)
+
+// Valid indicates whether the value is a known member of the AssetImportRowStatus enum.
+func (e AssetImportRowStatus) Valid() bool {
+	switch e {
+	case AssetImportRowStatusConflict:
+		return true
+	case AssetImportRowStatusNew:
+		return true
+	case AssetImportRowStatusUnchanged:
+		return true
+	case AssetImportRowStatusUpdate:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AssetKind.
 const (
 	AssetKindDisk   AssetKind = "disk"
@@ -907,6 +931,52 @@ type AssetFields struct {
 	WarrantyEnds     *string `json:"warrantyEnds,omitempty"`
 	WarrantyProvider *string `json:"warrantyProvider,omitempty"`
 }
+
+// AssetImport defines model for AssetImport.
+type AssetImport struct {
+	// Fingerprint Identifies what the import does, to write it.
+	Fingerprint string           `json:"fingerprint"`
+	Rows        []AssetImportRow `json:"rows"`
+	Written     bool             `json:"written"`
+}
+
+// AssetImportChange defines model for AssetImportChange.
+type AssetImportChange struct {
+	After  string `json:"after"`
+	Before string `json:"before"`
+	Field  string `json:"field"`
+}
+
+// AssetImportRequest defines model for AssetImportRequest.
+type AssetImportRequest struct {
+	// Fingerprint The fingerprint of the preview shown, to write it; none for a preview.
+	Fingerprint *string `json:"fingerprint,omitempty"`
+
+	// Spreadsheet The spreadsheet, in CSV in UTF-8, with a header row naming its columns, in any order, among those of the empty spreadsheet; comma, semicolon or tab separated. A column left out keeps each updated asset's field, and an empty cell clears it.
+	Spreadsheet string `json:"spreadsheet"`
+}
+
+// AssetImportRow defines model for AssetImportRow.
+type AssetImportRow struct {
+	// Asset The asset the row updates or leaves unchanged, or the one it added once written.
+	Asset *int64 `json:"asset,omitempty"`
+
+	// Changes The fields the row sets; for a new asset, each one given. A conflict sets none.
+	Changes []AssetImportChange `json:"changes"`
+
+	// Line The row's line in the spreadsheet, the header row's being 1.
+	Line int `json:"line"`
+
+	// Name The asset's name, with its tag where it has one; empty where the row gives none.
+	Name string `json:"name"`
+
+	// Reason Why a conflict is not written.
+	Reason *string              `json:"reason,omitempty"`
+	Status AssetImportRowStatus `json:"status"`
+}
+
+// AssetImportRowStatus defines model for AssetImportRow.Status.
+type AssetImportRowStatus string
 
 // AssetKind defines model for AssetKind.
 type AssetKind string
@@ -2266,6 +2336,13 @@ type ListAssetsParams struct {
 	Place *int64      `form:"place,omitempty" json:"place,omitempty"`
 }
 
+// ExportAssetsParams defines parameters for ExportAssets.
+type ExportAssetsParams struct {
+	Kind  *AssetKind  `form:"kind,omitempty" json:"kind,omitempty"`
+	State *AssetState `form:"state,omitempty" json:"state,omitempty"`
+	Place *int64      `form:"place,omitempty" json:"place,omitempty"`
+}
+
 // PreviewBackupDestinationJSONRequestBody defines body for PreviewBackupDestination for application/json ContentType.
 type PreviewBackupDestinationJSONRequestBody = NewDestination
 
@@ -2295,6 +2372,9 @@ type AddAssetJSONRequestBody = AssetFields
 
 // EditAssetJSONRequestBody defines body for EditAsset for application/json ContentType.
 type EditAssetJSONRequestBody = AssetFields
+
+// ImportAssetsJSONRequestBody defines body for ImportAssets for application/json ContentType.
+type ImportAssetsJSONRequestBody = AssetImportRequest
 
 // AddPlaceJSONRequestBody defines body for AddPlace for application/json ContentType.
 type AddPlaceJSONRequestBody = PlaceFields
@@ -2496,6 +2576,9 @@ type ServerInterface interface {
 	// AddAsset Add an asset
 	// (POST /inventory/assets)
 	AddAsset(w http.ResponseWriter, r *http.Request)
+	// ExportAssets The assets as a spreadsheet, which imports back
+	// (GET /inventory/assets.csv)
+	ExportAssets(w http.ResponseWriter, r *http.Request, params ExportAssetsParams)
 	// RemoveAsset Delete an asset entered by mistake
 	// (DELETE /inventory/assets/{asset})
 	RemoveAsset(w http.ResponseWriter, r *http.Request, asset int64)
@@ -2505,6 +2588,9 @@ type ServerInterface interface {
 	// EditAsset Change what an asset holds
 	// (PUT /inventory/assets/{asset})
 	EditAsset(w http.ResponseWriter, r *http.Request, asset int64)
+	// ImportAssets Preview an import of assets from a spreadsheet, or write it
+	// (POST /inventory/imports)
+	ImportAssets(w http.ResponseWriter, r *http.Request)
 	// ListPlaces The places the admins define
 	// (GET /inventory/places)
 	ListPlaces(w http.ResponseWriter, r *http.Request)
@@ -2517,6 +2603,9 @@ type ServerInterface interface {
 	// EditPlace Rename a place, move it, or change what it is
 	// (PATCH /inventory/places/{place})
 	EditPlace(w http.ResponseWriter, r *http.Request, place int64)
+	// GetAssetTemplate The empty spreadsheet of assets, to fill in and import
+	// (GET /inventory/template.csv)
+	GetAssetTemplate(w http.ResponseWriter, r *http.Request)
 	// ListLocalUsers The local users Lanvoy created
 	// (GET /local-users)
 	ListLocalUsers(w http.ResponseWriter, r *http.Request)
@@ -3244,6 +3333,65 @@ func (siw *ServerInterfaceWrapper) AddAsset(w http.ResponseWriter, r *http.Reque
 	handler.ServeHTTP(w, r)
 }
 
+// ExportAssets operation middleware
+func (siw *ServerInterfaceWrapper) ExportAssets(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ExportAssetsParams
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "place" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "place", r.URL.Query(), &params.Place, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "place"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "place", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExportAssets(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RemoveAsset operation middleware
 func (siw *ServerInterfaceWrapper) RemoveAsset(w http.ResponseWriter, r *http.Request) {
 
@@ -3313,6 +3461,20 @@ func (siw *ServerInterfaceWrapper) EditAsset(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.EditAsset(w, r, asset)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ImportAssets operation middleware
+func (siw *ServerInterfaceWrapper) ImportAssets(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ImportAssets(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3393,6 +3555,20 @@ func (siw *ServerInterfaceWrapper) EditPlace(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.EditPlace(w, r, place)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAssetTemplate operation middleware
+func (siw *ServerInterfaceWrapper) GetAssetTemplate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAssetTemplate(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4985,6 +5161,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/inventory/assets/{asset}", wrapper.RemoveAsset)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inventory/assets/{asset}", wrapper.GetAsset)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/inventory/assets/{asset}", wrapper.EditAsset)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inventory/template.csv", wrapper.GetAssetTemplate)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inventory/assets.csv", wrapper.ExportAssets)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inventory/imports", wrapper.ImportAssets)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
@@ -6312,6 +6491,62 @@ func (response AddAsset422JSONResponse) VisitAddAssetResponse(w http.ResponseWri
 	return err
 }
 
+type ExportAssetsRequestObject struct {
+	Params ExportAssetsParams
+}
+
+type ExportAssetsResponseObject interface {
+	VisitExportAssetsResponse(w http.ResponseWriter) error
+}
+
+type ExportAssets200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type ExportAssets200TextcsvResponse struct {
+	Body          io.Reader
+	Headers       ExportAssets200ResponseHeaders
+	ContentLength int64
+}
+
+func (response ExportAssets200TextcsvResponse) VisitExportAssetsResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/csv")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ExportAssets401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ExportAssets401JSONResponse) VisitExportAssetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RemoveAssetRequestObject struct {
 	Asset int64 `json:"asset"`
 }
@@ -6482,6 +6717,84 @@ func (response EditAsset404JSONResponse) VisitEditAssetResponse(w http.ResponseW
 type EditAsset422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response EditAsset422JSONResponse) VisitEditAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ImportAssetsRequestObject struct {
+	Body *ImportAssetsJSONRequestBody
+}
+
+type ImportAssetsResponseObject interface {
+	VisitImportAssetsResponse(w http.ResponseWriter) error
+}
+
+type ImportAssets200JSONResponse AssetImport
+
+func (response ImportAssets200JSONResponse) VisitImportAssetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ImportAssets400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ImportAssets400JSONResponse) VisitImportAssetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ImportAssets401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ImportAssets401JSONResponse) VisitImportAssetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ImportAssets409JSONResponse AssetImport
+
+func (response ImportAssets409JSONResponse) VisitImportAssetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ImportAssets422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response ImportAssets422JSONResponse) VisitImportAssetsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -6761,6 +7074,61 @@ func (response EditPlace422JSONResponse) VisitEditPlaceResponse(w http.ResponseW
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAssetTemplateRequestObject struct {
+}
+
+type GetAssetTemplateResponseObject interface {
+	VisitGetAssetTemplateResponse(w http.ResponseWriter) error
+}
+
+type GetAssetTemplate200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type GetAssetTemplate200TextcsvResponse struct {
+	Body          io.Reader
+	Headers       GetAssetTemplate200ResponseHeaders
+	ContentLength int64
+}
+
+func (response GetAssetTemplate200TextcsvResponse) VisitGetAssetTemplateResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/csv")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetAssetTemplate401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetAssetTemplate401JSONResponse) VisitGetAssetTemplateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11417,6 +11785,9 @@ type StrictServerInterface interface {
 	// AddAsset Add an asset
 	// (POST /inventory/assets)
 	AddAsset(ctx context.Context, request AddAssetRequestObject) (AddAssetResponseObject, error)
+	// ExportAssets The assets as a spreadsheet, which imports back
+	// (GET /inventory/assets.csv)
+	ExportAssets(ctx context.Context, request ExportAssetsRequestObject) (ExportAssetsResponseObject, error)
 	// RemoveAsset Delete an asset entered by mistake
 	// (DELETE /inventory/assets/{asset})
 	RemoveAsset(ctx context.Context, request RemoveAssetRequestObject) (RemoveAssetResponseObject, error)
@@ -11426,6 +11797,9 @@ type StrictServerInterface interface {
 	// EditAsset Change what an asset holds
 	// (PUT /inventory/assets/{asset})
 	EditAsset(ctx context.Context, request EditAssetRequestObject) (EditAssetResponseObject, error)
+	// ImportAssets Preview an import of assets from a spreadsheet, or write it
+	// (POST /inventory/imports)
+	ImportAssets(ctx context.Context, request ImportAssetsRequestObject) (ImportAssetsResponseObject, error)
 	// ListPlaces The places the admins define
 	// (GET /inventory/places)
 	ListPlaces(ctx context.Context, request ListPlacesRequestObject) (ListPlacesResponseObject, error)
@@ -11438,6 +11812,9 @@ type StrictServerInterface interface {
 	// EditPlace Rename a place, move it, or change what it is
 	// (PATCH /inventory/places/{place})
 	EditPlace(ctx context.Context, request EditPlaceRequestObject) (EditPlaceResponseObject, error)
+	// GetAssetTemplate The empty spreadsheet of assets, to fill in and import
+	// (GET /inventory/template.csv)
+	GetAssetTemplate(ctx context.Context, request GetAssetTemplateRequestObject) (GetAssetTemplateResponseObject, error)
 	// ListLocalUsers The local users Lanvoy created
 	// (GET /local-users)
 	ListLocalUsers(ctx context.Context, request ListLocalUsersRequestObject) (ListLocalUsersResponseObject, error)
@@ -12296,6 +12673,32 @@ func (sh *strictHandler) AddAsset(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ExportAssets operation middleware
+func (sh *strictHandler) ExportAssets(w http.ResponseWriter, r *http.Request, params ExportAssetsParams) {
+	var request ExportAssetsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ExportAssets(ctx, request.(ExportAssetsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ExportAssets")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ExportAssetsResponseObject); ok {
+		if err := validResponse.VisitExportAssetsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RemoveAsset operation middleware
 func (sh *strictHandler) RemoveAsset(w http.ResponseWriter, r *http.Request, asset int64) {
 	var request RemoveAssetRequestObject
@@ -12374,6 +12777,37 @@ func (sh *strictHandler) EditAsset(w http.ResponseWriter, r *http.Request, asset
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(EditAssetResponseObject); ok {
 		if err := validResponse.VisitEditAssetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ImportAssets operation middleware
+func (sh *strictHandler) ImportAssets(w http.ResponseWriter, r *http.Request) {
+	var request ImportAssetsRequestObject
+
+	var body ImportAssetsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ImportAssets(ctx, request.(ImportAssetsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ImportAssets")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ImportAssetsResponseObject); ok {
+		if err := validResponse.VisitImportAssetsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -12488,6 +12922,30 @@ func (sh *strictHandler) EditPlace(w http.ResponseWriter, r *http.Request, place
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(EditPlaceResponseObject); ok {
 		if err := validResponse.VisitEditPlaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAssetTemplate operation middleware
+func (sh *strictHandler) GetAssetTemplate(w http.ResponseWriter, r *http.Request) {
+	var request GetAssetTemplateRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAssetTemplate(ctx, request.(GetAssetTemplateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAssetTemplate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAssetTemplateResponseObject); ok {
+		if err := validResponse.VisitGetAssetTemplateResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

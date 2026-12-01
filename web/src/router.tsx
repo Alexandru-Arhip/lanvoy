@@ -14,6 +14,7 @@ import { Backups } from "./views/Backups";
 import { Certificate } from "./views/Certificate";
 import { EmergencyKeys } from "./views/EmergencyKeys";
 import { History } from "./views/History";
+import { ImportAssets } from "./views/ImportAssets";
 import { Inventory } from "./views/Inventory";
 import { Layout } from "./views/Layout";
 import { Machine } from "./views/Machine";
@@ -126,6 +127,12 @@ const inventoryRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/inventory",
   component: Inventory,
+});
+
+const importAssetsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/inventory/import",
+  component: ImportAssets,
 });
 
 export const assetRoute = createRoute({
@@ -255,6 +262,7 @@ export const routeTree = rootRoute.addChildren([
     planRoute,
     catalogRoute,
     inventoryRoute,
+    importAssetsRoute,
     assetRoute,
     placesRoute,
     machineUpdatesRoute,

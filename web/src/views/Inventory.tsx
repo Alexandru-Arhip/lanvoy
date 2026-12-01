@@ -30,6 +30,12 @@ export function Inventory() {
       },
     },
   });
+  const filters = new URLSearchParams({
+    ...(kind && { kind }),
+    ...(state && { state }),
+    ...(place && { place: String(place) }),
+  }).toString();
+  const exportURL = `/api/v1/inventory/assets.csv${filters && `?${filters}`}`;
   const client = useQueryClient();
   const navigate = useNavigate();
   const add = $api.useMutation("post", "/inventory/assets", {
@@ -109,6 +115,13 @@ export function Inventory() {
           </select>
         </label>
       </form>
+      <p>
+        <a href={exportURL} download>
+          Export these
+        </a>{" "}
+        as a spreadsheet, or{" "}
+        <Link to="/inventory/import">import a spreadsheet</Link> of assets.
+      </p>
       {assets.isError && <p role="alert">{message(assets.error)}</p>}
       {assets.data?.length === 0 && <p>No asset matches.</p>}
       {assets.data && assets.data.length > 0 && (

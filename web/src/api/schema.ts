@@ -1265,6 +1265,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/inventory/template.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The empty spreadsheet of assets, to fill in and import
+         * @description CSV in UTF-8, its header row alone, naming the columns in the order an export writes them.
+         */
+        get: operations["getAssetTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inventory/assets.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The assets as a spreadsheet, which imports back
+         * @description Narrowed as the list is, in CSV in UTF-8 with a header row. Each row starts with the asset's id, which an import takes to update it. A cell a spreadsheet could run as a formula starts with an apostrophe, which an import removes.
+         */
+        get: operations["exportAssets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inventory/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an import of assets from a spreadsheet, or write it
+         * @description Without a fingerprint, shows what the import does, row by row, and writes nothing. With the fingerprint of that preview, writes every row but the conflicts, as long as the import still does exactly what it showed and the inventory had no edit since; otherwise writes nothing and answers 409 with what it does now. Each row written enters the history as an edit by hand does.
+         */
+        post: operations["importAssets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flags": {
         parameters: {
             query?: never;
@@ -1974,6 +2034,40 @@ export interface components {
             at: string;
             who: string;
             part: string;
+            before: string;
+            after: string;
+        };
+        AssetImportRequest: {
+            /** @description The spreadsheet, in CSV in UTF-8, with a header row naming its columns, in any order, among those of the empty spreadsheet; comma, semicolon or tab separated. A column left out keeps each updated asset's field, and an empty cell clears it. */
+            spreadsheet: string;
+            /** @description The fingerprint of the preview shown, to write it; none for a preview. */
+            fingerprint?: string;
+        };
+        AssetImport: {
+            rows: components["schemas"]["AssetImportRow"][];
+            /** @description Identifies what the import does, to write it. */
+            fingerprint: string;
+            written: boolean;
+        };
+        AssetImportRow: {
+            /** @description The row's line in the spreadsheet, the header row's being 1. */
+            line: number;
+            /** @enum {string} */
+            status: "new" | "update" | "unchanged" | "conflict";
+            /**
+             * Format: int64
+             * @description The asset the row updates or leaves unchanged, or the one it added once written.
+             */
+            asset?: number;
+            /** @description The asset's name, with its tag where it has one; empty where the row gives none. */
+            name: string;
+            /** @description The fields the row sets; for a new asset, each one given. A conflict sets none. */
+            changes: components["schemas"]["AssetImportChange"][];
+            /** @description Why a conflict is not written. */
+            reason?: string;
+        };
+        AssetImportChange: {
+            field: string;
             before: string;
             after: string;
         };
@@ -4703,6 +4797,90 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getAssetTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The spreadsheet. */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    exportAssets: {
+        parameters: {
+            query?: {
+                kind?: components["schemas"]["AssetKind"];
+                state?: components["schemas"]["AssetState"];
+                place?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The spreadsheet. */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    importAssets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetImportRequest"];
+            };
+        };
+        responses: {
+            /** @description The preview, or the import written. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetImport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description The inventory changed since the preview, so nothing was written; this is what the import does now. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetImport"];
+                };
+            };
+            422: components["responses"]["Unprocessable"];
         };
     };
     listFlags: {
