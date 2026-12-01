@@ -670,8 +670,9 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // The inventory: Grace, an admin, defines a site, a room and a rack in
   // it. Ada, an engineer, enters a switch at a rack position, with its
   // purchase and a warranty ending within 60 days, which is flagged; she
-  // retires a laptop, deletes an asset entered by mistake, and finds
-  // lab-metal's asset. The history shows each edit.
+  // retires a laptop, deletes an asset entered by mistake, finds
+  // lab-metal's asset, and imports a spreadsheet. The history shows each
+  // edit.
   await page.getByRole("link", { name: "Places" }).click();
   const addPlace = async (within: string, name: string, rack: boolean) => {
     await page.getByRole("combobox", { name: /^In/ }).selectOption(within);
@@ -764,6 +765,96 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     ada.getByRole("button", { name: "Delete this asset" }),
   ).toHaveCount(0);
 
+  // Spreadsheets: Ada fills the empty spreadsheet with three new assets, an
+  // update of the laptop's owner and a copy of lab-metal's serial number.
+  // The import shows each row, and writes nothing until she confirms; then
+  // the conflict stays unwritten. The retired assets, exported, import
+  // back unchanged.
+  const downloaded = async (link: string) => {
+    const download = ada.waitForEvent("download");
+    await ada.getByRole("link", { name: link }).click();
+    return readFileSync(await (await download).path(), "utf8");
+  };
+  const importSheet = async (text: string, counts: string) => {
+    await ada
+      .getByRole("navigation")
+      .getByRole("link", { name: "Inventory", exact: true })
+      .click();
+    await ada.getByRole("link", { name: "import a spreadsheet" }).click();
+    await ada.getByLabel("Spreadsheet").setInputFiles({
+      name: "assets.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(text),
+    });
+    await expect(ada.getByTestId("import-counts")).toHaveText(counts);
+  };
+  await ada
+    .getByRole("navigation")
+    .getByRole("link", { name: "Inventory", exact: true })
+    .click();
+  const laptopID = (
+    (await ada
+      .getByRole("link", { name: "Old laptop" })
+      .getAttribute("href")) ?? ""
+  ).replace("/inventory/", "");
+  await ada.getByRole("link", { name: "import a spreadsheet" }).click();
+  const template = await downloaded("empty spreadsheet");
+  expect(template.split("\r\n")[0]).toBe(
+    "\ufeffid,tag,name,kind,maker,model,serial number,state,place,rack unit,rack units," +
+      "owner,supplier,purchase date,price,currency,order reference,warranty end,warranty provider,notes",
+  );
+  const filled =
+    template +
+    [
+      ",,Spare disk,disk,,,WD-E2E-1,spare,,,,,,,,,,,,",
+      ",,Desk switch,switch,,,,,Bucharest/Room 2,,,,,,,,,,,",
+      ",,Printer,other,,,,retired,,,,,,,,,,,,",
+      `${laptopID},,Old laptop,laptop,,,,retired,,,,Ada Example,,,,,,,,`,
+      `,,Copy,server,,,${metalSerial.toLowerCase()},,,,,,,,,,,,,`,
+    ].join("\r\n");
+  await importSheet(filled, "3 new, 1 updated, 0 unchanged, 1 in conflict.");
+  await expect(ada.getByTestId("import-line-3")).toContainText(
+    "place: Bucharest / Room 2",
+  );
+  await expect(ada.getByTestId("import-line-5")).toContainText(
+    "owner: none → Ada Example",
+  );
+  await expect(ada.getByTestId("import-line-6")).toContainText(
+    `the serial number ${metalSerial.toLowerCase()} is ${metalSerial}'s already`,
+  );
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "Inventory", exact: true })
+    .click();
+  await expect(page.getByRole("link", { name: "Old laptop" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Printer" })).toHaveCount(0);
+  await ada.getByRole("button", { name: "Write 4 rows" }).click();
+  await expect(ada.getByTestId("import-counts")).toHaveText(
+    "Written: 3 new, 1 updated, 0 unchanged, 1 in conflict.",
+  );
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Printer" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Copy" })).toHaveCount(0);
+
+  await ada
+    .getByRole("navigation")
+    .getByRole("link", { name: "Inventory", exact: true })
+    .click();
+  await ada
+    .getByRole("combobox", { name: "Show state" })
+    .selectOption("retired");
+  await expect(ada.getByRole("link", { name: "Desk switch" })).toHaveCount(0);
+  const retired = await downloaded("Export these");
+  expect(retired).toContain(
+    `${laptopID},,Old laptop,laptop,,,,retired,,,,Ada Example,`,
+  );
+  expect(retired).toContain(",Printer,other,");
+  expect(retired.trimEnd().split("\r\n")).toHaveLength(3);
+  await importSheet(retired, "0 new, 0 updated, 2 unchanged, 0 in conflict.");
+  await expect(
+    ada.getByRole("button", { name: "Write 0 rows" }),
+  ).toBeDisabled();
+
   await page.getByRole("link", { name: "History" }).click();
   for (const edit of [
     "place Bucharest / Room 2 / Rack A3: none → a rack of 42 units in Bucharest / Room 2",
@@ -773,6 +864,8 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     "asset Old laptop: state: in use → retired",
     "asset Typo: other, in use → none",
     `asset ${metalSerial}: machine: none → ${metalSerial}`,
+    "asset Printer: none → other, retired",
+    "asset Old laptop: owner: none → Ada Example",
   ]) {
     await expect(
       page

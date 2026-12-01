@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 
+import type { Schemas } from "../api/client";
 import { when } from "../format";
 import { renderApp, session } from "../test-app";
 
@@ -3089,5 +3090,186 @@ describe("machines' assets", () => {
     expect(
       screen.queryByRole("button", { name: "Delete this asset" }),
     ).toBeNull();
+  });
+});
+
+describe("spreadsheets of assets", () => {
+  const newRow: Schemas["AssetImportRow"] = {
+    line: 2,
+    status: "new",
+    name: "web-2",
+    changes: [
+      { field: "name", before: "", after: "web-2" },
+      { field: "kind", before: "", after: "server" },
+    ],
+  };
+  const preview: Schemas["AssetImport"] = {
+    fingerprint: "f1",
+    written: false,
+    rows: [
+      newRow,
+      {
+        line: 3,
+        status: "update",
+        asset: 4,
+        name: "Old laptop (IT-1)",
+        changes: [{ field: "state", before: "in use", after: "retired" }],
+      },
+      {
+        line: 4,
+        status: "conflict",
+        name: "Copy",
+        changes: [],
+        reason: "the serial number cz2049 is Storage's already",
+      },
+    ],
+  };
+  const choose = (bytes: BlobPart) => {
+    fireEvent.change(screen.getByLabelText("Spreadsheet"), {
+      target: {
+        files: [new File([bytes], "assets.csv", { type: "text/csv" })],
+      },
+    });
+  };
+  const text = "name,kind\nweb-2,server\n";
+
+  test("an import is shown row by row, and written once confirmed", async () => {
+    const answers = [
+      session,
+      {
+        method: "POST",
+        path: "/inventory/imports",
+        status: 200,
+        body: preview,
+      },
+    ];
+    const requests = renderApp("/inventory/import", answers);
+    expect(
+      (
+        await screen.findByRole("link", { name: "empty spreadsheet" })
+      ).getAttribute("href"),
+    ).toBe("/api/v1/inventory/template.csv");
+    choose(text);
+    expect((await screen.findByTestId("import-counts")).textContent).toBe(
+      "1 new, 1 updated, 0 unchanged, 1 in conflict.",
+    );
+    const imports = () =>
+      requests.filter((r) => r.path === "/api/v1/inventory/imports");
+    expect(imports().map((r) => r.body)).toEqual([{ spreadsheet: text }]);
+    expect(screen.getByTestId("import-line-2").textContent).toContain(
+      "name: web-2; kind: server",
+    );
+    expect(screen.getByTestId("import-line-3").textContent).toContain(
+      "state: in use → retired",
+    );
+    expect(screen.getByTestId("import-line-4").textContent).toContain(
+      "conflict, not writtenthe serial number cz2049 is Storage's already",
+    );
+
+    answers[1] = {
+      method: "POST",
+      path: "/inventory/imports",
+      status: 200,
+      body: {
+        ...preview,
+        written: true,
+        rows: [{ ...newRow, asset: 7 }, ...preview.rows.slice(1)],
+      },
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Write 2 rows" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("import-counts").textContent).toBe(
+        "Written: 1 new, 1 updated, 0 unchanged, 1 in conflict.",
+      );
+    });
+    expect(imports().at(-1)?.body).toEqual({
+      spreadsheet: text,
+      fingerprint: "f1",
+    });
+    expect(
+      screen.getByRole("link", { name: "web-2" }).getAttribute("href"),
+    ).toBe("/inventory/7");
+    expect(screen.queryByRole("button", { name: /^Write/ })).toBeNull();
+  });
+
+  test("a confirmation refused shows what the import does now", async () => {
+    const answers = [
+      session,
+      {
+        method: "POST",
+        path: "/inventory/imports",
+        status: 200,
+        body: preview,
+      },
+    ];
+    renderApp("/inventory/import", answers);
+    await screen.findByLabelText("Spreadsheet");
+    choose(text);
+    await screen.findByTestId("import-counts");
+    answers[1] = {
+      method: "POST",
+      path: "/inventory/imports",
+      status: 409,
+      body: {
+        fingerprint: "f2",
+        written: false,
+        rows: [
+          {
+            ...newRow,
+            status: "conflict",
+            changes: [],
+            reason: "the tag IT-10 is web-2's already",
+          },
+        ],
+      },
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Write 2 rows" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The inventory changed since the preview, so nothing was written.",
+    );
+    expect(screen.getByTestId("import-counts").textContent).toBe(
+      "0 new, 0 updated, 0 unchanged, 1 in conflict.",
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Write 0 rows" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+  });
+
+  test("a spreadsheet not in UTF-8 is not sent", async () => {
+    const requests = renderApp("/inventory/import", [session]);
+    await screen.findByLabelText("Spreadsheet");
+    choose(new Uint8Array([0x4d, 0xfc, 0x6c, 0x6c, 0x65, 0x72]));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The spreadsheet is not in UTF-8; save it as CSV UTF-8 and choose it again.",
+    );
+    expect(requests.some((r) => r.path === "/api/v1/inventory/imports")).toBe(
+      false,
+    );
+  });
+
+  test("the inventory exports what it lists", async () => {
+    renderApp("/inventory", [
+      session,
+      { method: "GET", path: "/inventory/places", status: 200, body: [] },
+      { method: "GET", path: "/inventory/assets", status: 200, body: [] },
+    ]);
+    const exported = await screen.findByRole("link", { name: "Export these" });
+    expect(exported.getAttribute("href")).toBe("/api/v1/inventory/assets.csv");
+    fireEvent.change(screen.getByRole("combobox", { name: "Show state" }), {
+      target: { value: "retired" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Show kind" }), {
+      target: { value: "laptop" },
+    });
+    expect(exported.getAttribute("href")).toBe(
+      "/api/v1/inventory/assets.csv?kind=laptop&state=retired",
+    );
+    expect(
+      screen
+        .getByRole("link", { name: "import a spreadsheet" })
+        .getAttribute("href"),
+    ).toBe("/inventory/import");
   });
 });

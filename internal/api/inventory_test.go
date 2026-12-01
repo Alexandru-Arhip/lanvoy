@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -179,5 +180,63 @@ func TestAPhysicalMachineShowsItsAssetWhichShowsItsHardware(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("the history: %s", body)
+	}
+}
+
+func TestAssetsGoInAndOutAsSpreadsheets(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	ada, _ := f.newPerson(t, "Ada Example", "ada", "engineer")
+	send := func(spreadsheet, fingerprint string) (reply, AssetImport, string) {
+		t.Helper()
+		body, _ := json.Marshal(AssetImportRequest{Spreadsheet: spreadsheet, Fingerprint: optionalText(fingerprint)})
+		resp, out := ada.do(t, http.MethodPost, "/inventory/imports", string(body))
+		var imp AssetImport
+		_ = json.Unmarshal([]byte(out), &imp)
+		return resp, imp, out
+	}
+
+	resp, template := ada.do(t, http.MethodGet, "/inventory/template.csv", "")
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/csv" ||
+		resp.Header.Get("Content-Disposition") != `attachment; filename="lanvoy-assets.csv"` || !strings.HasPrefix(template, "\ufeffid,tag,name,kind,") {
+		t.Errorf("the empty spreadsheet: %d %v %q", resp.StatusCode, resp.Header, template)
+	}
+
+	filled := template + ",,Old laptop,laptop,,,,retired,,,,,,,,,,,,\r\n,,Desk switch,switch,,,SW-1,,,,,,,,,,,,,\r\n"
+	resp, preview, body := send(filled, "")
+	if resp.StatusCode != http.StatusOK || preview.Written || len(preview.Rows) != 2 || preview.Rows[0].Status != AssetImportRowStatusNew ||
+		preview.Rows[0].Asset != nil || preview.Rows[0].Line != 2 || len(preview.Rows[0].Changes) != 3 {
+		t.Errorf("the preview: %d %s", resp.StatusCode, body)
+	}
+	resp, written, body := send(filled, preview.Fingerprint)
+	if resp.StatusCode != http.StatusOK || !written.Written || written.Rows[0].Asset == nil {
+		t.Fatalf("the import confirmed: %d %s", resp.StatusCode, body)
+	}
+	_, page := ada.do(t, http.MethodGet, fmt.Sprintf("/inventory/assets/%d", *written.Rows[0].Asset), "")
+	if p := decode[AssetPage](t, page); p.Asset.State != Retired || p.Edits[0].Who != "Ada Example" {
+		t.Errorf("the laptop imported: %s", page)
+	}
+	// Confirmed twice, it answers what it does now, writing nothing.
+	resp, again, body := send(filled, preview.Fingerprint)
+	if resp.StatusCode != http.StatusConflict || again.Written || again.Rows[1].Status != AssetImportRowStatusConflict ||
+		value(again.Rows[1].Reason) != "the serial number SW-1 is Desk switch's already" {
+		t.Errorf("confirmed twice: %d %s", resp.StatusCode, body)
+	}
+
+	resp, export := ada.do(t, http.MethodGet, "/inventory/assets.csv?state=retired", "")
+	want := fmt.Sprintf("\ufeff%s\r\n%d,,Old laptop,laptop,,,,retired,,,,,,,,,,,,\r\n", strings.Split(strings.TrimPrefix(template, "\ufeff"), "\r\n")[0],
+		*written.Rows[0].Asset)
+	if resp.StatusCode != http.StatusOK || export != want ||
+		resp.Header.Get("Content-Disposition") != fmt.Sprintf(`attachment; filename="lanvoy-assets-%s.csv"`, time.Now().Format(time.DateOnly)) {
+		t.Errorf("the export: %d %v\n%q\nwant\n%q", resp.StatusCode, resp.Header, export, want)
+	}
+
+	if resp, _, body := send("name,color\nweb,red\n", ""); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Lanvoy knows no column color") {
+		t.Errorf("an unknown column: %d %s", resp.StatusCode, body)
+	}
+	// A spreadsheet takes more than another request may.
+	big := "name,kind,notes\n" + strings.Repeat("web,server,"+strings.Repeat("n", 3000)+"\n", 400)
+	if resp, preview, body := send(big, ""); resp.StatusCode != http.StatusOK || len(preview.Rows) != 400 {
+		t.Errorf("a spreadsheet of %d bytes: %d %.200s", len(big), resp.StatusCode, body)
 	}
 }

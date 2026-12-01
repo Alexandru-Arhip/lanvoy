@@ -738,22 +738,31 @@ func (s *Service) AddAsset(ctx context.Context, person int64, in AssetInput) (in
 	}
 	var id int64
 	err := s.edit(ctx, func(tx pgx.Tx) error {
-		if err := checkAsset(ctx, tx, 0, in); err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO facts.assets (tag, name, kind, maker, model, serial_number, state, place_id, rack_unit, rack_units, owner,
-			                          supplier, purchased_on, price, currency, order_reference, warranty_ends, warranty_provider, notes)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::numeric, $15, $16, $17, $18, $19) RETURNING id`,
-			writeArgs(in)...).Scan(&id); err != nil {
-			return err
-		}
-		return recordAsset(ctx, tx, person, id, 0, "asset "+label(in), "none", fmt.Sprintf("%s, %s", in.Kind, in.State))
+		var err error
+		id, err = insertAsset(ctx, tx, person, in)
+		return err
 	})
 	if err != nil {
 		return 0, err
 	}
 	return id, s.flagWarranty(ctx, id, in)
+}
+
+// insertAsset adds an asset in tx, checked against what the inventory
+// holds, and returns its id.
+func insertAsset(ctx context.Context, tx pgx.Tx, person int64, in AssetInput) (int64, error) {
+	if err := checkAsset(ctx, tx, 0, in); err != nil {
+		return 0, err
+	}
+	var id int64
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO facts.assets (tag, name, kind, maker, model, serial_number, state, place_id, rack_unit, rack_units, owner,
+		                          supplier, purchased_on, price, currency, order_reference, warranty_ends, warranty_provider, notes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::numeric, $15, $16, $17, $18, $19) RETURNING id`,
+		writeArgs(in)...).Scan(&id); err != nil {
+		return 0, err
+	}
+	return id, recordAsset(ctx, tx, person, id, 0, "asset "+label(in), "none", fmt.Sprintf("%s, %s", in.Kind, in.State))
 }
 
 // EditAsset changes what an asset holds; each field that changes enters the
@@ -766,46 +775,80 @@ func (s *Service) EditAsset(ctx context.Context, person, id int64, in AssetInput
 	var old Asset
 	err := s.edit(ctx, func(tx pgx.Tx) error {
 		var err error
-		old, err = scanAsset(tx.QueryRow(ctx, "SELECT "+assetColumns+" FROM facts.assets a WHERE a.id = $1 FOR UPDATE", id))
-		if err != nil {
-			return notFound(err)
-		}
-		if err := checkAsset(ctx, tx, id, in); err != nil {
-			return err
-		}
-		args := append([]any{id}, writeArgs(in)...)
-		if _, err := tx.Exec(ctx, `
-			UPDATE facts.assets SET tag = $2, name = $3, kind = $4, maker = $5, model = $6, serial_number = $7, state = $8,
-			    place_id = $9, rack_unit = $10, rack_units = $11, owner = $12, supplier = $13, purchased_on = $14, price = $15::numeric,
-			    currency = $16, order_reference = $17, warranty_ends = $18, warranty_provider = $19, notes = $20
-			WHERE id = $1`, args...); err != nil {
+		if old, err = lockAsset(ctx, tx, id); err != nil {
 			return err
 		}
 		byID, err := places(ctx, tx)
 		if err != nil {
 			return err
 		}
-		for _, f := range fields(byID) {
-			if before, after := f.text(old.AssetInput), f.text(in); before != after {
-				if err := recordAsset(ctx, tx, person, id, old.Machine, "asset "+label(old.AssetInput)+": "+f.name, before, after); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+		return updateAsset(ctx, tx, person, byID, old, in)
 	})
 	if err != nil {
 		return err
 	}
+	return s.edited(ctx, person, old, in)
+}
+
+// lockAsset reads an asset in tx, locked until tx ends.
+func lockAsset(ctx context.Context, tx pgx.Tx, id int64) (Asset, error) {
+	a, err := scanAsset(tx.QueryRow(ctx, "SELECT "+assetColumns+" FROM facts.assets a WHERE a.id = $1 FOR UPDATE", id))
+	return a, notFound(err)
+}
+
+// updateAsset changes the asset old into in, in tx, checked against what
+// the inventory holds; each field that changes enters the history, its
+// places named as byID holds them.
+func updateAsset(ctx context.Context, tx pgx.Tx, person int64, byID map[int64]*Place, old Asset, in AssetInput) error {
+	if err := checkAsset(ctx, tx, old.ID, in); err != nil {
+		return err
+	}
+	args := append([]any{old.ID}, writeArgs(in)...)
+	if _, err := tx.Exec(ctx, `
+		UPDATE facts.assets SET tag = $2, name = $3, kind = $4, maker = $5, model = $6, serial_number = $7, state = $8,
+		    place_id = $9, rack_unit = $10, rack_units = $11, owner = $12, supplier = $13, purchased_on = $14, price = $15::numeric,
+		    currency = $16, order_reference = $17, warranty_ends = $18, warranty_provider = $19, notes = $20
+		WHERE id = $1`, args...); err != nil {
+		return err
+	}
+	for _, c := range changes(byID, old.AssetInput, in) {
+		if err := recordAsset(ctx, tx, person, old.ID, old.Machine, "asset "+label(old.AssetInput)+": "+c.Field, c.Before, c.After); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// edited does what follows an edit of the asset old into in, once written:
+// it flags the asset where it disagrees with its machine or its warranty
+// ends, and tells the machines once a machine's asset goes out of use.
+func (s *Service) edited(ctx context.Context, person int64, old Asset, in AssetInput) error {
 	if old.Machine != 0 {
-		if err := s.flagDisagreement(ctx, id); err != nil {
+		if err := s.flagDisagreement(ctx, old.ID); err != nil {
 			return err
 		}
 		if in.State != old.State && outOfUse(in.State) && s.outOfUse != nil {
 			s.outOfUse(ctx, old.Machine, person)
 		}
 	}
-	return s.flagWarranty(ctx, id, in)
+	return s.flagWarranty(ctx, old.ID, in)
+}
+
+// Change is one field of an asset that changes, as the history writes it.
+type Change struct {
+	Field, Before, After string
+}
+
+// changes lists the fields that differ between before and after, with
+// their places named as byID holds them.
+func changes(byID map[int64]*Place, before, after AssetInput) []Change {
+	var list []Change
+	for _, f := range fields(byID) {
+		if b, a := f.text(before), f.text(after); b != a {
+			list = append(list, Change{Field: f.name, Before: b, After: a})
+		}
+	}
+	return list
 }
 
 // field is one part of an asset, as the history writes it.

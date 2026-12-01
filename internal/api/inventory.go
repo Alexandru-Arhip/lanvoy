@@ -1,9 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -214,4 +217,62 @@ func (s *Server) RemoveAsset(ctx context.Context, req RemoveAssetRequestObject) 
 		return nil, inventoryError(err)
 	}
 	return RemoveAsset204Response{}, nil
+}
+
+// spreadsheet answers a spreadsheet to download, named name.
+func spreadsheet(name string, data []byte) (io.Reader, int64, *string) {
+	disposition := fmt.Sprintf(`attachment; filename="%s"`, name)
+	return bytes.NewReader(data), int64(len(data)), &disposition
+}
+
+// GetAssetTemplate returns the empty spreadsheet of assets.
+func (s *Server) GetAssetTemplate(_ context.Context, _ GetAssetTemplateRequestObject) (GetAssetTemplateResponseObject, error) {
+	body, length, disposition := spreadsheet("lanvoy-assets.csv", inventory.Template())
+	return GetAssetTemplate200TextcsvResponse{Body: body, ContentLength: length,
+		Headers: GetAssetTemplate200ResponseHeaders{ContentDisposition: disposition}}, nil
+}
+
+// ExportAssets returns the assets the list shows as a spreadsheet.
+func (s *Server) ExportAssets(ctx context.Context, req ExportAssetsRequestObject) (ExportAssetsResponseObject, error) {
+	f := inventory.Filter{Kind: string(value(req.Params.Kind)), State: string(value(req.Params.State)), Place: value(req.Params.Place)}
+	data, err := s.Inventory.Export(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	body, length, disposition := spreadsheet(fmt.Sprintf("lanvoy-assets-%s.csv", time.Now().Format(time.DateOnly)), data)
+	return ExportAssets200TextcsvResponse{Body: body, ContentLength: length,
+		Headers: ExportAssets200ResponseHeaders{ContentDisposition: disposition}}, nil
+}
+
+func importOut(imp inventory.Import) AssetImport {
+	out := AssetImport{Rows: make([]AssetImportRow, len(imp.Rows)), Fingerprint: imp.Fingerprint, Written: imp.Written}
+	for i, r := range imp.Rows {
+		row := AssetImportRow{Line: r.Line, Status: AssetImportRowStatus(r.Status), Asset: optionalID(r.Asset), Name: r.Name,
+			Changes: make([]AssetImportChange, len(r.Changes)), Reason: optionalText(r.Reason)}
+		for j, c := range r.Changes {
+			row.Changes[j] = AssetImportChange{Field: c.Field, Before: c.Before, After: c.After}
+		}
+		out.Rows[i] = row
+	}
+	return out
+}
+
+// ImportAssets previews an import of assets from a spreadsheet, or writes
+// the one previewed.
+func (s *Server) ImportAssets(ctx context.Context, req ImportAssetsRequestObject) (ImportAssetsResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the spreadsheet"))
+	}
+	imp, err := s.Inventory.Import(ctx, session(ctx).PersonID, req.Body.Spreadsheet, value(req.Body.Fingerprint))
+	switch {
+	case errors.Is(err, inventory.ErrChanged):
+		return ImportAssets409JSONResponse(importOut(imp)), nil
+	case err != nil && !imp.Written:
+		return nil, inventoryError(err)
+	case err != nil:
+		// Written, what follows, such as a flag, failing is no failure of
+		// the import.
+		slog.Error("after an import", "error", err)
+	}
+	return ImportAssets200JSONResponse(importOut(imp)), nil
 }

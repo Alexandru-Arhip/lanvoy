@@ -40,6 +40,9 @@ const (
 
 	// maxBody bounds a request body.
 	maxBody = 1 << 20
+	// maxImportBody bounds an import's, which carries a spreadsheet of up
+	// to inventory.MaxImportBytes, each character possibly escaped.
+	maxImportBody = 3 * inventory.MaxImportBytes
 )
 
 // Options are the core's services the API serves.
@@ -184,7 +187,11 @@ func guard(next http.Handler) http.Handler {
 				return
 			}
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		limit := int64(maxBody)
+		if r.Method == http.MethodPost && r.URL.Path == BasePath+"/inventory/imports" {
+			limit = maxImportBody
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})
 }

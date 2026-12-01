@@ -1542,6 +1542,92 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /inventory/template.csv:
+    get:
+      operationId: getAssetTemplate
+      summary: The empty spreadsheet of assets, to fill in and import
+      description: CSV in UTF-8, its header row alone, naming the columns in the order an export writes them.
+      responses:
+        "200":
+          description: The spreadsheet.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /inventory/assets.csv:
+    get:
+      operationId: exportAssets
+      summary: The assets as a spreadsheet, which imports back
+      description: >-
+        Narrowed as the list is, in CSV in UTF-8 with a header row. Each row starts with the asset's id, which an import
+        takes to update it. A cell a spreadsheet could run as a formula starts with an apostrophe, which an import removes.
+      parameters:
+        - name: kind
+          in: query
+          schema:
+            $ref: "#/components/schemas/AssetKind"
+        - name: state
+          in: query
+          schema:
+            $ref: "#/components/schemas/AssetState"
+        - name: place
+          in: query
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: The spreadsheet.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /inventory/imports:
+    post:
+      operationId: importAssets
+      summary: Preview an import of assets from a spreadsheet, or write it
+      description: >-
+        Without a fingerprint, shows what the import does, row by row, and writes nothing. With the fingerprint of that
+        preview, writes every row but the conflicts, as long as the import still does exactly what it showed and the
+        inventory had no edit since; otherwise writes nothing and answers 409 with what it does now. Each row written
+        enters the history as an edit by hand does.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssetImportRequest"
+      responses:
+        "200":
+          description: The preview, or the import written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssetImport"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: The inventory changed since the preview, so nothing was written; this is what the import does now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssetImport"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /flags:
     get:
       operationId: listFlags
@@ -2498,6 +2584,67 @@ components:
         who:
           type: string
         part:
+          type: string
+        before:
+          type: string
+        after:
+          type: string
+    AssetImportRequest:
+      type: object
+      required: [spreadsheet]
+      properties:
+        spreadsheet:
+          type: string
+          description: >-
+            The spreadsheet, in CSV in UTF-8, with a header row naming its columns, in any order, among those of the empty
+            spreadsheet; comma, semicolon or tab separated. A column left out keeps each updated asset's field, and an
+            empty cell clears it.
+        fingerprint:
+          type: string
+          description: The fingerprint of the preview shown, to write it; none for a preview.
+    AssetImport:
+      type: object
+      required: [rows, fingerprint, written]
+      properties:
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssetImportRow"
+        fingerprint:
+          type: string
+          description: Identifies what the import does, to write it.
+        written:
+          type: boolean
+    AssetImportRow:
+      type: object
+      required: [line, status, name, changes]
+      properties:
+        line:
+          type: integer
+          description: The row's line in the spreadsheet, the header row's being 1.
+        status:
+          type: string
+          enum: [new, update, unchanged, conflict]
+        asset:
+          description: The asset the row updates or leaves unchanged, or the one it added once written.
+          type: integer
+          format: int64
+        name:
+          type: string
+          description: The asset's name, with its tag where it has one; empty where the row gives none.
+        changes:
+          description: The fields the row sets; for a new asset, each one given. A conflict sets none.
+          type: array
+          items:
+            $ref: "#/components/schemas/AssetImportChange"
+        reason:
+          type: string
+          description: Why a conflict is not written.
+    AssetImportChange:
+      type: object
+      required: [field, before, after]
+      properties:
+        field:
           type: string
         before:
           type: string
