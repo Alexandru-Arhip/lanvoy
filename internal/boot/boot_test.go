@@ -8,9 +8,11 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -248,6 +250,63 @@ func TestReadTellsKindsAndWhatIsNotEmpty(t *testing.T) {
 	}
 	if !reflect.DeepEqual(r, want) {
 		t.Errorf("read %+v\nwant %+v", r, want)
+	}
+}
+
+// TestTheReadWaitsForTheImagesMedium: the image may answer before its USB
+// stick appears; 30 seconds after its start, nothing is waited for.
+func TestTheReadWaitsForTheImagesMedium(t *testing.T) {
+	// The stubs count lsblk's listings in a file, since a pipeline runs
+	// them in a subshell; the clock moves a second at each.
+	stubs := `set -eu
+count=$1 first=$2 start=$3 label=$4
+lsblk() {
+	echo x >>"$count"
+	if [ "$first" -gt 0 ] && [ "$(wc -l <"$count")" -ge "$first" ]; then
+		printf '\n%s\n\n' "$label"
+	else
+		printf '\n\n'
+	fi
+}
+cut() { echo $((start + $(wc -l <"$count"))); }
+sleep() { :; }
+`
+	for _, c := range []struct {
+		name  string
+		first int // the listing that shows the label first; 0 for none
+		start int // the seconds since the image started
+		label string
+		want  int // listings
+	}{
+		{"a stick appearing", 3, 3, "LANVOY_BOOT", 3},
+		{"a stick's boot partition appearing", 2, 3, "LANVOYBOOT", 2},
+		{"another label", 1, 3, "LANVOY_BOOT_OLD", 27},
+		{"no medium past 30 seconds", 0, 45, "", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			count := filepath.Join(t.TempDir(), "count")
+			cmd := exec.CommandContext(ctx, "sh", "-c", stubs+mediumScript, "sh", count, fmt.Sprint(c.first), fmt.Sprint(c.start), c.label)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			listed, err := os.ReadFile(count)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := bytes.Count(listed, []byte("\n")); n != c.want {
+				t.Errorf("%d listings, want %d", n, c.want)
+			}
+		})
+	}
+	for label := range bootLabels {
+		if !strings.Contains(mediumScript, label) {
+			t.Errorf("the wait ignores the label %s", label)
+		}
+	}
+	if !strings.Contains(readScript, "\n"+mediumScript+"\nudevadm settle --timeout=10 || true\necho '--- lsblk'\n") {
+		t.Error("the read lists the disks without waiting for the medium and udev")
 	}
 }
 
