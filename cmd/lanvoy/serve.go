@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -110,6 +111,12 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	assets := inventory.New(pool)
 	assets.UseFlags(fl)
 	assets.OnChange(func() { broker.Publish(events.Event{Kind: events.Inventory}) })
+	mach.UseAssets(assets)
+	assets.OnOutOfUse(func(ctx context.Context, machine, person int64) {
+		if err := mach.LeaveIfDone(ctx, machine, person); err != nil {
+			slog.Error("a wiped machine leaving", "machine", machine, "error", err)
+		}
+	})
 	backup := backups.New(pool, box, fl, backups.Options{Dump: pgDump(url), Settings: settingsFile, Version: version})
 	backup.OnChange(func() { broker.Publish(events.Event{Kind: events.Backup}) })
 	upd := updates.New(pool, backup, fl, updates.Options{Helper: updateSocket, Marker: updateMarker, Outcomes: updateOutcomes})

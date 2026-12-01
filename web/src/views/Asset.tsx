@@ -7,10 +7,12 @@ import { when } from "../format";
 import { assetRoute } from "../router";
 import { warrantyText, whereText } from "../inventory";
 import { AssetForm } from "./AssetForm";
+import { HardwareParts } from "./HardwareParts";
 
 /**
- * An asset's page: what it holds, edited in place, and its edits. An asset
- * no longer owned is retired; one entered by mistake is deleted.
+ * An asset's page: what it holds, edited in place, the machine it records
+ * with its hardware, and its edits. An asset no longer owned is retired; one
+ * entered by mistake is deleted, unless it records a machine.
  */
 export function Asset() {
   const { asset: id } = assetRoute.useParams();
@@ -57,6 +59,27 @@ export function Asset() {
           .filter(Boolean)
           .join("; ")}
       </p>
+      {a.machine !== undefined && (
+        <>
+          <h2>Machine</h2>
+          <p>
+            It records the physical machine{" "}
+            <Link to="/machines/$machine" params={{ machine: a.machine }}>
+              {a.machineName}
+            </Link>
+            , whose hardware Lanvoy reads.
+          </p>
+          {page.data.hardware ? (
+            <table data-testid="asset-hardware">
+              <tbody>
+                <HardwareParts hw={page.data.hardware} />
+              </tbody>
+            </table>
+          ) : (
+            <p>Its hardware is not read yet.</p>
+          )}
+        </>
+      )}
       <AssetForm
         key={JSON.stringify(a)}
         asset={a}
@@ -79,11 +102,18 @@ export function Asset() {
       </ul>
 
       <h2>Delete</h2>
-      <p>
-        Delete only an asset entered by mistake; one no longer owned is retired
-        instead. The history keeps that it existed.
-      </p>
-      {deleting ? (
+      {a.machine !== undefined ? (
+        <p>
+          Every physical machine keeps its asset, so this one is never deleted.
+          Retired once the machine is wiped, it lets the machine go.
+        </p>
+      ) : (
+        <p>
+          Delete only an asset entered by mistake; one no longer owned is
+          retired instead. The history keeps that it existed.
+        </p>
+      )}
+      {a.machine !== undefined ? null : deleting ? (
         <button
           type="button"
           disabled={remove.isPending}

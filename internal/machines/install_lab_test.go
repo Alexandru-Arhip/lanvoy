@@ -29,6 +29,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/catalog"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/install"
+	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/media"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
@@ -175,6 +176,7 @@ func labInstallFixture(t *testing.T, virtualMedia bool) (*Service, *changes.Engi
 		t.Fatal(err)
 	}
 	svc := New(db.Core, box, sshconn.Client{})
+	labUseAssets(svc, db)
 	engine := changes.New(db.Core, fakeApprovers{admin: grace}, svc.Kinds())
 	plan := newFakeAddresses()
 	plan.subnets[2] = fakeSubnet{network: netip.MustParsePrefix("192.168.150.0/24"), gateway: netip.MustParseAddr(labGateway),
@@ -688,6 +690,27 @@ func TestLabLabMetalIsWipedOverRedfish(t *testing.T) {
 	}
 	if inserted, err := labMetalCD(t, svc, m); err != nil || inserted != "" {
 		t.Errorf("the CD holds %q, %v", inserted, err)
+	}
+	// Wiped, lab-metal stays while its asset is in use, and leaves once it
+	// is retired.
+	if !wiped.GoneAt.IsZero() {
+		t.Error("lab-metal left while its asset is in use")
+	}
+	a := labAsset(t, svc, m.ID)
+	a.State = "retired"
+	if err := svc.assets.(*inventory.Service).EditAsset(ctx, grace, a.ID, a.AssetInput); err != nil {
+		t.Fatal(err)
+	}
+	gone, err := svc.Machine(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := svc.Machines(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gone.GoneAt.IsZero() || gone.Management != nil || len(listed) != 0 || labAsset(t, svc, m.ID).ID != 0 {
+		t.Errorf("lab-metal, its asset retired: gone %v, interface %+v, %d machines listed", gone.GoneAt, gone.Management, len(listed))
 	}
 	// Read from the host, each disk holds zeros, or at least nothing of
 	// what it held: no partition table, no stretch of the data.

@@ -180,6 +180,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm that a machine answering with another system UUID is the same machine
+         * @description For a machine that answers through Lanvoy's own account with another
+         *     system UUID, such as after a new motherboard. It takes that system
+         *     UUID, and the serial number its system reads, keeping its history,
+         *     asset, scopes and addresses. Someone holding the whole scope on the
+         *     machine may, or an admin who may approve changes reaching it. A
+         *     system UUID another machine has is refused.
+         */
+        post: operations["confirmIdentity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}/adopt": {
         parameters: {
             query?: never;
@@ -1230,7 +1257,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an asset entered by mistake
-         * @description The history keeps that it existed. An asset no longer owned is retired instead.
+         * @description The history keeps that it existed. An asset no longer owned is retired instead. A physical machine's asset is never deleted.
          */
         delete: operations["removeAsset"];
         options?: never;
@@ -1927,9 +1954,18 @@ export interface components {
              * @enum {string}
              */
             warranty: "" | "ends soon" | "ended";
+            /**
+             * Format: int64
+             * @description The physical machine it records; absent for none.
+             */
+            machine?: number;
+            /** @description The machine's host name; absent for none. */
+            machineName?: string;
         };
         AssetPage: {
             asset: components["schemas"]["Asset"];
+            /** @description Its machine's hardware, as its management interface last read it, or else its system; absent without a machine or a read. */
+            hardware?: components["schemas"]["Hardware"];
             /** @description Its edits, newest first. */
             edits: components["schemas"]["InventoryEdit"][];
         };
@@ -2505,6 +2541,42 @@ export interface components {
             reachable: boolean;
             missedReads: number;
             readError: string;
+            /** @description The maker its hardware identity reads, from its management interface where it has one, or else from its system or Lanvoy's boot image. */
+            maker: string;
+            model: string;
+            /** @description What its system runs on, as systemd-detect-virt reports it, "none" on hardware; empty where unknown. */
+            virtualization: string;
+            /** @description It is physical, so it has an asset; it has a management interface, its system runs on no hypervisor, or Lanvoy's boot image read it. */
+            physical: boolean;
+            /** @description Its processors, memory, disks and network cards, as its system reads them; absent until read. */
+            systemHardware?: components["schemas"]["Hardware"];
+            /**
+             * Format: int64
+             * @description Its asset; absent for a machine that is not physical.
+             */
+            asset?: number;
+            answeredIdentity?: components["schemas"]["AnsweredIdentity"];
+            /**
+             * Format: date-time
+             * @description When it left the model, wiped with its asset spare or retired; absent while it is in it.
+             */
+            goneAt?: string;
+        };
+        /**
+         * @description Another identity a machine answers with through Lanvoy's own account,
+         *     until someone confirms it is the same machine. Nothing reaches the
+         *     machine meanwhile.
+         */
+        AnsweredIdentity: {
+            uuid: string;
+            /** @description The serial number its system reads; empty through a management interface. */
+            serialNumber: string;
+            /** @enum {string} */
+            through: "its system" | "its management interface";
+        };
+        IdentityConfirmation: {
+            /** @description The system UUID the machine answers with, as shown. */
+            uuid: string;
         };
         /**
          * @description A machine's management interface: the power and health read each
@@ -2908,7 +2980,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "plan edit" | "USB stick" | "inventory edit";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "plan edit" | "USB stick" | "inventory edit" | "identity change" | "machine gone";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -3256,6 +3328,35 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    confirmIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     previewAdopt: {
@@ -4601,6 +4702,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listFlags: {

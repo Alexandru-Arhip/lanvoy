@@ -214,7 +214,7 @@ func (s *Service) CheckMachineDNS(ctx context.Context, machine int64) error {
 
 // CheckDNS checks every machine's records.
 func (s *Service) CheckDNS(ctx context.Context) error {
-	rows, err := s.db.Query(ctx, "SELECT id FROM live.machines ORDER BY id")
+	rows, err := s.db.Query(ctx, "SELECT id FROM live.machines WHERE gone_at IS NULL ORDER BY id")
 	if err != nil {
 		return err
 	}

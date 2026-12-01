@@ -1,9 +1,12 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 
+import { useQueryClient } from "@tanstack/react-query";
+
 import { $api, message } from "../api/client";
 import { system, when } from "../format";
 import { machineRoute } from "../router";
+import { HardwareParts } from "./HardwareParts";
 import { HistoryTable } from "./HistoryTable";
 import { MachineInstall } from "./MachineInstall";
 import { MachineWipe } from "./MachineWipe";
@@ -64,6 +67,13 @@ export function Machine() {
   const restart = $api.useMutation("post", "/restart", {
     onSuccess: toChange,
   });
+  const client = useQueryClient();
+  const confirm = $api.useMutation("post", "/machines/{machine}/identity", {
+    onSuccess: () =>
+      void client.invalidateQueries({
+        predicate: (q) => String(q.queryKey[1]).startsWith("/machines"),
+      }),
+  });
   const plan = $api.useQuery("get", "/plan");
   const [zone, setZone] = useState("");
   const [name, setName] = useState("");
@@ -88,7 +98,43 @@ export function Machine() {
   return (
     <>
       <h1>{m.hostName}</h1>
-      {!m.osReached && (
+      {m.goneAt && (
+        <p role="status">
+          This machine left the model on {when(m.goneAt)}: it was wiped, and its
+          asset is spare or retired. Its history stays; connected again, it
+          comes back.
+        </p>
+      )}
+      {m.answeredIdentity && (
+        <section data-testid="identity-question">
+          <p role="alert">
+            {m.hostName} answers through Lanvoy&apos;s own account at{" "}
+            {m.answeredIdentity.through}, with system UUID{" "}
+            {m.answeredIdentity.uuid}
+            {m.answeredIdentity.serialNumber &&
+              ` and serial number ${m.answeredIdentity.serialNumber}`}
+            , not {m.systemUuid}. Nothing reaches it until someone confirms it
+            is the same machine, such as after a new motherboard; it then keeps
+            its history, asset, scopes and addresses.
+          </p>
+          <button
+            type="button"
+            disabled={confirm.isPending}
+            onClick={() => {
+              if (m.answeredIdentity) {
+                confirm.mutate({
+                  ...path,
+                  body: { uuid: m.answeredIdentity.uuid },
+                });
+              }
+            }}
+          >
+            It is the same machine
+          </button>
+          {confirm.isError && <p role="alert">{message(confirm.error)}</p>}
+        </section>
+      )}
+      {!m.osReached && !m.goneAt && (
         <p role="status">
           Lanvoy knows this machine through its management interface alone. Once
           an operating system runs on it, connect the machine, and Lanvoy joins
@@ -114,6 +160,32 @@ export function Machine() {
           <tr>
             <th>Serial number</th>
             <td>{m.serialNumber || "not known"}</td>
+          </tr>
+          {(m.maker || m.model) && (
+            <tr>
+              <th>Maker and model</th>
+              <td data-testid="maker-model">
+                {[m.maker, m.model].filter(Boolean).join(", ")}
+              </td>
+            </tr>
+          )}
+          <tr>
+            <th>Asset</th>
+            <td data-testid="machine-asset">
+              {m.goneAt ? (
+                "none: it left the model"
+              ) : m.asset !== undefined ? (
+                <Link to="/inventory/$asset" params={{ asset: m.asset }}>
+                  Its asset in the inventory
+                </Link>
+              ) : m.physical ? (
+                "not created yet"
+              ) : m.virtualization ? (
+                `none: its system runs on ${m.virtualization}`
+              ) : (
+                "none: not known to be physical"
+              )}
+            </td>
           </tr>
           {m.osReached && (
             <>
@@ -198,6 +270,17 @@ export function Machine() {
         </tbody>
       </table>
       {mark.isError && <p role="alert">{message(mark.error)}</p>}
+      {m.physical && !m.managementInterface && m.systemHardware && (
+        <>
+          <h2>Hardware</h2>
+          <p>As its system reads it; memory is what the system holds online.</p>
+          <table data-testid="system-hardware">
+            <tbody>
+              <HardwareParts hw={m.systemHardware} />
+            </tbody>
+          </table>
+        </>
+      )}
 
       {m.managementInterface && (
         <MachineInterface machine={id} mi={m.managementInterface} />

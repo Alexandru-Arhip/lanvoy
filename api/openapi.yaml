@@ -225,6 +225,38 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /machines/{machine}/identity:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: confirmIdentity
+      summary: Confirm that a machine answering with another system UUID is the same machine
+      description: |
+        For a machine that answers through Lanvoy's own account with another
+        system UUID, such as after a new motherboard. It takes that system
+        UUID, and the serial number its system reads, keeping its history,
+        asset, scopes and addresses. Someone holding the whole scope on the
+        machine may, or an admin who may approve changes reaching it. A
+        system UUID another machine has is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IdentityConfirmation"
+      responses:
+        "204":
+          description: Done.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /machines/{machine}/adopt:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -1500,7 +1532,7 @@ paths:
     delete:
       operationId: removeAsset
       summary: Delete an asset entered by mistake
-      description: The history keeps that it existed. An asset no longer owned is retired instead.
+      description: The history keeps that it existed. An asset no longer owned is retired instead. A physical machine's asset is never deleted.
       responses:
         "204":
           description: Done.
@@ -1508,6 +1540,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /flags:
     get:
       operationId: listFlags
@@ -2432,12 +2466,23 @@ components:
           description: Whether its warranty is flagged; empty when it is not.
           type: string
           enum: ["", ends soon, ended]
+        machine:
+          description: The physical machine it records; absent for none.
+          type: integer
+          format: int64
+        machineName:
+          description: The machine's host name; absent for none.
+          type: string
     AssetPage:
       type: object
       required: [asset, edits]
       properties:
         asset:
           $ref: "#/components/schemas/Asset"
+        hardware:
+          description: Its machine's hardware, as its management interface last read it, or else its system; absent without a machine or a read.
+          allOf:
+            - $ref: "#/components/schemas/Hardware"
         edits:
           description: Its edits, newest first.
           type: array
@@ -3403,7 +3448,7 @@ components:
         management interface, or both. Known through its interface alone, it
         has no address and no system yet; its host name is the one the
         interface reports, or else its serial number.
-      required: [id, systemUuid, serialNumber, address, state, connectedAt, osReached, hostName, distribution, version, kernel, timeZone, products, approvalForEveryChange, localUsers, reachable, missedReads, readError]
+      required: [id, systemUuid, serialNumber, address, state, connectedAt, osReached, hostName, distribution, version, kernel, timeZone, products, approvalForEveryChange, localUsers, reachable, missedReads, readError, maker, model, virtualization, physical]
       properties:
         id:
           type: integer
@@ -3481,6 +3526,54 @@ components:
         missedReads:
           type: integer
         readError:
+          type: string
+        maker:
+          description: The maker its hardware identity reads, from its management interface where it has one, or else from its system or Lanvoy's boot image.
+          type: string
+        model:
+          type: string
+        virtualization:
+          description: What its system runs on, as systemd-detect-virt reports it, "none" on hardware; empty where unknown.
+          type: string
+        physical:
+          description: It is physical, so it has an asset; it has a management interface, its system runs on no hypervisor, or Lanvoy's boot image read it.
+          type: boolean
+        systemHardware:
+          description: Its processors, memory, disks and network cards, as its system reads them; absent until read.
+          allOf:
+            - $ref: "#/components/schemas/Hardware"
+        asset:
+          description: Its asset; absent for a machine that is not physical.
+          type: integer
+          format: int64
+        answeredIdentity:
+          $ref: "#/components/schemas/AnsweredIdentity"
+        goneAt:
+          description: When it left the model, wiped with its asset spare or retired; absent while it is in it.
+          type: string
+          format: date-time
+    AnsweredIdentity:
+      type: object
+      description: |
+        Another identity a machine answers with through Lanvoy's own account,
+        until someone confirms it is the same machine. Nothing reaches the
+        machine meanwhile.
+      required: [uuid, serialNumber, through]
+      properties:
+        uuid:
+          type: string
+        serialNumber:
+          description: The serial number its system reads; empty through a management interface.
+          type: string
+        through:
+          type: string
+          enum: [its system, its management interface]
+    IdentityConfirmation:
+      type: object
+      required: [uuid]
+      properties:
+        uuid:
+          description: The system UUID the machine answers with, as shown.
           type: string
     ManagementInterface:
       type: object
@@ -4208,7 +4301,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, plan edit, USB stick, inventory edit]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, plan edit, USB stick, inventory edit, identity change, machine gone]
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.

@@ -52,7 +52,7 @@ Each kind is identified by something the infrastructure guarantees. Names and ad
 | Workload                            | The platform's name for it, within its machine or cluster | Restarts, scaling                         |
 
 - A physical machine is one machine however Lanvoy reaches it: a management interface and an operating system are the same machine when the system UUID matches in any byte order vendors write it in: as written, with the bytes of its first three fields in the other order, as SMBIOS stores them, or with all 16 in the other order, as IPMI's specification sends them. Failing that, they are one when the serial number matches and is no placeholder, such as "To Be Filled By O.E.M.".
-- A replaced motherboard changes a physical machine's identity. Lanvoy asks the engineer whether it is the same machine, so its history and asset carry over.
+- A replaced motherboard changes a physical machine's identity. When the machine answers through Lanvoy's own account, at its management interface or over SSH with the host key Lanvoy knows, but with another system UUID, Lanvoy asks whether it is the same machine, and nothing reaches the machine meanwhile. Someone holding its whole scope confirms it, or an admin who may approve changes reaching it. Confirmed, it takes the new system UUID and the serial number its system reads, and keeps its history, asset, scopes and addresses. A system UUID another machine has is refused.
 - A virtual machine deleted and created again is a new machine, even under the same name; its history starts anew.
 
 ## Entering and leaving
@@ -66,7 +66,7 @@ Things enter the model in three ways:
 They leave in two ways, and their history stays in both:
 
 - **Removed:** Lanvoy stops managing a machine that still exists.
-- **Gone:** a virtual machine is deleted, or a physical machine is wiped and its asset marked as spare or retired; the asset stays in the inventory. Until it is marked, a wiped machine stays, known through its management interface, without a system.
+- **Gone:** a virtual machine is deleted, or a physical machine is wiped and its asset marked as spare or retired; the asset stays in the inventory, no longer linked to it. Until it is marked, a wiped machine stays, known through its management interface, without a system. A machine with a system stays, whatever its asset's state. Connected again later, a physical machine is the same machine by its system UUID: it comes back with its history, and its asset links again by serial number.
 
 Something that disappears outside Lanvoy is recorded as an outside change.
 

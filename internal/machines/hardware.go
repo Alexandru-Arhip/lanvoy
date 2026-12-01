@@ -51,9 +51,13 @@ func (s *Service) observeInterface(ctx context.Context, id int64) error {
 	if errors.Is(readErr, redfish.ErrCertificateChanged) {
 		_ = s.flagCertificate(ctx, m)
 	}
+	if answered := (*identityError)(nil); errors.As(readErr, &answered) || readErr == nil && m.Management.AnsweredUUID != "" {
+		s.flagIdentity(ctx, id)
+	}
 	if readErr != nil {
 		return nil
 	}
+	s.keepAsset(ctx, m)
 	i := m.Management
 	// Over IPMI, each round reads every sensor already, so a change of
 	// health needs no full read.
@@ -80,7 +84,7 @@ func (s *Service) readState(ctx context.Context, m Machine) (management.State, e
 	defer client.Close()
 	state, err := client.State(ctx)
 	if err == nil && state.UUID != m.Management.UUID {
-		err = fmt.Errorf("another system answers at %s: system UUID %s", m.Management.Address, state.UUID)
+		err = &identityError{what: "system", address: m.Management.Address, uuid: state.UUID}
 	}
 	return state, err
 }
@@ -119,7 +123,7 @@ func (s *Service) recordState(ctx context.Context, m Machine, state management.S
 			}
 			if _, err := tx.Exec(ctx, `
 				UPDATE live.machine_interfaces
-				SET read_at = $3, power = $4, health = $5, reachable = true, missed_reads = 0, read_error = ''
+				SET read_at = $3, power = $4, health = $5, reachable = true, missed_reads = 0, read_error = '', answered_uuid = NULL
 				WHERE machine_id = $1 AND protocol = $2`,
 				m.ID, m.Management.Protocol, s.now(), power, string(state.Health)); err != nil {
 				return err
@@ -151,6 +155,14 @@ func (s *Service) recordState(ctx context.Context, m Machine, state management.S
 			WHERE machine_id = $1 AND protocol = $2`,
 			m.ID, m.Management.Protocol, missed, stillReachable, readErr.Error()); err != nil {
 			return err
+		}
+		// Through Lanvoy's own account, the interface tells another system:
+		// an engineer confirms whether it is the same machine.
+		if answered := (*identityError)(nil); errors.As(readErr, &answered) {
+			if _, err := tx.Exec(ctx, "UPDATE live.machine_interfaces SET answered_uuid = $3 WHERE machine_id = $1 AND protocol = $2",
+				m.ID, m.Management.Protocol, answered.uuid); err != nil {
+				return err
+			}
 		}
 		if reachable && !stillReachable {
 			return recordReachability(ctx, tx, m.ID, "interface lost", readErr.Error())
@@ -228,11 +240,17 @@ func (s *Service) readHardware(ctx context.Context, id int64) error {
 				}
 			}
 		}
-		_, err := tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			UPDATE live.machine_interfaces SET hardware = $3, hardware_read_at = $4, hardware_error = '', health = $5,
 			                                   console_note = $6, console_address = $7, virtual_media = $8
 			WHERE machine_id = $1 AND protocol = $2`,
-			id, m.Management.Protocol, hw, s.now(), string(state.Health), console.Note, console.Address, virtualMedia)
+			id, m.Management.Protocol, hw, s.now(), string(state.Health), console.Note, console.Address, virtualMedia); err != nil {
+			return err
+		}
+		// The interface tells the machine's maker and model.
+		_, err := tx.Exec(ctx, `
+			UPDATE live.machines SET maker = CASE WHEN $2 <> '' THEN $2 ELSE maker END, model = CASE WHEN $3 <> '' THEN $3 ELSE model END
+			WHERE id = $1`, id, strings.TrimSpace(hw.Manufacturer), strings.TrimSpace(hw.Model))
 		return err
 	})
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 )
 
@@ -43,6 +44,14 @@ type Facts struct {
 
 	// BootID changes at every start, so a new one means a restart.
 	BootID string
+
+	// Maker and Model are what its firmware gives; Virtualization, what its
+	// system runs on, as systemd-detect-virt reports it: "none" on
+	// hardware, empty where unknown.
+	Maker, Model, Virtualization string
+	// Hardware is what its system reads of its processors, memory, disks
+	// and network cards; nil until read.
+	Hardware *management.Hardware
 }
 
 // LocalUser is a local user on a machine: a person's account Lanvoy keeps,
@@ -254,7 +263,7 @@ lanvoy=no
 [ -f /etc/default/grub.d/90-lanvoy-console.cfg ] && lanvoy=yes
 printf 'console=%s %s %s %s %s\n' "$boot" "$(has_serial "$next")" "$(has_serial "$(cat /proc/cmdline)")" "$(systemctl is-active serial-getty@ttyS0 2>/dev/null)" "$lanvoy"
 printf 'settings_read=yes\n'
-` + readPackagesShell + readUpdatesShell + readNetworkShell + readResolversShell
+` + readHardwareShell + readPackagesShell + readUpdatesShell + readNetworkShell + readResolversShell
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -268,10 +277,15 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 	var users []LocalUser
 	var chosen []Package
 	var upgrades []string
+	parts := map[string][]string{}
 	lines := bufio.NewScanner(bytes.NewReader(out))
 	for lines.Scan() {
 		key, value, ok := strings.Cut(lines.Text(), "=")
 		if !ok {
+			continue
+		}
+		if hardwareLines[key] {
+			parts[key] = append(parts[key], value)
 			continue
 		}
 		if key == "user" {
@@ -300,6 +314,11 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 		TimeZone:     values["time_zone"],
 		BootID:       values["boot_id"],
 		Products:     []Product{},
+
+		Maker: values["maker"], Model: values["model"], Virtualization: values["virtualization"],
+	}
+	if values["hardware_read"] == "yes" {
+		f.Hardware = parseHardware(parts, values["memory_bytes"])
 	}
 	if values["users_read"] == "yes" {
 		f.Users = append([]LocalUser{}, users...)

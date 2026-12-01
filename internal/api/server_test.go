@@ -127,6 +127,8 @@ func newFixture(t *testing.T) *fixture {
 	images.UseFlags(fl)
 	assets := inventory.New(db.Core)
 	assets.UseFlags(fl)
+	mach.UseAssets(assets)
+	assets.OnOutOfUse(func(ctx context.Context, machine, person int64) { _ = mach.LeaveIfDone(ctx, machine, person) })
 	maps.Copy(kinds, term.Kinds())
 	maps.Copy(kinds, addresses.Kinds())
 	maps.Copy(kinds, images.Kinds())

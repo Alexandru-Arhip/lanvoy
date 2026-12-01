@@ -38,7 +38,9 @@ func (s *Server) ListMachines(ctx context.Context, _ ListMachinesRequestObject) 
 	}
 	out := make(ListMachines200JSONResponse, len(list))
 	for i, m := range list {
-		out[i] = machine(m)
+		if out[i], err = s.machineOut(ctx, m); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -52,7 +54,48 @@ func (s *Server) GetMachine(ctx context.Context, req GetMachineRequestObject) (G
 	if err != nil {
 		return nil, err
 	}
-	return GetMachine200JSONResponse(machine(m)), nil
+	out, err := s.machineOut(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	return GetMachine200JSONResponse(out), nil
+}
+
+// machineOut shows a machine, with its asset where it is physical.
+func (s *Server) machineOut(ctx context.Context, m machines.Machine) (Machine, error) {
+	out := machine(m)
+	if s.Inventory != nil && m.Physical() {
+		asset, err := s.Inventory.AssetOf(ctx, m.ID)
+		if err != nil {
+			return Machine{}, err
+		}
+		out.Asset = optionalID(asset)
+	}
+	return out, nil
+}
+
+// ConfirmIdentity confirms that a machine answering with another system
+// UUID is the same machine; someone holding its whole scope may, or an admin
+// who may approve changes reaching it.
+func (s *Server) ConfirmIdentity(ctx context.Context, req ConfirmIdentityRequestObject) (ConfirmIdentityResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the system UUID the machine answers with"))
+	}
+	person := session(ctx).PersonID
+	if _, err := s.Machines.Machine(ctx, req.Machine); errors.Is(err, machines.ErrNoMachine) {
+		return nil, fail(http.StatusNotFound, err)
+	}
+	allowed, err := s.Access.MayDecide(ctx, person, req.Machine)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, fail(http.StatusForbidden, errors.New("confirming a machine's identity needs its whole scope, or an admin who may approve changes reaching it"))
+	}
+	if err := s.Machines.ConfirmIdentity(ctx, person, req.Machine, req.Body.Uuid); err != nil {
+		return nil, fail(http.StatusConflict, err)
+	}
+	return ConfirmIdentity204Response{}, nil
 }
 
 // PreviewConnect previews connecting a machine with kept credentials.
@@ -143,7 +186,16 @@ func machine(m machines.Machine) Machine {
 		StartedAt: optionalTime(m.StartedAt), TimeZone: m.TimeZone, Products: products(m.Products), ApprovalForEveryChange: m.ApprovalForEveryChange,
 		LocalUsers: localUsers(m.Users), Settings: settings(m.Settings), Packages: packages(m.Packages), Updates: machineUpdates(m.Updates), Network: network(m.Network),
 		Reachable: m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
+		Maker: m.Maker, Model: m.Model, Virtualization: m.Virtualization, Physical: m.Physical(), SystemHardware: hardware(m.Hardware),
+		AnsweredIdentity: answeredIdentity(m.Answered), GoneAt: optionalTime(m.GoneAt),
 	}
+}
+
+func answeredIdentity(a *machines.AnsweredIdentity) *AnsweredIdentity {
+	if a == nil {
+		return nil
+	}
+	return &AnsweredIdentity{Uuid: a.UUID, SerialNumber: a.SerialNumber, Through: AnsweredIdentityThrough(a.Through)}
 }
 
 func localUsers(list []machines.LocalUser) []LocalUser {

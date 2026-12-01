@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/management"
 )
 
 func TestTheInventoryIsEditedThroughTheAPI(t *testing.T) {
@@ -106,5 +108,76 @@ func TestTheInventoryIsEditedThroughTheAPI(t *testing.T) {
 	// deleted.
 	if n != 8 {
 		t.Errorf("the history holds %d inventory edits, want 8: %s", n, body)
+	}
+}
+
+func TestAPhysicalMachineShowsItsAssetWhichShowsItsHardware(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	ada, _ := f.newPerson(t, "Ada Example", "ada", "engineer")
+	var id int64
+	if err := f.db.Superuser.QueryRow(t.Context(), `
+		INSERT INTO live.machines (system_uuid, serial_number, address, state, connected_at, host_name, distribution, version, kernel, time_zone,
+		                           maker, model, answered_uuid, answered_serial)
+		VALUES ('4c4c4544-0042-3510-8051-b4c04f4e3132', 'B51QN12', '', 'observed', now(), 'B51QN12', '', '', '', '', 'Dell Inc.', 'PowerEdge R650',
+		        '7e1c3a52-7d2f-4b8e-9a01-5c3d2e1f0a9c', 'C61RN23') RETURNING id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Superuser.Exec(t.Context(), `
+		INSERT INTO live.machine_interfaces (machine_id, protocol, address, certificate, username, password, system_path, uuid, serial_number,
+		                                     connected_at, read_at, power, health, hardware, hardware_read_at)
+		VALUES ($1, 'redfish', '10.0.10.21', 'AB:CD', 'lanvoy', '\x00', '/redfish/v1/Systems/1', '4c4c4544-0042-3510-8051-b4c04f4e3132', 'B51QN12',
+		        now(), now(), 'On', 'OK', $2, now())`, id,
+		management.Hardware{Identity: management.Identity{Manufacturer: "Dell Inc."}, MemoryGiB: 64}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.server.Inventory.KeepMachine(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	_, body := ada.do(t, http.MethodGet, fmt.Sprintf("/machines/%d", id), "")
+	m := decode[Machine](t, body)
+	if !m.Physical || m.Asset == nil || m.Maker != "Dell Inc." || m.AnsweredIdentity == nil ||
+		*m.AnsweredIdentity != (AnsweredIdentity{Uuid: "7e1c3a52-7d2f-4b8e-9a01-5c3d2e1f0a9c", SerialNumber: "C61RN23", Through: ItsSystem}) {
+		t.Fatalf("the machine: %s", body)
+	}
+	resp, body := ada.do(t, http.MethodGet, fmt.Sprintf("/inventory/assets/%d", *m.Asset), "")
+	page := decode[AssetPage](t, body)
+	if resp.StatusCode != http.StatusOK || page.Asset.Machine == nil || *page.Asset.Machine != id || *page.Asset.MachineName != "B51QN12" ||
+		page.Hardware == nil || page.Hardware.MemoryGiB != 64 || page.Edits[0].Who != "Lanvoy" {
+		t.Errorf("the asset: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := ada.do(t, http.MethodDelete, fmt.Sprintf("/inventory/assets/%d", *m.Asset), ""); resp.StatusCode != http.StatusConflict ||
+		!strings.Contains(body, "every physical machine keeps its asset") {
+		t.Errorf("deleting a machine's asset: %d %s", resp.StatusCode, body)
+	}
+
+	// Confirming the identity it answers with needs its scope, or an admin
+	// who may approve changes reaching it, and the system UUID shown.
+	path := fmt.Sprintf("/machines/%d/identity", id)
+	if resp, body := ada.do(t, http.MethodPost, path, `{"uuid": "7e1c3a52-7d2f-4b8e-9a01-5c3d2e1f0a9c"}`); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("an engineer without its scope: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := f.do(t, http.MethodPost, path, `{"uuid": "8e1c3a52-7d2f-4b8e-9a01-5c3d2e1f0a9d"}`); resp.StatusCode != http.StatusConflict ||
+		!strings.Contains(body, "look again") {
+		t.Errorf("another system UUID: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := f.do(t, http.MethodPost, "/machines/999999/identity", `{"uuid": "x"}`); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("an unknown machine: %d", resp.StatusCode)
+	}
+	if resp, body := f.do(t, http.MethodPost, path, `{"uuid": "7e1c3a52-7d2f-4b8e-9a01-5c3d2e1f0a9c"}`); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("confirming: %d %s", resp.StatusCode, body)
+	}
+	_, body = ada.do(t, http.MethodGet, fmt.Sprintf("/machines/%d", id), "")
+	if m := decode[Machine](t, body); m.SystemUuid != "7e1c3a52-7d2f-4b8e-9a01-5c3d2e1f0a9c" || m.SerialNumber != "C61RN23" || m.AnsweredIdentity != nil {
+		t.Errorf("the machine confirmed: %s", body)
+	}
+	_, body = f.do(t, http.MethodGet, "/history", "")
+	found := false
+	for _, e := range decode[[]Entry](t, body) {
+		found = found || e.Kind == EntryKindIdentityChange &&
+			e.Summary == "system UUID 4c4c4544-0042-3510-8051-b4c04f4e3132 → 7e1c3a52-7d2f-4b8e-9a01-5c3d2e1f0a9c, serial number B51QN12 → C61RN23, confirmed as the same machine"
+	}
+	if !found {
+		t.Errorf("the history: %s", body)
 	}
 }

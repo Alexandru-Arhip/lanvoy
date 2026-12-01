@@ -448,7 +448,8 @@ func sortedKeys[V any](m map[string]V) []string {
 
 // forget records the machine as wiped by this change: Lanvoy forgets its
 // operating system, which no longer exists, and the plan takes its
-// addresses back. Its interface, scopes and inspection stay.
+// addresses back. Its interface, scopes and inspection stay, until its asset
+// is spare or retired, when it leaves the model.
 func (st *wipeStep) forget(ctx context.Context) error {
 	s, m := st.s, st.m
 	change, _ := changes.ChangeID(ctx)
@@ -468,7 +469,8 @@ func (st *wipeStep) forget(ctx context.Context) error {
 			UPDATE live.machines
 			SET address = '', host_name = $2, distribution = '', version = '', kernel = '', started_at = NULL, time_zone = '',
 			    boot_id = '', products = NULL, local_users = NULL, settings = NULL, packages = NULL, updates = NULL, network = NULL,
-			    read_at = NULL, state = $3, reachable = true, missed_reads = 0, read_error = '', wiped_at = $4, wiped_by = $5
+			    read_at = NULL, state = $3, reachable = true, missed_reads = 0, read_error = '', wiped_at = $4, wiped_by = $5,
+			    virtualization = '', hardware = NULL, answered_uuid = NULL, answered_serial = ''
 			WHERE id = $1`, m.ID, name, Observed, s.now(), by)
 		return err
 	})
@@ -486,7 +488,8 @@ func (st *wipeStep) forget(ctx context.Context) error {
 		}
 	}
 	s.notify(m.ID)
-	return nil
+	// A machine whose asset is spare or retired already leaves the model.
+	return s.LeaveIfDone(ctx, m.ID, st.person)
 }
 
 func (st *wipeStep) Check(ctx context.Context) error {

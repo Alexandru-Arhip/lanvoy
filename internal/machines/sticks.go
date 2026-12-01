@@ -416,7 +416,11 @@ func (s *Service) readStick(ctx context.Context, k Stick) (boot.Report, error) {
 // byte order, or brings it into the model, observed, named by its serial
 // number. A machine that enters this way is in no one's scope.
 func (s *Service) identify(ctx context.Context, r boot.Report) (id int64, name string, err error) {
-	err = s.db.QueryRow(ctx, "SELECT id, host_name FROM live.machines WHERE lower(system_uuid::text) = ANY($1) ORDER BY id LIMIT 1",
+	// A machine gone comes back.
+	err = s.db.QueryRow(ctx, `
+		UPDATE live.machines SET gone_at = NULL
+		WHERE id = (SELECT id FROM live.machines WHERE lower(system_uuid::text) = ANY($1) ORDER BY id LIMIT 1)
+		RETURNING id, host_name`,
 		uuidSpellings(strings.ToLower(r.UUID))).Scan(&id, &name)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return id, name, err
@@ -427,9 +431,10 @@ func (s *Service) identify(ctx context.Context, r boot.Report) (id int64, name s
 	}
 	name = label(management.Identity{UUID: r.UUID, SerialNumber: serial})
 	err = s.db.QueryRow(ctx, `
-		INSERT INTO live.machines (system_uuid, serial_number, address, state, connected_at, host_name, distribution, version, kernel, time_zone)
-		VALUES ($1, $2, '', $3, $4, $5, '', '', '', '') RETURNING id`,
-		r.UUID, serial, Observed, s.now(), name).Scan(&id)
+		INSERT INTO live.machines (system_uuid, serial_number, address, state, connected_at, host_name, distribution, version, kernel, time_zone,
+		                           maker, model)
+		VALUES ($1, $2, '', $3, $4, $5, '', '', '', '', $6, $7) RETURNING id`,
+		r.UUID, serial, Observed, s.now(), name, strings.TrimSpace(r.Manufacturer), strings.TrimSpace(r.Model)).Scan(&id)
 	if err != nil {
 		return 0, "", fmt.Errorf("bring the machine into the model: %w", err)
 	}

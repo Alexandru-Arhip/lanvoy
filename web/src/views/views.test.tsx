@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 
 import { when } from "../format";
@@ -2898,5 +2898,196 @@ describe("the inventory", () => {
     expect(screen.getByText(/Only admins define places/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add the place" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
+  });
+});
+
+describe("machines' assets", () => {
+  const machine = {
+    id: 5,
+    systemUuid: "4c4c4544-0042-3510-8051-b4c04f4e3132",
+    serialNumber: "B51QN12",
+    osReached: false,
+    address: "",
+    state: "observed",
+    connectedAt: "2026-11-28T10:00:00Z",
+    hostName: "B51QN12",
+    distribution: "",
+    version: "",
+    kernel: "",
+    timeZone: "",
+    products: [],
+    approvalForEveryChange: false,
+    localUsers: [],
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+    maker: "Dell Inc.",
+    model: "PowerEdge R650",
+    virtualization: "",
+    physical: true,
+  };
+  const hardware = {
+    manufacturer: "Dell Inc.",
+    model: "PowerEdge R650",
+    uuid: "",
+    serialNumber: "B51QN12",
+    hostName: "",
+    name: "",
+    processors: [
+      {
+        name: "CPU 1",
+        model: "Intel Xeon Gold 6338",
+        cores: 32,
+        threads: 64,
+        health: "",
+      },
+    ],
+    memoryGiB: 64,
+    memory: [],
+    disks: [],
+    networkCards: [],
+    firmware: [],
+    sensors: [],
+  };
+
+  test("a physical machine links to its asset, and one answering with another identity is confirmed as the same", async () => {
+    const requests = renderApp("/machines/5", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/5",
+        status: 200,
+        body: {
+          ...machine,
+          asset: 9,
+          answeredIdentity: {
+            uuid: "7e1c3a52-7d2f-4b8e-9a01-5c3d2e1f0a9c",
+            serialNumber: "C61RN23",
+            through: "its system",
+          },
+        },
+      },
+      { method: "GET", path: "/history", status: 200, body: [] },
+      { method: "POST", path: "/machines/5/identity", status: 204 },
+    ]);
+    const link = await screen.findByRole("link", {
+      name: "Its asset in the inventory",
+    });
+    expect(link.getAttribute("href")).toBe("/inventory/9");
+    expect(screen.getByTestId("maker-model").textContent).toBe(
+      "Dell Inc., PowerEdge R650",
+    );
+    expect(screen.getByTestId("identity-question").textContent).toContain(
+      "answers through Lanvoy's own account at its system, with system UUID 7e1c3a52-7d2f-4b8e-9a01-5c3d2e1f0a9c and serial number C61RN23, not 4c4c4544-0042-3510-8051-b4c04f4e3132",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "It is the same machine" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/machines/5/identity")?.body,
+      ).toEqual({ uuid: "7e1c3a52-7d2f-4b8e-9a01-5c3d2e1f0a9c" });
+    });
+  });
+
+  test("a guest has no asset, a physical machine without an interface shows the hardware its system reads, and one gone says so", async () => {
+    renderApp("/machines/5", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/5",
+        status: 200,
+        body: { ...machine, physical: false, virtualization: "kvm" },
+      },
+      { method: "GET", path: "/history", status: 200, body: [] },
+    ]);
+    expect((await screen.findByTestId("machine-asset")).textContent).toBe(
+      "none: its system runs on kvm",
+    );
+    expect(screen.queryByTestId("system-hardware")).toBeNull();
+    cleanup();
+
+    renderApp("/machines/5", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/5",
+        status: 200,
+        body: {
+          ...machine,
+          virtualization: "none",
+          asset: 9,
+          systemHardware: hardware,
+          goneAt: "2026-11-30T12:00:00Z",
+        },
+      },
+      { method: "GET", path: "/history", status: 200, body: [] },
+    ]);
+    expect((await screen.findByTestId("processors")).textContent).toBe(
+      "CPU 1: Intel Xeon Gold 6338, 32 cores",
+    );
+    expect(screen.getByText(/left the model on/)).toBeTruthy();
+  });
+
+  test("a machine's asset shows its machine and hardware, and is never deleted", async () => {
+    renderApp("/inventory/9", [
+      session,
+      { method: "GET", path: "/inventory/places", status: 200, body: [] },
+      {
+        method: "GET",
+        path: "/inventory/assets/9",
+        status: 200,
+        body: {
+          asset: {
+            id: 9,
+            tag: "",
+            name: "B51QN12",
+            kind: "server",
+            maker: "Dell Inc.",
+            model: "PowerEdge R650",
+            serialNumber: "B51QN12",
+            state: "in use",
+            place: 0,
+            placePath: "",
+            rackUnit: 0,
+            rackUnits: 0,
+            owner: "",
+            supplier: "",
+            purchasedOn: "",
+            price: "",
+            currency: "",
+            orderReference: "",
+            warrantyEnds: "",
+            warrantyProvider: "",
+            notes: "",
+            warranty: "",
+            machine: 5,
+            machineName: "B51QN12",
+          },
+          hardware,
+          edits: [
+            {
+              at: "2026-11-30T10:00:00Z",
+              who: "Lanvoy",
+              part: "asset B51QN12",
+              before: "none",
+              after: "server, in use",
+            },
+          ],
+        },
+      },
+    ]);
+    const link = await screen.findByRole("link", { name: "B51QN12" });
+    expect(link.getAttribute("href")).toBe("/machines/5");
+    expect(screen.getByTestId("memory").textContent).toBe("64 GiB");
+    expect(
+      screen.getByText(/Lanvoy: asset B51QN12: none → server/),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Every physical machine keeps its asset/),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Delete this asset" }),
+    ).toBeNull();
   });
 });

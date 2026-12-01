@@ -670,8 +670,8 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // The inventory: Grace, an admin, defines a site, a room and a rack in
   // it. Ada, an engineer, enters a switch at a rack position, with its
   // purchase and a warranty ending within 60 days, which is flagged; she
-  // retires a laptop and deletes an asset entered by mistake. The history
-  // shows each edit.
+  // retires a laptop, deletes an asset entered by mistake, and finds
+  // lab-metal's asset. The history shows each edit.
   await page.getByRole("link", { name: "Places" }).click();
   const addPlace = async (within: string, name: string, rack: boolean) => {
     await page.getByRole("combobox", { name: /^In/ }).selectOption(within);
@@ -750,6 +750,20 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(ada.getByRole("link", { name: "Typo" })).toHaveCount(0);
   await expect(ada.getByRole("link", { name: "Old laptop" })).toBeVisible();
 
+  // lab-metal is physical, so it has its asset, which Lanvoy created when
+  // its interface was connected; the asset shows the hardware the
+  // interface reads, and is never deleted.
+  const metalRow = ada.getByRole("row").filter({ hasText: metalSerial });
+  await expect(metalRow).toContainText("server");
+  await metalRow.getByRole("link", { name: metalSerial }).first().click();
+  await expect(ada.getByTestId("asset-summary")).toHaveText("server; in use");
+  await expect(ada.getByTestId("disks")).toHaveText(
+    "lanvoy-lab-metal.qcow2, 21 GB",
+  );
+  await expect(
+    ada.getByRole("button", { name: "Delete this asset" }),
+  ).toHaveCount(0);
+
   await page.getByRole("link", { name: "History" }).click();
   for (const edit of [
     "place Bucharest / Room 2 / Rack A3: none → a rack of 42 units in Bucharest / Room 2",
@@ -758,6 +772,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     `asset Core switch (IT-0042): warranty end: none → ${ends}`,
     "asset Old laptop: state: in use → retired",
     "asset Typo: other, in use → none",
+    `asset ${metalSerial}: machine: none → ${metalSerial}`,
   ]) {
     await expect(
       page

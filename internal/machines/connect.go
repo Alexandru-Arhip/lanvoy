@@ -216,8 +216,8 @@ func (s *recordStep) Do(ctx context.Context) error {
 	if usableSerial(f.SerialNumber) {
 		serial = f.SerialNumber
 	}
-	return pgx.BeginFunc(ctx, s.c.s.db, func(tx pgx.Tx) error {
-		var id int64
+	var id int64
+	err = pgx.BeginFunc(ctx, s.c.s.db, func(tx pgx.Tx) error {
 		if s.seen.joins != nil {
 			// The machine keeps when Lanvoy first knew it; its system UUID
 			// becomes the one its operating system reads, which every read
@@ -228,18 +228,23 @@ func (s *recordStep) Do(ctx context.Context) error {
 				SET system_uuid = $2, serial_number = CASE WHEN $3 <> '' THEN $3 ELSE serial_number END, address = $4, read_at = $5,
 				    host_name = $6, distribution = $7, version = $8, kernel = $9, started_at = $10, time_zone = $11, boot_id = $12,
 				    products = $13, local_users = $14, settings = $15, packages = $16, network = $17,
+				    maker = CASE WHEN maker = '' THEN $18 ELSE maker END, model = CASE WHEN model = '' THEN $19 ELSE model END,
+				    virtualization = $20, hardware = $21, gone_at = NULL,
 				    reachable = true, missed_reads = 0, read_error = ''
 				WHERE id = $1`,
 				id, f.SystemUUID, serial, s.c.p.Address, now,
-				f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone, f.BootID, f.Products, f.Users, f.Settings, f.Packages, f.Network); err != nil {
+				f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone, f.BootID, f.Products, f.Users, f.Settings, f.Packages, f.Network,
+				f.Maker, f.Model, f.Virtualization, f.Hardware); err != nil {
 				return err
 			}
 		} else if err := tx.QueryRow(ctx, `
 			INSERT INTO live.machines (system_uuid, serial_number, address, state, connected_at, read_at, connected_by,
-			                           host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, network)
-			VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
+			                           host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, network,
+			                           maker, model, virtualization, hardware)
+			VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING id`,
 			f.SystemUUID, serial, s.c.p.Address, Observed, now, connectedBy,
-			f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone, f.BootID, f.Products, f.Users, f.Settings, f.Packages, f.Network).Scan(&id); err != nil {
+			f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone, f.BootID, f.Products, f.Users, f.Settings, f.Packages, f.Network,
+			f.Maker, f.Model, f.Virtualization, f.Hardware).Scan(&id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `
@@ -247,11 +252,14 @@ func (s *recordStep) Do(ctx context.Context) error {
 			VALUES ($1, $2, $3, $4)`,
 			id, AccountName, s.c.s.box.Seal(pem.EncodeToMemory(block), keyPlace(id)),
 			strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.seen.hostKey))))
-		if err == nil {
-			defer s.c.s.notify(id)
-		}
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	s.c.s.keepAssetOf(ctx, id)
+	s.c.s.notify(id)
+	return nil
 }
 
 func (s *recordStep) Check(ctx context.Context) error {
