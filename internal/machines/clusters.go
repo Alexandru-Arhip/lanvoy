@@ -26,6 +26,9 @@ type Cluster struct {
 	ReadAt      time.Time
 	// Status is what the cluster said of itself at ReadAt; nil until read.
 	Status *ClusterStatus
+	// ClusterSubnet is the plan subnet its traffic runs on, where Lanvoy
+	// formed it with one; zero otherwise.
+	ClusterSubnet int64
 
 	Reachable   bool
 	MissedReads int
@@ -145,9 +148,9 @@ func (s *Service) Cluster(ctx context.Context, id int64) (Cluster, error) {
 	var c Cluster
 	var readAt *time.Time
 	err := s.db.QueryRow(ctx, `
-		SELECT id, platform_id, name, connected_at, read_at, status, reachable, missed_reads, read_error
+		SELECT id, platform_id, name, connected_at, read_at, status, reachable, missed_reads, read_error, coalesce(cluster_subnet, 0)
 		FROM live.clusters WHERE id = $1`, id).Scan(
-		&c.ID, &c.PlatformID, &c.Name, &c.ConnectedAt, &readAt, &c.Status, &c.Reachable, &c.MissedReads, &c.ReadError)
+		&c.ID, &c.PlatformID, &c.Name, &c.ConnectedAt, &readAt, &c.Status, &c.Reachable, &c.MissedReads, &c.ReadError, &c.ClusterSubnet)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Cluster{}, ErrNoCluster
 	}

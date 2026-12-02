@@ -73,7 +73,7 @@ func (s *Server) PreviewRemoveClusterScope(ctx context.Context, req PreviewRemov
 func cluster(c machines.Cluster) Cluster {
 	out := Cluster{
 		Id: c.ID, PlatformId: c.PlatformID, Name: c.Name, ConnectedAt: c.ConnectedAt, ReadAt: optionalTime(c.ReadAt),
-		Reachable: c.Reachable, MissedReads: c.MissedReads, ReadError: c.ReadError,
+		Reachable: c.Reachable, MissedReads: c.MissedReads, ReadError: c.ReadError, ClusterSubnet: optionalID(c.ClusterSubnet),
 	}
 	if st := c.Status; st != nil {
 		status := ClusterStatus{
@@ -138,4 +138,60 @@ func guestInterface(in proxmox.Interface) GuestInterface {
 		addresses = []string{}
 	}
 	return GuestInterface{Name: in.Name, Mac: in.MAC, Addresses: addresses}
+}
+
+// PreviewFormCluster previews forming a cluster of the members chosen.
+func (s *Server) PreviewFormCluster(ctx context.Context, req PreviewFormClusterRequestObject) (PreviewFormClusterResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the cluster's name, subnet, repository and members"))
+	}
+	b := req.Body
+	choices := make([]machines.MemberChoice, len(b.Members))
+	for i, m := range b.Members {
+		choices[i] = machines.MemberChoice{Machine: m.Machine, Disk: m.Disk, Name: m.Name, Card: value(m.Card)}
+	}
+	params, err := s.Machines.FormClusterParametersFor(ctx, session(ctx).PersonID, b.Name, b.Subnet, value(b.ClusterSubnet), string(b.Repository), choices)
+	if err != nil {
+		return nil, previewError(err)
+	}
+	p, err := s.preview(ctx, machines.FormClusterKind, params)
+	if err != nil {
+		return nil, err
+	}
+	return PreviewFormCluster201JSONResponse{p}, nil
+}
+
+// PreviewAddMember previews adding a member to a cluster.
+func (s *Server) PreviewAddMember(ctx context.Context, req PreviewAddMemberRequestObject) (PreviewAddMemberResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the machine, its disk and name, the subnet and the repository"))
+	}
+	if _, err := s.Machines.Cluster(ctx, req.Cluster); errors.Is(err, machines.ErrNoCluster) {
+		return nil, fail(http.StatusNotFound, err)
+	}
+	b := req.Body
+	params, err := s.Machines.AddMemberParametersFor(ctx, session(ctx).PersonID, req.Cluster, b.Subnet, string(b.Repository),
+		machines.MemberChoice{Machine: b.Machine, Disk: b.Disk, Name: b.Name, Card: value(b.Card)})
+	if err != nil {
+		return nil, previewError(err)
+	}
+	p, err := s.preview(ctx, machines.AddMemberKind, params)
+	if err != nil {
+		return nil, err
+	}
+	return PreviewAddMember201JSONResponse{p}, nil
+}
+
+// PreviewRemoveMember previews removing a member from its cluster.
+func (s *Server) PreviewRemoveMember(ctx context.Context, req PreviewRemoveMemberRequestObject) (PreviewRemoveMemberResponseObject, error) {
+	if _, err := s.Machines.Cluster(ctx, req.Cluster); errors.Is(err, machines.ErrNoCluster) {
+		return nil, fail(http.StatusNotFound, err)
+	}
+	p, err := s.preview(ctx, machines.RemoveMemberKind, machines.RemoveMemberParameters{
+		Cluster: req.Cluster, Machine: req.Machine, RequestedBy: session(ctx).PersonID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return PreviewRemoveMember201JSONResponse{p}, nil
 }

@@ -1,8 +1,9 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 
 import { $api, message } from "../api/client";
 import { addressesText, binary, guestKind, when } from "../format";
 import { clusterRoute } from "../router";
+import { AddMember } from "./ClusterForms";
 
 export function Cluster() {
   const { cluster: id } = clusterRoute.useParams();
@@ -10,6 +11,15 @@ export function Cluster() {
     params: { path: { cluster: id } },
   });
   const machines = $api.useQuery("get", "/machines");
+  const navigate = useNavigate();
+  const remove = $api.useMutation(
+    "post",
+    "/clusters/{cluster}/members/{machine}/remove",
+    {
+      onSuccess: (p) =>
+        navigate({ to: "/changes/$change", params: { change: p.change } }),
+    },
+  );
   if (cluster.isError) {
     return <p role="alert">{message(cluster.error)}</p>;
   }
@@ -78,6 +88,7 @@ export function Cluster() {
                 <th>Processors</th>
                 <th>Memory</th>
                 <th>Local disk</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -107,10 +118,31 @@ export function Cluster() {
                   <td>
                     {binary(m.diskUsed)} of {binary(m.disk)}
                   </td>
+                  <td>
+                    {m.machine !== undefined && (
+                      <button
+                        type="button"
+                        aria-label={`Preview removing ${m.name}`}
+                        disabled={remove.isPending}
+                        onClick={() => {
+                          if (m.machine !== undefined) {
+                            remove.mutate({
+                              params: {
+                                path: { cluster: c.id, machine: m.machine },
+                              },
+                            });
+                          }
+                        }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {remove.isError && <p role="alert">{message(remove.error)}</p>}
           <h2>Storage</h2>
           <table>
             <thead>
@@ -182,6 +214,7 @@ export function Cluster() {
           </tbody>
         </table>
       )}
+      <AddMember cluster={c} />
     </>
   );
 }

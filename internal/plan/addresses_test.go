@@ -339,3 +339,25 @@ func (f *fixture) subnetOf(t *testing.T, address netip.Addr) int64 {
 	}
 	return id
 }
+
+func TestOffersForOneChangeAreEachTheirOwn(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.lab(t)
+	subnet := f.subnetOf(t, addr("192.168.150.40"))
+	first, err := f.s.Offer(t.Context(), subnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.s.Offer(t.Context(), subnet, first)
+	if err != nil || second == first {
+		t.Fatalf("the second offer: %s after %s, %v", second, first, err)
+	}
+	third, err := f.s.Offer(t.Context(), subnet, first, second)
+	if err != nil || third == first || third == second {
+		t.Errorf("the third offer: %s after %s and %s, %v", third, first, second, err)
+	}
+	if again, _ := f.s.Offer(t.Context(), subnet); again != first {
+		t.Errorf("an offer for another change: %s, want %s again", again, first)
+	}
+}

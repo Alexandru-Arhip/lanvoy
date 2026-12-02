@@ -114,8 +114,8 @@ type Addresses interface {
 	// zero when untagged.
 	SubnetForNetwork(ctx context.Context, subnet int64) (netip.Prefix, int, error)
 	// Offer returns the next address of a subnet that is free, seen in use
-	// by nothing, and answers no probe.
-	Offer(ctx context.Context, subnet int64) (netip.Addr, error)
+	// by nothing, and answers no probe, besides the ones given.
+	Offer(ctx context.Context, subnet int64, besides ...netip.Addr) (netip.Addr, error)
 	// Usable fails unless address may go to the machine's interface: free,
 	// or assigned to it already.
 	Usable(ctx context.Context, address netip.Addr, machine int64, iface string) error

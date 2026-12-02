@@ -207,6 +207,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/clusters/form": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview forming a Proxmox VE cluster
+         * @description Installs each member with Proxmox VE 9, as installing a machine
+         *     does, at the next free addresses of the subnet; gives each, on the
+         *     cluster's own subnet if one is chosen, a VLAN interface on its main
+         *     bridge, or else a bridge over the card chosen; creates the cluster
+         *     on the first member and joins the others in turn over SSH, checking
+         *     each join; then records the cluster, with Lanvoy's own API account,
+         *     and gives the person who asks its whole scope.
+         */
+        post: operations["previewFormCluster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/clusters/{cluster}": {
         parameters: {
             query?: never;
@@ -220,6 +246,57 @@ export interface paths {
         get: operations["getCluster"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview adding a member to a cluster
+         * @description Installs the member, gives it its interface on the cluster's own
+         *     subnet where Lanvoy formed the cluster with one, and joins it over
+         *     SSH through another member. A lone host first makes itself a
+         *     cluster under its own name.
+         */
+        post: operations["previewAddMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/members/{machine}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview removing a member from its cluster
+         * @description Refused while the member holds guests. Shuts it down, takes it out
+         *     of the cluster through another member, and flags it until it is
+         *     installed anew or wiped, since started as it is it would disturb
+         *     the cluster.
+         */
+        post: operations["previewRemoveMember"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2309,6 +2386,45 @@ export interface components {
             /** @description The handle of credentials kept for the members Lanvoy does not reach yet; absent when it reaches them all. */
             credentials?: string;
         };
+        MemberChoice: {
+            /** Format: int64 */
+            machine: number;
+            /** @description The disk's name, as the machine's last inspection found it. */
+            disk: string;
+            /** @description The member's host name, one DNS label, which is its name in the cluster. */
+            name: string;
+            /** @description The card its bridge on the cluster's subnet goes over, for a subnet without a VLAN. */
+            card?: string;
+        };
+        FormClusterRequest: {
+            /** @description The cluster's name, letters, digits and hyphens, at most 15. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The plan's subnet whose next free addresses the members take.
+             */
+            subnet: number;
+            /**
+             * Format: int64
+             * @description The plan's subnet the cluster's traffic runs on; absent to share the main network.
+             */
+            clusterSubnet?: number;
+            /** @enum {string} */
+            repository: "enterprise" | "no-subscription";
+            /** @description The members, the first of which creates the cluster. */
+            members: components["schemas"]["MemberChoice"][];
+        };
+        AddMemberRequest: {
+            /** Format: int64 */
+            machine: number;
+            disk: string;
+            name: string;
+            card?: string;
+            /** Format: int64 */
+            subnet: number;
+            /** @enum {string} */
+            repository: "enterprise" | "no-subscription";
+        };
         ConnectInterfaceRequest: {
             /** @enum {string} */
             protocol: "redfish" | "ipmi";
@@ -2859,6 +2975,11 @@ export interface components {
             reachable: boolean;
             missedReads: number;
             readError: string;
+            /**
+             * Format: int64
+             * @description The plan subnet its traffic runs on, where Lanvoy formed it with one; absent otherwise.
+             */
+            clusterSubnet?: number;
             status?: components["schemas"]["ClusterStatus"];
         };
         /** @description What the cluster said of itself when last read. */
@@ -3693,6 +3814,25 @@ export interface operations {
             422: components["responses"]["Unprocessable"];
         };
     };
+    previewFormCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FormClusterRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
     getCluster: {
         parameters: {
             query?: never;
@@ -3715,6 +3855,46 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    previewAddMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddMemberRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRemoveMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     getMachine: {

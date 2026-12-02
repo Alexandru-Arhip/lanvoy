@@ -82,6 +82,19 @@ type pretendMachine struct {
 	// nil for none. pveVersion is the Proxmox VE it runs; empty for 9.3.1.
 	cluster    *proxmoxtest.Cluster
 	pveVersion string
+	// knownHosts are root's; peers, the machines a join reaches by address;
+	// failJoins, how many joins fail before one works; links, the corosync
+	// links it was created or joined with.
+	knownHosts []string
+	peers      map[string]*pretendMachine
+	failJoins  int
+	// silentJoins, how many joins end well and join nothing, as when
+	// corosync does not take the member.
+	silentJoins int
+	links       []string
+	// goesDown: without a management interface, shutting down stops it
+	// answering.
+	goesDown bool
 	// hardware is what readHardwareShell prints of its parts; empty for
 	// nothing.
 	hardware string
@@ -485,7 +498,7 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 	defer p.mu.Unlock()
 	u := p.users[s.username]
 	privileged := s.username == "root" || u.sudo
-	if out, ok, err := p.clusterRun(s.username, privileged, script); ok {
+	if out, ok, err := p.clusterRun(s.username, privileged, script, stdin); ok {
 		return out, err
 	}
 	if rest, ok := strings.CutPrefix(script, "sudo -n sh -s -- "); ok && string(stdin) == netconfScript {
@@ -519,6 +532,8 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 		}
 		if p.power != nil {
 			p.power.Update(func(s *redfishtest.System) { s.Power = management.PowerOff })
+		} else if p.goesDown {
+			p.answers = false
 		}
 		if p.dropsAtPoweroff {
 			return nil, fmt.Errorf("%w", &ssh.ExitMissingError{})
@@ -911,6 +926,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.machines = New(db.Core, box, dialer)
 	f.machines.now = f.clock.Now
+	f.machines.joinTimeout, f.machines.joinPoll = 3*time.Second, 10*time.Millisecond
 	if err := db.Core.QueryRow(t.Context(),
 		"INSERT INTO accounts.people (name) VALUES ('Grace Example') RETURNING id").Scan(&f.grace); err != nil {
 		t.Fatalf("add Grace: %v", err)

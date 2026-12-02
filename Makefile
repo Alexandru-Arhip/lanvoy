@@ -57,7 +57,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 .DEFAULT_GOAL := help
 
 .PHONY: help fmt lint test build package repository image check clean generate serve web-dev db-up db-down create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
-	boot-image lab-boot lab-install \
+	boot-image lab-boot lab-install lab-cluster \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
 
@@ -158,6 +158,10 @@ lab-boot: $(BOOT_IMAGE) ## Start the boot image on lab-metal from a USB stick, w
 lab-install: $(BOOT_IMAGE) ## Install each system of the catalog on lab-metal over Redfish, and Debian from a USB stick, then wipe it; run make lab-up first
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 180m -v \
 		-run '^TestLab(LabMetalGetsEachSystem|AnInstallationThatDoesNotFinish|LabMetalGetsDebianFromAUSBStick|LabMetalIsWipedOverRedfish)' ./internal/machines/
+
+lab-cluster: $(BOOT_IMAGE) ## Form a cluster of lab-m1, lab-m2 and lab-m3 over Redfish, remove a member and add it back; run make lab-up first
+	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 120m -v \
+		-run '^TestLabTheMembersFormACluster$$' ./internal/machines/
 
 lab-image: image ## Boot the image in the lab, set it up through its serial console, and check it
 	@# A run that failed leaves its machine, to look at; the next starts anew.

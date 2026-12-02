@@ -248,8 +248,11 @@ func (p *pretendMachine) networkOutput() []byte {
 
 // fakeAddresses stands for the address plan.
 type fakeAddresses struct {
-	mu       sync.Mutex
-	next     netip.Addr
+	mu   sync.Mutex
+	next netip.Addr
+	// nextIn, where it holds a subnet, is the next address offered there,
+	// in place of next.
+	nextIn   map[int64]netip.Addr
 	subnets  map[int64]fakeSubnet
 	assigned map[netip.Addr]string // machine/interface
 	log      []string
@@ -293,9 +296,13 @@ func (a *fakeAddresses) SubnetFor(_ context.Context, id int64) (SubnetFacts, err
 	return SubnetFacts{Network: sn.network, Gateway: sn.gateway, DNSServers: sn.dns, Domain: sn.domain, VLAN: sn.vlan}, nil
 }
 
-func (a *fakeAddresses) Offer(context.Context, int64) (netip.Addr, error) {
+func (a *fakeAddresses) Offer(_ context.Context, subnet int64, _ ...netip.Addr) (netip.Addr, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if next, ok := a.nextIn[subnet]; ok {
+		a.nextIn[subnet] = next.Next()
+		return next, nil
+	}
 	next := a.next
 	a.next = a.next.Next()
 	return next, nil

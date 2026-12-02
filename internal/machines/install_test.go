@@ -81,9 +81,11 @@ type installer struct {
 	sudoLater int
 	// elsewhere installs the system on another disk than the one chosen.
 	elsewhere bool
-	mu        sync.Mutex
-	answers   []copiedAnswer
-	machines  map[string]*pretendMachine
+	// onInstalled, where set, gets each system installed before it starts.
+	onInstalled func(*pretendMachine)
+	mu          sync.Mutex
+	answers     []copiedAnswer
+	machines    map[string]*pretendMachine
 }
 
 func (d *installer) Dial(ctx context.Context, address, username string, auth sshconn.Auth, hostKey ssh.PublicKey) (sshconn.Machine, error) {
@@ -91,10 +93,12 @@ func (d *installer) Dial(ctx context.Context, address, username string, auth ssh
 	n := len(starts)
 	installing := n > 0 && strings.HasSuffix(starts[n-1], ".iso")
 	if n > 1 && starts[n-1] == "" && strings.HasSuffix(starts[n-2], ".iso") {
-		if m := d.installed(starts[n-2]); m != nil && m.address == address && !d.silent {
+		m := d.installed(starts[n-2])
+		if m != nil && m.address == address && !d.silent {
 			return (&pretendDialer{machines: map[string]*pretendMachine{address: m}}).Dial(ctx, address, username, auth, hostKey)
 		}
-		installing = true
+		// The other machines answer as they did.
+		installing = m == nil || m.address == address
 	}
 	if installing {
 		return nil, fmt.Errorf("reach %s: connection refused", address)
@@ -138,6 +142,9 @@ func (d *installer) runs(address string) bool {
 	}
 	m.power = d.i
 	m.sudoLater = d.sudoLater
+	if d.onInstalled != nil {
+		d.onInstalled(m)
+	}
 	if d.machines == nil {
 		d.machines = map[string]*pretendMachine{}
 	}
