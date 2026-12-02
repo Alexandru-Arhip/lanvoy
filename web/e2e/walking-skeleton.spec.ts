@@ -994,6 +994,33 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     "A member of the cluster lab-pve, which knows it as lab-pve.",
   );
 
+  // A container on lab-pve, previewed: Lanvoy suggests lab-pve, its only
+  // member, and creates it from Debian 13's template; make lab-cluster
+  // creates guests for real.
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  await page.getByLabel("Kind").selectOption({ label: "Container" });
+  await page.getByLabel("Guest name").fill("web-ct");
+  await page.getByLabel("Memory, in MiB").fill("256");
+  await page.getByLabel("Disk, in GiB").fill("2");
+  await expect(page.getByTestId("guest-room")).toContainText(
+    "Lanvoy suggests lab-pve, with the only member that can hold it",
+    { timeout: 30_000 },
+  );
+  await page
+    .getByRole("button", { name: "Preview creating the guest" })
+    .click();
+  await expect(
+    page.getByText(
+      /Create the container web-ct on lab-pve, which Lanvoy suggests, with the only member that can hold it/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByText(
+      /Have lab-pve fetch Debian 13's template from Lanvoy into its storage local/,
+    ),
+  ).toBeVisible();
+
   // The history, filtered by person: Grace's changes, approvals and runs.
   await page.getByRole("link", { name: "History" }).click();
   await page.getByLabel("Person").fill("1");

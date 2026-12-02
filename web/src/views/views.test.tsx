@@ -2620,6 +2620,20 @@ describe("the catalog", () => {
         file: "debian-13.8.0-amd64-netinst.iso",
         size: 786432000,
         checkedAt: "2026-11-28T10:00:00Z",
+        cloud: {
+          id: "debian-13-cloud",
+          state: "checked",
+          file: "debian-13-genericcloud-amd64.qcow2",
+          size: 346030080,
+          reason: "",
+        },
+        template: {
+          id: "debian-13-template",
+          state: "not downloaded",
+          file: "",
+          size: 0,
+          reason: "",
+        },
       }),
       release("ubuntu-22.04", "Ubuntu 22.04 LTS", {
         until: "2027-06-01",
@@ -2639,10 +2653,31 @@ describe("the catalog", () => {
         path: "/catalog/proxmox-ve-9/download",
         status: 202,
       },
+      {
+        method: "POST",
+        path: "/catalog/debian-13-template/download",
+        status: 202,
+      },
     ]);
     expect((await screen.findByTestId("release-debian-13")).textContent).toBe(
       "Debian 132028-08-09checked: debian-13.8.0-amd64-netinst.iso, 750 MiBDownload Debian 13 now",
     );
+    expect(screen.getByTestId("image-debian-13-cloud").textContent).toBe(
+      "Debian 13 cloud imagechecked: debian-13-genericcloud-amd64.qcow2, 330 MiBDownload the Debian 13 cloud image now",
+    );
+    expect(screen.queryByTestId("image-ubuntu-22.04-template")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Download the Debian 13 template now",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) => r.path === "/api/v1/catalog/debian-13-template/download",
+        ),
+      ).toBe(true);
+    });
     expect(screen.getByTestId("release-ubuntu-22.04").textContent).toContain(
       "refused: its checksum is 00, and SHA256SUMS signs 11",
     );
@@ -3412,6 +3447,7 @@ describe("clusters", () => {
           shared: false,
           size: 100 * 2 ** 30,
           used: 40 * 2 ** 30,
+          content: ["images", "rootdir"],
         },
       ],
     },
@@ -3792,6 +3828,322 @@ describe("forming clusters", () => {
     await waitFor(() => {
       expect(removing.map((r) => r.path)).toContain(
         "/api/v1/clusters/4/members/22/remove",
+      );
+    });
+  });
+});
+
+describe("guests", () => {
+  const lab = {
+    id: 4,
+    platformId: "mhnvtcwukmwyjjsbshvv",
+    name: "lab",
+    connectedAt: "2026-12-02T10:00:00Z",
+    readAt: "2026-12-02T10:05:00Z",
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+    status: {
+      standalone: false,
+      majority: true,
+      version: "9.3.1",
+      members: ["lab-m1", "lab-m2"].map((name, i) => ({
+        name,
+        address: `192.168.150.4${String(i)}`,
+        online: true,
+        cpus: 2,
+        cpuUsed: 0.1,
+        memory: 4 * 2 ** 30,
+        memoryUsed: 2 ** 30,
+        disk: 20 * 2 ** 30,
+        diskUsed: 2 ** 30,
+        machine: 21 + i,
+      })),
+      storage: ["lab-m1", "lab-m2"].flatMap((node) => [
+        {
+          name: "local",
+          node,
+          type: "dir",
+          shared: false,
+          size: 20 * 2 ** 30,
+          used: 6 * 2 ** 30,
+          content: ["iso", "vztmpl", "backup"],
+        },
+        {
+          name: "local-lvm",
+          node,
+          type: "lvmthin",
+          shared: false,
+          size: 100 * 2 ** 30,
+          used: 10 * 2 ** 30,
+          content: ["images", "rootdir"],
+        },
+      ]),
+    },
+  };
+  const image = (id: string) => ({
+    id,
+    state: "checked",
+    file: `${id}.img`,
+    size: 2 ** 30,
+    reason: "",
+  });
+  const catalog = {
+    proxy: "",
+    releases: [
+      {
+        id: "debian-13",
+        name: "Debian 13",
+        until: "2028-08-09",
+        offered: true,
+        state: "not downloaded",
+        file: "",
+        size: 0,
+        reason: "",
+        cloud: image("debian-13-cloud"),
+        template: image("debian-13-template"),
+      },
+      {
+        id: "ubuntu-22.04",
+        name: "Ubuntu 22.04 LTS",
+        until: "2027-06-01",
+        offered: true,
+        state: "not downloaded",
+        file: "",
+        size: 0,
+        reason: "",
+        cloud: image("ubuntu-22.04-cloud"),
+      },
+    ],
+  };
+  const plan = {
+    subnets: [
+      {
+        id: 3,
+        network: "10.150.20.0/24",
+        vlan: { vlanId: 20 },
+        gateway: "10.150.20.1",
+        dnsServers: [],
+        domain: "lab",
+        purpose: "servers",
+        reserved: [],
+        assignments: [],
+        nextFree: "10.150.20.5",
+        scanning: false,
+        unknown: [],
+      },
+    ],
+    vlans: [],
+    domains: [],
+  };
+  const room = {
+    members: [
+      {
+        member: "lab-m2",
+        machine: 22,
+        free: 3 * 2 ** 30,
+        holds: true,
+        short: false,
+      },
+      {
+        member: "lab-m1",
+        machine: 21,
+        free: 0,
+        holds: false,
+        short: false,
+        why: "it has no bridge vmbr0",
+      },
+    ],
+    suggested: "lab-m2",
+    reason: "only member that can hold it: 3 GiB not given to running guests",
+  };
+
+  test("a container is created on the member Lanvoy suggests, from a system with a template", async () => {
+    const requests = renderApp("/clusters/4", [
+      session,
+      { method: "GET", path: "/clusters/4", status: 200, body: lab },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      { method: "GET", path: "/catalog", status: 200, body: catalog },
+      { method: "GET", path: "/clusters/4/room", status: 200, body: room },
+      {
+        method: "POST",
+        path: "/clusters/4/guests",
+        status: 201,
+        body: { ...report, change: 41 },
+      },
+      { method: "GET", path: "/changes/41", status: 200, body: report },
+    ]);
+    fireEvent.change(await screen.findByLabelText("Kind"), {
+      target: { value: "lxc" },
+    });
+    const systems = (await screen.findByLabelText("System")).textContent;
+    expect(systems).toBe("Debian 13");
+    fireEvent.change(screen.getByLabelText("Guest name"), {
+      target: { value: "cache" },
+    });
+    fireEvent.change(screen.getByLabelText("Memory, in MiB"), {
+      target: { value: "512" },
+    });
+    const shown = await screen.findByTestId("guest-room");
+    expect(shown.textContent).toContain(
+      "Lanvoy suggests lab-m2, with the only member that can hold it",
+    );
+    expect(shown.textContent).toContain(
+      "lab-m1: cannot hold it, since it has no bridge vmbr0",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview creating the guest" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/clusters/4/guests")?.body,
+      ).toEqual({
+        kind: "lxc",
+        release: "debian-13",
+        name: "cache",
+        cpus: 1,
+        memory: 512,
+        disk: 8,
+        storage: "local-lvm",
+        bridge: "vmbr0",
+        subnet: 3,
+      });
+    });
+  });
+
+  test("a guest is started, given more memory and a larger disk, and deleted from its page", async () => {
+    const app = {
+      id: 30,
+      systemUuid: "6f1c2a9e-0000-4000-8000-000000000102",
+      serialNumber: "",
+      osReached: true,
+      address: "10.150.20.5",
+      state: "built",
+      connectedAt: "2026-12-02T10:00:00Z",
+      hostName: "app",
+      distribution: "debian",
+      version: "13",
+      kernel: "6.12",
+      timeZone: "Etc/UTC",
+      products: [],
+      approvalForEveryChange: false,
+      localUsers: [],
+      reachable: true,
+      missedReads: 0,
+      readError: "",
+      maker: "",
+      model: "",
+      virtualization: "kvm",
+      physical: false,
+      cluster: {
+        id: 4,
+        name: "lab",
+        host: 22,
+        majority: true,
+        guest: {
+          kind: "qemu",
+          id: 102,
+          name: "app",
+          node: "lab-m2",
+          state: "stopped",
+          template: false,
+          cpus: 1,
+          memory: 512 * 2 ** 20,
+          disks: [
+            {
+              name: "scsi0",
+              storage: "local-lvm",
+              volume: "vm-102-disk-0",
+              size: 4 * 2 ** 30,
+            },
+          ],
+          cards: [],
+          snapshots: [],
+          interfaces: [],
+          readAt: "2026-12-02T10:05:00Z",
+        },
+      },
+    };
+    const requests = renderApp("/machines/30", [
+      session,
+      { method: "GET", path: "/machines/30", status: 200, body: app },
+      { method: "GET", path: "/history", status: 200, body: [] },
+      { method: "POST", path: "/power-on", status: 201, body: { change: 42 } },
+      {
+        method: "POST",
+        path: "/machines/30/resources",
+        status: 201,
+        body: { change: 43 },
+      },
+      {
+        method: "POST",
+        path: "/machines/30/delete",
+        status: 201,
+        body: { change: 44 },
+      },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Preview starting" }),
+    );
+    await waitFor(() => {
+      expect(requests.find((r) => r.path === "/api/v1/power-on")?.body).toEqual(
+        { machines: [30] },
+      );
+    });
+    cleanup();
+    const changing = renderApp("/machines/30", [
+      session,
+      { method: "GET", path: "/machines/30", status: 200, body: app },
+      { method: "GET", path: "/history", status: 200, body: [] },
+      {
+        method: "POST",
+        path: "/machines/30/resources",
+        status: 201,
+        body: { change: 43 },
+      },
+      {
+        method: "POST",
+        path: "/machines/30/delete",
+        status: 201,
+        body: { change: 44 },
+      },
+    ]);
+    fireEvent.change(await screen.findByLabelText("Memory, in MiB"), {
+      target: { value: "1024" },
+    });
+    fireEvent.change(
+      screen.getByLabelText("Disk scsi0, in GiB, which only grows"),
+      { target: { value: "8" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview changing what it is given" }),
+    );
+    await waitFor(() => {
+      expect(
+        changing.find((r) => r.path === "/api/v1/machines/30/resources")?.body,
+      ).toEqual({ cpus: 1, memory: 1024, disk: 8 });
+    });
+    cleanup();
+    const deleting = renderApp("/machines/30", [
+      session,
+      { method: "GET", path: "/machines/30", status: 200, body: app },
+      { method: "GET", path: "/history", status: 200, body: [] },
+      {
+        method: "POST",
+        path: "/machines/30/delete",
+        status: 201,
+        body: { change: 44 },
+      },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Preview deleting app with its disks",
+      }),
+    );
+    await waitFor(() => {
+      expect(deleting.map((r) => r.path)).toContain(
+        "/api/v1/machines/30/delete",
       );
     });
   });

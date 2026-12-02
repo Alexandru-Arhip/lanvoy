@@ -22,6 +22,9 @@ import (
 // connecting a cluster reads, and pveum making Lanvoy's API token. ok is
 // false for any other script.
 func (p *pretendMachine) clusterRun(username string, privileged bool, script string, stdin []byte) ([]byte, bool, error) {
+	if out, ok, err := p.guestRun(username, privileged, script, stdin); ok {
+		return out, ok, err
+	}
 	switch script {
 	case asRoot(username, clusterLookScript):
 		if !privileged {

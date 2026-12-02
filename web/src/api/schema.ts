@@ -277,6 +277,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/clusters/{cluster}/guests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview creating a virtual machine or an LXC container on a cluster
+         * @description Creates the guest from its system's cloud image or Proxmox's
+         *     template, on the member chosen or else the one with the most room,
+         *     with the next free address of its subnet, and builds it: Lanvoy's
+         *     own account, the emergency account, and the accounts of the people
+         *     whose scopes cover the cluster's guests.
+         */
+        post: operations["previewCreateGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/room": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The room each member has for a new guest, and the member Lanvoy suggests
+         * @description A member's room is its memory less what its running guests are
+         *     given. Members that cannot hold the guest, offline, without the
+         *     storage, room on it or the bridge, come last, with why.
+         */
+        get: operations["getClusterRoom"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/clusters/{cluster}/members/{machine}/remove": {
         parameters: {
             query?: never;
@@ -316,6 +366,51 @@ export interface paths {
         get: operations["getMachine"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview giving a guest processors, memory and a larger disk
+         * @description Disks only grow, while the guest runs. A running virtual machine
+         *     restarts when its cluster holds the change until then.
+         */
+        post: operations["previewChangeGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview deleting a guest with its disks
+         * @description A running guest stops first; its addresses go back to the plan.
+         */
+        post: operations["previewDeleteGuest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1263,20 +1358,20 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/catalog/{release}/download": {
+    "/catalog/{image}/download": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The release's id, such as debian-13. */
-                release: string;
+                /** @description The image's id: its release's for its installer, such as debian-13, or with -cloud or -template after it, as in debian-13-cloud. */
+                image: string;
             };
             cookie?: never;
         };
         get?: never;
         put?: never;
         /**
-         * Download a release's image ahead of time, and check it
+         * Download one of a release's images ahead of time, and check it
          * @description The download runs in the background, one at a time; the catalog shows its progress.
          */
         post: operations["downloadImage"];
@@ -2414,6 +2509,68 @@ export interface components {
             /** @description The members, the first of which creates the cluster. */
             members: components["schemas"]["MemberChoice"][];
         };
+        CreateGuestRequest: {
+            /** @enum {string} */
+            kind: "qemu" | "lxc";
+            /** @description The catalog's system, such as debian-13. */
+            release: string;
+            name: string;
+            /** @description The member that holds it; absent for the one Lanvoy suggests. */
+            member?: string;
+            cpus: number;
+            /**
+             * Format: int64
+             * @description In MiB.
+             */
+            memory: number;
+            /**
+             * Format: int64
+             * @description In GiB.
+             */
+            disk: number;
+            storage: string;
+            bridge: string;
+            /** Format: int64 */
+            subnet: number;
+        };
+        ClusterRoom: {
+            members: components["schemas"]["MemberRoom"][];
+            /** @description The member Lanvoy suggests; empty when none can hold the guest. */
+            suggested: string;
+            /** @example most free memory: 2 GiB not given to running guests, against 1536 MiB on lab-m1 */
+            reason: string;
+        };
+        MemberRoom: {
+            member: string;
+            /**
+             * Format: int64
+             * @description The machine Lanvoy knows the member as; zero for none.
+             */
+            machine: number;
+            /**
+             * Format: int64
+             * @description Its memory less what its running guests are given, in bytes.
+             */
+            free: number;
+            holds: boolean;
+            /** @description It holds the guest, with less free memory than the guest is given, which Proxmox VE allows. */
+            short: boolean;
+            /** @description Why it cannot hold the guest. */
+            why?: string;
+        };
+        GuestResourcesRequest: {
+            cpus: number;
+            /**
+             * Format: int64
+             * @description In MiB.
+             */
+            memory: number;
+            /**
+             * Format: int64
+             * @description The size its first disk grows to, in GiB; absent to leave it.
+             */
+            disk?: number;
+        };
         AddMemberRequest: {
             /** Format: int64 */
             machine: number;
@@ -2736,6 +2893,26 @@ export interface components {
             checkedAt?: string;
             /** @description Why the image was refused. */
             reason: string;
+            /** @description The cloud image a virtual machine starts from; absent where the publisher offers none. */
+            cloud?: components["schemas"]["CatalogImage"];
+            /** @description The template an LXC container starts from; absent where Proxmox VE 9 has none. */
+            template?: components["schemas"]["CatalogImage"];
+        };
+        CatalogImage: {
+            /** @example debian-13-cloud */
+            id: string;
+            /** @description Its copy on the Lanvoy machine: not downloaded, downloading, checked or refused. */
+            state: string;
+            file: string;
+            /** Format: int64 */
+            size: number;
+            /**
+             * Format: date-time
+             * @description When it was downloaded and checked.
+             */
+            checkedAt?: string;
+            /** @description Why it was refused. */
+            reason: string;
         };
         ProxyRequest: {
             /** @example http://proxy.example.com:3128 */
@@ -3015,6 +3192,8 @@ export interface components {
             machine?: number;
         };
         ClusterStorage: {
+            /** @description The kinds of content it holds, as Proxmox VE names them: images, rootdir, iso, vztmpl, import. */
+            content: string[];
             name: string;
             node: string;
             type: string;
@@ -3879,6 +4058,61 @@ export interface operations {
             422: components["responses"]["Unprocessable"];
         };
     };
+    previewCreateGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGuestRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getClusterRoom: {
+        parameters: {
+            query: {
+                kind: "qemu" | "lxc";
+                /** @description The guest's memory, in MiB. */
+                memory: number;
+                /** @description The guest's disk, in GiB. */
+                disk: number;
+                storage: string;
+                bridge: string;
+            };
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The members, from the most room. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterRoom"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
     previewRemoveMember: {
         parameters: {
             query?: never;
@@ -3919,6 +4153,45 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    previewChangeGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuestResourcesRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewDeleteGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     confirmIdentity: {
@@ -5028,8 +5301,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The release's id, such as debian-13. */
-                release: string;
+                /** @description The image's id: its release's for its installer, such as debian-13, or with -cloud or -template after it, as in debian-13-cloud. */
+                image: string;
             };
             cookie?: never;
         };

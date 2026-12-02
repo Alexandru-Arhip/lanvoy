@@ -140,6 +140,12 @@ type Service struct {
 	// created or joined, holding its majority, and joinPoll paces the
 	// look; tests shorten them.
 	joinTimeout, joinPoll time.Duration
+	// guestTimeout bounds a guest's first boot, until Lanvoy signs in and
+	// cloud-init has finished, and guestPoll paces the waits; tests shorten
+	// them. writeSeed writes a virtual machine's seed for cloud-init, as an
+	// ISO image; tests read the files back from it.
+	guestTimeout, guestPoll time.Duration
+	writeSeed               func(ctx context.Context, files map[string][]byte, dst string) error
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it
@@ -175,6 +181,7 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 		netTimer: RevertAfter, netSettle: 5 * time.Second, netMargin: 10 * time.Second,
 		netGrace: time.Minute, netPoll: 3 * time.Second, netTry: 15 * time.Second,
 		joinTimeout: 2 * time.Minute, joinPoll: 5 * time.Second,
+		guestTimeout: guestTimeout, guestPoll: 5 * time.Second, writeSeed: writeSeedISO,
 	}
 }
 
@@ -187,6 +194,9 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		FormClusterKind:      s.formClusterAction,
 		AddMemberKind:        s.addMemberAction,
 		RemoveMemberKind:     s.removeMemberAction,
+		CreateGuestKind:      s.createGuestAction,
+		ChangeGuestKind:      s.changeGuestAction,
+		DeleteGuestKind:      s.deleteGuestAction,
 		EmergencyKeysKind:    s.emergencyKeysAction,
 		AdoptKind:            s.adoptAction,
 		TimeZoneKind:         s.timeZoneAction,

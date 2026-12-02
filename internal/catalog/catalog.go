@@ -31,14 +31,53 @@ type Release struct {
 	Product, Major string
 	// Until is when its publisher's support ends.
 	Until time.Time
+	// Image is its installer.
 	Image Source
+	// Cloud is the cloud image a virtual machine starts from, and Template
+	// the template an LXC container starts from; nil where the publisher
+	// offers none.
+	Cloud, Template *Source
 }
 
 // Offered reports whether the catalog offers r at now: its support has not
 // ended.
 func (r Release) Offered(now time.Time) bool { return now.Before(r.Until) }
 
-// Source is where a release's installation image comes from, and how its
+// The kinds of image a release has.
+const (
+	Installer = "installer"
+	Cloud     = "cloud"
+	Template  = "template"
+)
+
+// ImageID names a release's image of a kind: an installer by its release's
+// ID, as in debian-13, the others with their kind after it, as in
+// debian-13-cloud.
+func ImageID(release, kind string) string {
+	if kind == Installer {
+		return release
+	}
+	return release + "-" + kind
+}
+
+// Source returns r's image of a kind; false when it has none.
+func (r Release) Source(kind string) (Source, bool) {
+	switch kind {
+	case Installer:
+		return r.Image, true
+	case Cloud:
+		if r.Cloud != nil {
+			return *r.Cloud, true
+		}
+	case Template:
+		if r.Template != nil {
+			return *r.Template, true
+		}
+	}
+	return Source{}, false
+}
+
+// Source is where one of a release's images comes from, and how its
 // publisher signs it.
 type Source struct {
 	// Directory is the publisher's, ending with a slash.
@@ -46,13 +85,18 @@ type Source struct {
 	// File matches the image's name; its groups are numbers, and the
 	// highest name among the matches wins.
 	File *regexp.Regexp
-	// Sums names the signed list of checksums, SHA-512 or SHA-256 as its
-	// name says; empty when the signature covers the image itself.
+	// Sums names the list of checksums, SHA-512 or SHA-256 as its name
+	// says; empty when the signature covers the image itself.
 	Sums string
+	// Index: Sums is Proxmox's index of appliance templates, which gives
+	// each template's place under Directory and its SHA-512 checksum.
+	Index bool
 	// Signature names the signature: of Sums, or of the image, where %s
-	// stands for the image's name.
+	// stands for the image's name. Empty for a list of checksums its
+	// publisher does not sign, as Debian's for its cloud images, read over
+	// HTTPS from the publisher's own server.
 	Signature string
-	// Key names the publisher's key under keys/.
+	// Key names the publisher's key under keys/; empty with no Signature.
 	Key string
 }
 
@@ -76,21 +120,51 @@ func proxmox(product, major string) Source {
 	}
 }
 
+// ubuntuCloud is an Ubuntu release's cloud image, under its code name, whose
+// checksums Ubuntu signs with its cloud images' key, not its CD key.
+func ubuntuCloud(version, codename string) *Source {
+	return &Source{
+		Directory: "https://cloud-images.ubuntu.com/releases/" + codename + "/release/",
+		File:      regexp.MustCompile(`^ubuntu-` + regexp.QuoteMeta(version) + `-server-cloudimg-amd64\.img$`),
+		Sums:      "SHA256SUMS", Signature: "SHA256SUMS.gpg", Key: "ubuntu-cloud.asc",
+	}
+}
+
+// standard is the standard LXC template Proxmox publishes for a system,
+// whose name ends with the template's version: file matches what comes
+// between the system's name and _amd64.tar.zst.
+func standard(system, version string) *Source {
+	return &Source{
+		Directory: "https://download.proxmox.com/images/",
+		File:      regexp.MustCompile(`^` + regexp.QuoteMeta(system) + `-standard_` + version + `_amd64\.tar\.zst$`),
+		Sums:      "aplinfo-pve-9.dat", Index: true, Signature: "aplinfo-pve-9.dat.asc", Key: "proxmox-trixie.asc",
+	}
+}
+
 // Releases is the catalog: Debian while its regular security support lasts,
 // Ubuntu LTS while its standard support lasts, and the current major version
-// of Proxmox VE and Proxmox Backup Server, with their installers. Debian
-// 13's date is an estimate, one year after Debian 14, which is not yet
-// released; Proxmox has ended each earlier version's support with its Debian
-// release's, and until it publishes dates for these, they take Debian 13's.
+// of Proxmox VE and Proxmox Backup Server, with their installers; each
+// system with its cloud image, and its standard template where Proxmox VE 9
+// has one. Debian 13's date is an estimate, one year after Debian 14, which
+// is not yet released; Proxmox has ended each earlier version's support with
+// its Debian release's, and until it publishes dates for these, they take
+// Debian 13's.
 var Releases = []Release{
 	{ID: "debian-13", Name: "Debian 13", Distribution: "debian", Version: "13", Until: date(2028, 8, 9), Image: Source{
 		Directory: "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/",
 		File:      regexp.MustCompile(`^debian-13\.(\d+)\.(\d+)-amd64-netinst\.iso$`),
 		Sums:      "SHA512SUMS", Signature: "SHA512SUMS.sign", Key: "debian-cd.asc",
-	}},
-	{ID: "ubuntu-22.04", Name: "Ubuntu 22.04 LTS", Distribution: "ubuntu", Version: "22.04", Until: date(2027, 6, 1), Image: ubuntu("22.04")},
-	{ID: "ubuntu-24.04", Name: "Ubuntu 24.04 LTS", Distribution: "ubuntu", Version: "24.04", Until: date(2029, 5, 31), Image: ubuntu("24.04")},
-	{ID: "ubuntu-26.04", Name: "Ubuntu 26.04 LTS", Distribution: "ubuntu", Version: "26.04", Until: date(2031, 5, 29), Image: ubuntu("26.04")},
+	}, Cloud: &Source{
+		Directory: "https://cloud.debian.org/images/cloud/trixie/latest/",
+		File:      regexp.MustCompile(`^debian-13-genericcloud-amd64\.qcow2$`),
+		Sums:      "SHA512SUMS",
+	}, Template: standard("debian-13", `13\.(\d+)-(\d+)`)},
+	{ID: "ubuntu-22.04", Name: "Ubuntu 22.04 LTS", Distribution: "ubuntu", Version: "22.04", Until: date(2027, 6, 1), Image: ubuntu("22.04"),
+		Cloud: ubuntuCloud("22.04", "jammy")},
+	{ID: "ubuntu-24.04", Name: "Ubuntu 24.04 LTS", Distribution: "ubuntu", Version: "24.04", Until: date(2029, 5, 31), Image: ubuntu("24.04"),
+		Cloud: ubuntuCloud("24.04", "noble"), Template: standard("ubuntu-24.04", `24\.04-(\d+)`)},
+	{ID: "ubuntu-26.04", Name: "Ubuntu 26.04 LTS", Distribution: "ubuntu", Version: "26.04", Until: date(2031, 5, 29), Image: ubuntu("26.04"),
+		Cloud: ubuntuCloud("26.04", "resolute"), Template: standard("ubuntu-26.04", `26\.04-(\d+)`)},
 	{ID: "proxmox-ve-9", Name: "Proxmox VE 9", Product: "Proxmox VE", Major: "9", Until: date(2028, 8, 9), Image: proxmox("proxmox-ve", "9")},
 	{ID: "proxmox-backup-server-4", Name: "Proxmox Backup Server 4", Product: "Proxmox Backup Server", Major: "4", Until: date(2028, 8, 9), Image: proxmox("proxmox-backup-server", "4")},
 }
@@ -137,11 +211,14 @@ func Find(releases []Release, id string) (Release, bool) {
 var keyFiles embed.FS
 
 // fingerprints pins each key Lanvoy ships to the one its publisher names:
-// the Debian CD signing key, the Ubuntu CD Image Automatic Signing Key, and
-// the Proxmox Trixie Release Key.
+// the Debian CD signing key, the Ubuntu CD Image Automatic Signing Key, the
+// UEC Image Automatic Signing Key that signs Ubuntu's cloud images, and the
+// Proxmox Trixie Release Key, which signs Proxmox's installers and its
+// index of templates.
 var fingerprints = map[string]string{
 	"debian-cd.asc":      "DF9B9C49EAA9298432589D76DA87E80D6294BE9B",
 	"ubuntu-cd.asc":      "843938DF228D22F7B3742BC0D94AA3F0EFE21092",
+	"ubuntu-cloud.asc":   "D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81",
 	"proxmox-trixie.asc": "24B30F06ECC1836A4E5EFECBA7BCD1420BFE778E",
 }
 

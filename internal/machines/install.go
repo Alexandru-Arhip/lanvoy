@@ -71,6 +71,9 @@ type Images interface {
 	Path(ctx context.Context, id string) (string, error)
 	Size(ctx context.Context, id string) (int64, error)
 	Proxy(ctx context.Context) (string, error)
+	// Ready returns an image as Path does, with the checksum its publisher
+	// lists for it.
+	Ready(ctx context.Context, id string) (catalog.Ready, error)
 }
 
 // copyRoom is what a copy of an installer adds to its image, at most: its
@@ -902,10 +905,12 @@ func (st *installStep) Check(ctx context.Context) error {
 }
 
 // builtStep runs a step on the machine as its installation recorded it,
-// which the preview cannot know yet.
+// which the preview cannot know yet. find, where set, finds the machine, as
+// for a guest the change creates.
 type builtStep struct {
 	s     *Service
 	id    int64
+	find  func(context.Context) (int64, error)
 	name  string
 	build func(Machine) (changes.Step, error)
 }
@@ -919,7 +924,14 @@ func (st *builtStep) Effects() changes.Effects { return changes.Effects{Undoable
 // step builds the step on the machine as it is now; nil when nothing is
 // owed.
 func (st *builtStep) step(ctx context.Context) (changes.Step, error) {
-	m, err := st.s.Machine(ctx, st.id)
+	id := st.id
+	if st.find != nil {
+		var err error
+		if id, err = st.find(ctx); err != nil {
+			return nil, err
+		}
+	}
+	m, err := st.s.Machine(ctx, id)
 	if err != nil {
 		return nil, err
 	}

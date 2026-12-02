@@ -121,6 +121,7 @@ func (s *Service) readCluster(ctx context.Context, client *proxmox.Client, c Clu
 	if r.resources, err = client.Resources(ctx); err != nil {
 		return clusterRead{}, err
 	}
+	r.resources.Guests = settledGuests(ctx, client, r.resources.Guests, held)
 	r.guests = make([]Guest, len(r.resources.Guests))
 	r.uuids = map[int]string{}
 	var mu sync.Mutex
@@ -144,8 +145,13 @@ func (s *Service) readCluster(ctx context.Context, client *proxmox.Client, c Clu
 			switch {
 			case err == nil:
 				g.Cards, g.Disks = cfg.Cards, cfg.Disks
+				// The member's configuration is as it is now; the cluster's
+				// list lags behind a change.
 				if cfg.CPUs > 0 {
 					g.CPUs = cfg.CPUs
+				}
+				if cfg.Memory > 0 {
+					g.Memory = cfg.Memory
 				}
 				mu.Lock()
 				r.uuids[res.ID] = cfg.UUID
@@ -181,6 +187,55 @@ func (s *Service) readCluster(ctx context.Context, client *proxmox.Client, c Clu
 	}
 	wg.Wait()
 	return r, ctx.Err()
+}
+
+// settledGuests corrects the cluster's list of guests, which lags up to ten
+// seconds behind its members, by each member's own list: a guest the record
+// holds that the cluster does not list yet is there while its member lists
+// it, as one just created; a guest the record does not hold that the cluster
+// lists still is gone when its member does not list it, as one just
+// deleted. A member that does not answer leaves the cluster's list as it is.
+func settledGuests(ctx context.Context, client *proxmox.Client, listed []proxmox.GuestResources, held map[int]Guest) []proxmox.GuestResources {
+	lists := map[string][]proxmox.GuestResources{}
+	onMember := func(node, kind string, id int) (proxmox.GuestResources, bool, bool) {
+		key := node + "/" + kind
+		list, ok := lists[key]
+		if !ok {
+			var err error
+			if list, err = client.NodeGuests(ctx, node, kind); err != nil {
+				return proxmox.GuestResources{}, false, false
+			}
+			lists[key] = list
+		}
+		for _, res := range list {
+			if res.ID == id {
+				return res, true, true
+			}
+		}
+		return proxmox.GuestResources{}, false, true
+	}
+	seen := map[int]bool{}
+	guests := make([]proxmox.GuestResources, 0, len(listed))
+	for _, res := range listed {
+		seen[res.ID] = true
+		if _, kept := held[res.ID]; !kept {
+			if _, found, answered := onMember(res.Node, res.Kind, res.ID); answered && !found {
+				continue
+			}
+		}
+		guests = append(guests, res)
+	}
+	for id, h := range held {
+		if seen[id] || h.Node == "" {
+			continue
+		}
+		if res, found, _ := onMember(h.Node, h.Kind, id); found {
+			res.UID, res.CPUs, res.Memory, res.Template = h.UID, h.CPUs, h.Memory, h.Template
+			guests = append(guests, res)
+		}
+	}
+	slices.SortFunc(guests, func(a, b proxmox.GuestResources) int { return a.ID - b.ID })
+	return guests
 }
 
 // observeCluster reads one cluster and records the result: its status, its
@@ -439,7 +494,9 @@ func (s *Service) recordGuests(ctx context.Context, tx pgx.Tx, c Cluster, r clus
 		if err != nil {
 			return nil, err
 		}
-		if !discovering {
+		// While a change of Lanvoy's holds the cluster, a new guest is that
+		// change's, as one Lanvoy creates is.
+		if !discovering && !clusterBusy {
 			where := ""
 			if g.Node != "" {
 				where = " on " + g.Node
@@ -452,6 +509,15 @@ func (s *Service) recordGuests(ctx context.Context, tx pgx.Tx, c Cluster, r clus
 	}
 	for gid, h := range held {
 		if seen[gid] {
+			continue
+		}
+		// A guest a change of Lanvoy's holds goes as that change deletes
+		// it, which records it.
+		var busy bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM engine.locks WHERE target = $1)", machineTarget(h.machine)).Scan(&busy); err != nil {
+			return nil, err
+		}
+		if busy {
 			continue
 		}
 		if err := s.guestGone(ctx, tx, h, now); err != nil {

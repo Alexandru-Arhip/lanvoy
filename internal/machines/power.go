@@ -12,6 +12,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
+	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 )
 
 // The power actions of design/features/bare-metal.md. Restarting is
@@ -112,6 +113,14 @@ func (a *powerOn) Access() bool { return false }
 func (a *powerOn) Steps(ctx context.Context) ([]changes.Step, error) {
 	steps := make([]changes.Step, 0, len(a.p.Machines))
 	for _, id := range a.p.Machines {
+		// A guest starts through its cluster.
+		if step, guest, err := a.s.guestPowerStep(ctx, id, proxmox.Start); guest {
+			if err != nil {
+				return nil, err
+			}
+			steps = append(steps, step)
+			continue
+		}
 		m, err := a.s.switchable(ctx, id)
 		if err != nil {
 			return nil, err
@@ -139,6 +148,17 @@ func (a *powerOff) Access() bool { return false }
 func (a *powerOff) Steps(ctx context.Context) ([]changes.Step, error) {
 	steps := make([]changes.Step, 0, len(a.p.Machines))
 	for _, id := range a.p.Machines {
+		action := proxmox.Shutdown
+		if a.force {
+			action = proxmox.Stop
+		}
+		if step, guest, err := a.s.guestPowerStep(ctx, id, action); guest {
+			if err != nil {
+				return nil, err
+			}
+			steps = append(steps, step)
+			continue
+		}
 		m, err := a.s.switchable(ctx, id)
 		if err != nil {
 			return nil, err

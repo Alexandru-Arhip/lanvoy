@@ -101,6 +101,14 @@ type pretendMachine struct {
 	// sudoLater: sudo is missing for this many checks, as on Proxmox before
 	// it fetches sudo.
 	sudoLater int
+	// console is what a member's guests print on their consoles; consoles,
+	// the guests whose console the member holds. setUp, where set, sets up a
+	// container from inside, as the member's pct exec runs it. cloudInit is
+	// what a guest's cloud-init status says; empty for done.
+	console   string
+	consoles  map[int]bool
+	setUp     func(id int, inside []byte) error
+	cloudInit string
 }
 
 // powered ties a pretend machine to its management interface, powered on.
@@ -429,11 +437,28 @@ func (p *pretendMachine) setHostKey(t *testing.T) {
 
 // pretendDialer reaches pretend machines by address.
 type pretendDialer struct {
+	mu       sync.Mutex
 	machines map[string]*pretendMachine
 }
 
+// add makes p reachable at its address, while machines are reached.
+func (d *pretendDialer) add(p *pretendMachine) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.machines[p.address] = p
+}
+
+// at returns the machine at address; nil for none.
+func (d *pretendDialer) at(address string) *pretendMachine {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.machines[address]
+}
+
 func (d *pretendDialer) Dial(_ context.Context, address, username string, auth sshconn.Auth, hostKey ssh.PublicKey) (sshconn.Machine, error) {
+	d.mu.Lock()
 	p, ok := d.machines[address]
+	d.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("reach %s: no route to host", address)
 	}

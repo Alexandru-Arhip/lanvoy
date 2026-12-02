@@ -21,35 +21,54 @@ func (s *Server) GetCatalog(ctx context.Context, _ GetCatalogRequestObject) (Get
 		return nil, err
 	}
 	now := time.Now()
-	images := s.Catalog.Images()
-	out := GetCatalog200JSONResponse{Proxy: proxy, Releases: make([]CatalogRelease, len(images))}
-	for k, img := range images {
-		r := CatalogRelease{
-			Id: img.Release.ID, Name: img.Release.Name, Until: openapi_types.Date{Time: img.Release.Until},
-			Offered: img.Release.Offered(now), State: img.State, File: img.File, Size: img.Size, Reason: img.Reason,
-		}
+	out := GetCatalog200JSONResponse{Proxy: proxy, Releases: []CatalogRelease{}}
+	at := map[string]int{} // Each release's place in the listing.
+	for _, img := range s.Catalog.Images() {
+		var checked *time.Time
 		if !img.CheckedAt.IsZero() {
-			at := img.CheckedAt
-			r.CheckedAt = &at
+			t := img.CheckedAt
+			checked = &t
 		}
-		out.Releases[k] = r
+		if img.Kind == catalog.Installer {
+			at[img.Release.ID] = len(out.Releases)
+			out.Releases = append(out.Releases, CatalogRelease{
+				Id: img.Release.ID, Name: img.Release.Name, Until: openapi_types.Date{Time: img.Release.Until},
+				Offered: img.Release.Offered(now), State: img.State, File: img.File, Size: img.Size, Reason: img.Reason, CheckedAt: checked,
+			})
+			continue
+		}
+		k, ok := at[img.Release.ID]
+		if !ok {
+			continue
+		}
+		guest := &CatalogImage{Id: img.ID, State: img.State, File: img.File, Size: img.Size, Reason: img.Reason, CheckedAt: checked}
+		if img.Kind == catalog.Cloud {
+			out.Releases[k].Cloud = guest
+		} else {
+			out.Releases[k].Template = guest
+		}
 	}
 	return out, nil
 }
 
-// DownloadImage downloads a release's image ahead of time, in the
+// DownloadImage downloads one of a release's images ahead of time, in the
 // background.
 func (s *Server) DownloadImage(_ context.Context, req DownloadImageRequestObject) (DownloadImageResponseObject, error) {
-	r, ok := catalog.Find(s.Catalog.Releases(), req.Release)
-	if !ok {
-		return nil, fail(http.StatusNotFound, fmt.Errorf("the catalog has no release %q", req.Release))
+	var found *catalog.Image
+	for _, img := range s.Catalog.Images() {
+		if img.ID == req.Image {
+			found = &img
+		}
 	}
-	if !r.Offered(time.Now()) {
-		return nil, fail(http.StatusUnprocessableEntity, fmt.Errorf("%s left the catalog when its support ended", r.Name))
+	if found == nil {
+		return nil, fail(http.StatusNotFound, fmt.Errorf("the catalog has no image %q", req.Image))
+	}
+	if !found.Release.Offered(time.Now()) {
+		return nil, fail(http.StatusUnprocessableEntity, fmt.Errorf("%s left the catalog when its support ended", found.Release.Name))
 	}
 	s.running.Go(func() {
 		// A refusal is flagged, and the catalog shows it.
-		_ = s.Catalog.Download(s.Background, r.ID)
+		_ = s.Catalog.Download(s.Background, found.ID)
 	})
 	return DownloadImage202Response{}, nil
 }

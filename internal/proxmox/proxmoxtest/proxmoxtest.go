@@ -45,6 +45,22 @@ type State struct {
 	Down bool
 	// Fail answers the paths it holds, below /api2/json, with their status.
 	Fail map[string]int
+	// FailTasks has the tasks of the paths it holds, below /api2/json, end
+	// with the exit status it gives.
+	FailTasks map[string]string
+	// StorageContent is what the storage configuration lets each storage
+	// hold, by its name.
+	StorageContent map[string][]string
+	// Volumes are the files each member's storage holds, by member, then by
+	// volume ID, as in local:import/debian.qcow2; a shared storage's under
+	// each member.
+	Volumes map[string]map[string][]byte
+	// IgnoresShutdown lists the guests, by ID, that do not answer a request
+	// to shut down.
+	IgnoresShutdown map[int]bool
+	// Lags: the cluster's list of resources gives the guests as they were
+	// at the last Settle, as a real cluster's lags behind its members.
+	Lags bool
 }
 
 // Member is one member of the pretend cluster.
@@ -56,6 +72,7 @@ type Member struct {
 	Memory  int64
 	Used    int64 // Memory in use.
 	Disk    int64
+	Bridges []string
 }
 
 // Guest is one guest of the pretend cluster.
@@ -79,6 +96,11 @@ type Guest struct {
 	// Interfaces are what the running guest reports.
 	Interfaces []proxmox.Interface
 	Snapshots  []proxmox.Snapshot
+	// Settings are the settings it was created or changed with, as the API
+	// took them; Pending, those a running virtual machine holds until it
+	// restarts.
+	Settings map[string]string
+	Pending  map[string]string
 }
 
 // Cluster is a pretend Proxmox VE cluster, reached at one address whatever
@@ -91,6 +113,13 @@ type Cluster struct {
 	state    State
 	tokens   map[string]string
 	requests []string
+	tasks    map[string]task
+	sent     []Sent
+	listed   []Guest // The guests as of the last Settle.
+	// fetch fetches what a member downloads; started is told of each start
+	// of a guest. Neither may call the cluster.
+	fetch   func(node, url string) ([]byte, error)
+	started func(Guest)
 }
 
 // New starts a pretend cluster in state. It stops when the test ends.
@@ -240,17 +269,28 @@ func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path, ok := strings.CutPrefix(r.URL.Path, "/api2/json")
-	if !ok || r.Method != http.MethodGet {
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	c.requests = append(c.requests, path)
+	if r.Method != http.MethodGet {
+		c.requests = append(c.requests, r.Method+" "+path)
+	} else {
+		c.requests = append(c.requests, path)
+	}
 	if !c.authorized(r.Header.Get("Authorization")) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	if status, ok := c.state.Fail[path]; ok {
 		refuse(w, status, "pretend failure")
+		return
+	}
+	if r.Method != http.MethodGet {
+		c.serveWrite(w, r, path)
+		return
+	}
+	if c.serveRead(w, r, path) {
 		return
 	}
 	switch path {
@@ -329,8 +369,18 @@ func (c *Cluster) status() []map[string]any {
 	return out
 }
 
+// Settle has the cluster's list of resources catch up with its members.
+func (c *Cluster) Settle() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.listed = slices.Clone(c.state.Guests)
+}
+
 func (c *Cluster) resources() []map[string]any {
 	s := c.state
+	if s.Lags {
+		s.Guests = c.listed
+	}
 	var out []map[string]any
 	for _, m := range s.Members {
 		status := "offline"
@@ -360,6 +410,7 @@ func (c *Cluster) resources() []map[string]any {
 		out = append(out, map[string]any{
 			"type": "storage", "id": "storage/" + st.Node + "/" + st.Name, "storage": st.Name, "node": st.Node,
 			"plugintype": st.Type, "shared": flag(st.Shared), "maxdisk": st.Size, "disk": st.Used, "status": "available",
+			"content": strings.Join(st.Content, ","),
 		})
 	}
 	return out
@@ -410,6 +461,13 @@ func (c *Cluster) serveGuest(w http.ResponseWriter, g Guest, what string) {
 		} else {
 			cfg["hostname"] = g.Name
 			delete(cfg, "name")
+		}
+		// The settings it was created or changed with, beside what the
+		// fields above give.
+		for k, v := range g.Settings {
+			if _, set := cfg[k]; !set || k == "ide2" {
+				cfg[k] = v
+			}
 		}
 		answer(w, cfg)
 	case "snapshot":

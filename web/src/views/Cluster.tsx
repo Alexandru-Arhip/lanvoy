@@ -4,6 +4,7 @@ import { $api, message } from "../api/client";
 import { addressesText, binary, guestKind, when } from "../format";
 import { clusterRoute } from "../router";
 import { AddMember } from "./ClusterForms";
+import { CreateGuest } from "./GuestForms";
 
 export function Cluster() {
   const { cluster: id } = clusterRoute.useParams();
@@ -214,6 +215,7 @@ export function Cluster() {
           </tbody>
         </table>
       )}
+      {c.reachable && c.status?.majority && <CreateGuest cluster={c} />}
       <AddMember cluster={c} />
     </>
   );
