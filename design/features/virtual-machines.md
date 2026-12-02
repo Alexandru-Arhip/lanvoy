@@ -32,10 +32,20 @@ Forms Proxmox VE clusters and runs their virtual machines and LXC containers.
 
 ## Creating a virtual machine or LXC container
 
-- A virtual machine starts from its distribution's official cloud image and is set up at first boot through cloud-init. An LXC container starts from Proxmox VE's official template.
+- A virtual machine starts from its distribution's official cloud image and is set up at first boot through cloud-init. An LXC container starts from Proxmox VE's official template. Both images come from the [catalog](catalog.md), which checks them on the Lanvoy machine: the member fetches its image from Lanvoy through Proxmox VE's own download, checked against the checksum the publisher gives, into its storage `local`, which Lanvoy lets hold them, and keeps it for the next guest. The checksum, not the certificate of Lanvoy's address, is what guards the image.
 - Lanvoy fills in the name, the address from the plan, its own account, the company's emergency keys and the engineers' accounts. The result is built, so Lanvoy operates it fully from the start.
+  - A virtual machine takes its name, address, Lanvoy's account and a host key Lanvoy makes from a seed for cloud-init, which Lanvoy writes and puts on the member through the API, and installs the guest agent from its system's repositories. Lanvoy takes the seed away once it signs in, since it holds the private half of the host key.
+  - A container takes its name and address from Proxmox VE, unprivileged, then Lanvoy's account, sudo from its system's repositories and a host key Lanvoy makes from a setup Lanvoy runs inside it through the member.
+  - Lanvoy signs in with the host key it made, so it never trusts one on first sight, then adds the emergency account and the engineers' accounts as adopting a machine does.
 - The engineer chooses the processors, memory, disk size, storage and network: a bridge, with a VLAN and a subnet from the plan.
-- Lanvoy suggests the member with the most room and shows why, such as "most free memory". The engineer can choose another.
+- Lanvoy suggests the member with the most room and shows why, such as "most free memory". A member's room is its memory less what its running guests are given, compared to the MiB: members within one are tied, the first by name suggested. A member that is offline, lacks the storage, room on it or the bridge cannot hold the guest, and the form says why. The engineer can choose another, even one with less free memory than the guest is given, which Proxmox VE allows.
+- While a virtual machine's first boot runs, Lanvoy holds its console, the serial port that `qm terminal` uses, from its member, as it holds a physical machine's during an installation.
+
+## Running a guest
+
+- Lanvoy starts, shuts down, restarts and stops a guest through its cluster, on whichever member holds it now. Shutting down and restarting ask its operating system; Lanvoy never stops a guest by force on its own.
+- Processors and memory change while a container runs; a running virtual machine takes them at a restart, which the preview shows. A disk only grows, while the guest runs.
+- Deleting a guest stops it, deletes it with its disks, and gives its addresses back to the plan; it leaves the machines list.
 
 ## Maintenance
 
@@ -87,5 +97,5 @@ A guest is a virtual machine or an LXC container.
 - A migration that fails leaves the guest running where it was.
 - A guest that fails to move during maintenance stops the change. The report lists the guests that moved, and the member is not marked.
 - A cluster without a majority refuses every change on its members' and guests' systems, and is flagged. Switching a member's power through its management interface stays possible, since starting members is how a cluster regains its majority, and people's accounts follow access changes at once, so a disabled person is locked out.
-- A guest that does not finish its first boot, or that Lanvoy cannot sign in to, fails the step, with its console's last output in the report.
+- A guest that does not finish its first boot within 10 minutes, or that Lanvoy cannot sign in to, fails the step, with its console's last output in the report: a virtual machine's, or else what its setup printed. The guest stays, and retrying starts it anew, with new keys.
 

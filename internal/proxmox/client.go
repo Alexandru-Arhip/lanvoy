@@ -68,6 +68,8 @@ type Client struct {
 	http      *http.Client
 	transport *http.Transport
 
+	poll time.Duration // How often a task is asked whether it ended.
+
 	mu   sync.Mutex
 	last int // The member that answered last, tried first.
 }

@@ -323,6 +323,89 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/guests:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+    post:
+      operationId: previewCreateGuest
+      summary: Preview creating a virtual machine or an LXC container on a cluster
+      description: |
+        Creates the guest from its system's cloud image or Proxmox's
+        template, on the member chosen or else the one with the most room,
+        with the next free address of its subnet, and builds it: Lanvoy's
+        own account, the emergency account, and the accounts of the people
+        whose scopes cover the cluster's guests.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGuestRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/room:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+    get:
+      operationId: getClusterRoom
+      summary: The room each member has for a new guest, and the member Lanvoy suggests
+      description: |
+        A member's room is its memory less what its running guests are
+        given. Members that cannot hold the guest, offline, without the
+        storage, room on it or the bridge, come last, with why.
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [qemu, lxc]
+        - name: memory
+          in: query
+          required: true
+          description: The guest's memory, in MiB.
+          schema:
+            type: integer
+            format: int64
+        - name: disk
+          in: query
+          required: true
+          description: The guest's disk, in GiB.
+          schema:
+            type: integer
+            format: int64
+        - name: storage
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: bridge
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The members, from the most room.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClusterRoom"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /clusters/{cluster}/members/{machine}/remove:
     parameters:
       - $ref: "#/components/parameters/ClusterID"
@@ -361,6 +444,48 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /machines/{machine}/resources:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewChangeGuest
+      summary: Preview giving a guest processors, memory and a larger disk
+      description: |
+        Disks only grow, while the guest runs. A running virtual machine
+        restarts when its cluster holds the change until then.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GuestResourcesRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/delete:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewDeleteGuest
+      summary: Preview deleting a guest with its disks
+      description: A running guest stops first; its addresses go back to the plan.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /machines/{machine}/identity:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -1439,17 +1564,17 @@ paths:
                 $ref: "#/components/schemas/CatalogListing"
         "401":
           $ref: "#/components/responses/Unauthorized"
-  /catalog/{release}/download:
+  /catalog/{image}/download:
     parameters:
-      - name: release
+      - name: image
         in: path
         required: true
-        description: The release's id, such as debian-13.
+        description: "The image's id: its release's for its installer, such as debian-13, or with -cloud or -template after it, as in debian-13-cloud."
         schema:
           type: string
     post:
       operationId: downloadImage
-      summary: Download a release's image ahead of time, and check it
+      summary: Download one of a release's images ahead of time, and check it
       description: The download runs in the background, one at a time; the catalog shows its progress.
       responses:
         "202":
@@ -3116,6 +3241,90 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MemberChoice"
+    CreateGuestRequest:
+      type: object
+      additionalProperties: false
+      required: [kind, release, name, cpus, memory, disk, storage, bridge, subnet]
+      properties:
+        kind:
+          type: string
+          enum: [qemu, lxc]
+        release:
+          description: The catalog's system, such as debian-13.
+          type: string
+        name:
+          type: string
+        member:
+          description: The member that holds it; absent for the one Lanvoy suggests.
+          type: string
+        cpus:
+          type: integer
+        memory:
+          description: In MiB.
+          type: integer
+          format: int64
+        disk:
+          description: In GiB.
+          type: integer
+          format: int64
+        storage:
+          type: string
+        bridge:
+          type: string
+        subnet:
+          type: integer
+          format: int64
+    ClusterRoom:
+      type: object
+      required: [members, suggested, reason]
+      properties:
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemberRoom"
+        suggested:
+          description: The member Lanvoy suggests; empty when none can hold the guest.
+          type: string
+        reason:
+          type: string
+          example: "most free memory: 2 GiB not given to running guests, against 1536 MiB on lab-m1"
+    MemberRoom:
+      type: object
+      required: [member, machine, free, holds, short]
+      properties:
+        member:
+          type: string
+        machine:
+          description: The machine Lanvoy knows the member as; zero for none.
+          type: integer
+          format: int64
+        free:
+          description: Its memory less what its running guests are given, in bytes.
+          type: integer
+          format: int64
+        holds:
+          type: boolean
+        short:
+          description: It holds the guest, with less free memory than the guest is given, which Proxmox VE allows.
+          type: boolean
+        why:
+          description: Why it cannot hold the guest.
+          type: string
+    GuestResourcesRequest:
+      type: object
+      additionalProperties: false
+      required: [cpus, memory]
+      properties:
+        cpus:
+          type: integer
+        memory:
+          description: In MiB.
+          type: integer
+          format: int64
+        disk:
+          description: The size its first disk grows to, in GiB; absent to leave it.
+          type: integer
+          format: int64
     AddMemberRequest:
       type: object
       required: [machine, disk, name, subnet, repository]
@@ -3721,6 +3930,34 @@ components:
         reason:
           description: Why the image was refused.
           type: string
+        cloud:
+          description: The cloud image a virtual machine starts from; absent where the publisher offers none.
+          $ref: "#/components/schemas/CatalogImage"
+        template:
+          description: The template an LXC container starts from; absent where Proxmox VE 9 has none.
+          $ref: "#/components/schemas/CatalogImage"
+    CatalogImage:
+      type: object
+      required: [id, state, file, size, reason]
+      properties:
+        id:
+          type: string
+          example: debian-13-cloud
+        state:
+          description: "Its copy on the Lanvoy machine: not downloaded, downloading, checked or refused."
+          type: string
+        file:
+          type: string
+        size:
+          type: integer
+          format: int64
+        checkedAt:
+          description: When it was downloaded and checked.
+          type: string
+          format: date-time
+        reason:
+          description: Why it was refused.
+          type: string
     ProxyRequest:
       type: object
       additionalProperties: false
@@ -4158,8 +4395,13 @@ components:
           format: int64
     ClusterStorage:
       type: object
-      required: [name, node, type, shared, size, used]
+      required: [name, node, type, shared, size, used, content]
       properties:
+        content:
+          description: "The kinds of content it holds, as Proxmox VE names them: images, rootdir, iso, vztmpl, import."
+          type: array
+          items:
+            type: string
         name:
           type: string
         node:

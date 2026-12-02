@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -107,6 +108,32 @@ func (p *publisher) debian(t *testing.T, images map[string][]byte) {
 	p.put("/debian/SHA512SUMS.sign", p.sign(t, sums.Bytes(), p.key))
 }
 
+// debianCloud publishes cloud images with a list of their SHA-512
+// checksums that Debian does not sign.
+func (p *publisher) debianCloud(images map[string][]byte) {
+	var sums bytes.Buffer
+	for name, data := range images {
+		sum := sha512.Sum512(data)
+		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(sum[:]), name)
+		p.put("/cloud/"+name, data)
+	}
+	p.put("/cloud/SHA512SUMS", sums.Bytes())
+}
+
+// templates publishes LXC templates under system/, with Proxmox's signed
+// index of them, which gives each one's place and SHA-512 checksum.
+func (p *publisher) templates(t *testing.T, files map[string][]byte) {
+	t.Helper()
+	var index bytes.Buffer
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		sum := sha512.Sum512(files[name])
+		fmt.Fprintf(&index, "Package: %s\nType: lxc\nLocation: system/%s\nsha512sum: %s\n\n", strings.SplitN(name, "_", 2)[0], name, hex.EncodeToString(sum[:]))
+		p.put("/images/system/"+name, files[name])
+	}
+	p.put("/images/aplinfo-pve-9.dat", index.Bytes())
+	p.put("/images/aplinfo-pve-9.dat.asc", p.sign(t, index.Bytes(), p.key))
+}
+
 // proxmox publishes an image with its own signature.
 func (p *publisher) proxmox(t *testing.T, name string, data []byte) {
 	t.Helper()
@@ -119,6 +146,11 @@ func testReleases(base string) []Release {
 		{ID: "debian-13", Name: "Debian 13", Distribution: "debian", Version: "13", Until: date(2028, 8, 9), Image: Source{
 			Directory: base + "/debian/", File: regexp.MustCompile(`^debian-13\.(\d+)\.(\d+)-amd64-netinst\.iso$`),
 			Sums: "SHA512SUMS", Signature: "SHA512SUMS.sign", Key: "debian",
+		}, Cloud: &Source{
+			Directory: base + "/cloud/", File: regexp.MustCompile(`^debian-13-genericcloud-amd64\.qcow2$`), Sums: "SHA512SUMS",
+		}, Template: &Source{
+			Directory: base + "/images/", File: regexp.MustCompile(`^debian-13-standard_13\.(\d+)-(\d+)_amd64\.tar\.zst$`),
+			Sums: "aplinfo-pve-9.dat", Index: true, Signature: "aplinfo-pve-9.dat.asc", Key: "proxmox",
 		}},
 		{ID: "proxmox-ve-9", Name: "Proxmox VE 9", Product: "Proxmox VE", Major: "9", Until: date(2028, 8, 9), Image: Source{
 			Directory: base + "/iso/", File: regexp.MustCompile(`^proxmox-ve_9\.(\d+)-(\d+)\.iso$`), Signature: "%s.asc", Key: "proxmox",
@@ -155,7 +187,7 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) image(t *testing.T, id string) Image {
 	t.Helper()
 	for _, img := range f.store.Images() {
-		if img.Release.ID == id {
+		if img.ID == id {
 			return img
 		}
 	}
@@ -424,8 +456,19 @@ func TestDownloadsGoThroughTheCompanysProxy(t *testing.T) {
 func TestTheKeysLanvoyShipsAreThePublishersAndEachReleaseHasOne(t *testing.T) {
 	t.Parallel()
 	for _, r := range Releases {
-		if _, err := shippedKey(r.Image.Key); err != nil {
-			t.Errorf("%s's key: %v", r.Name, err)
+		for _, kind := range []string{Installer, Cloud, Template} {
+			src, ok := r.Source(kind)
+			switch {
+			case !ok:
+				continue
+			case src.Signature == "" && !strings.HasPrefix(src.Directory, "https://"):
+				t.Errorf("%s's %s image, whose checksums its publisher does not sign, is not read over HTTPS: %s", r.Name, kind, src.Directory)
+			case src.Signature == "":
+				continue
+			}
+			if _, err := shippedKey(src.Key); err != nil {
+				t.Errorf("%s's %s image's key: %v", r.Name, kind, err)
+			}
 		}
 	}
 	if _, err := pinnedKey("debian-cd.asc", fingerprints["ubuntu-cd.asc"]); err == nil || !strings.Contains(err.Error(), "not the one its publisher names") {
@@ -447,7 +490,107 @@ func TestTheNewestPointReleaseWins(t *testing.T) {
 		t.Error("26.04.1 is not newer than 26.04")
 	}
 	pve := proxmox("proxmox-ve", "9").File
-	if got := newest(Release{Image: Source{File: pve}}, []string{"proxmox-ve_9.2-1.iso", "proxmox-ve_9.10-1.iso", "proxmox-ve_9.3-2.iso", "proxmox-ve_8.4-1.iso"}); got != "proxmox-ve_9.10-1.iso" {
+	if got := newest(Source{File: pve}, []string{"proxmox-ve_9.2-1.iso", "proxmox-ve_9.10-1.iso", "proxmox-ve_9.3-2.iso", "proxmox-ve_8.4-1.iso"}); got != "proxmox-ve_9.10-1.iso" {
 		t.Errorf("the newest Proxmox VE 9 is %q", got)
+	}
+}
+
+func TestACloudImageIsCheckedAgainstTheChecksumsItsPublisherListsAndANewBuildReplacesIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := t.Context()
+	f.pub.debianCloud(map[string][]byte{"debian-13-genericcloud-amd64.qcow2": []byte("Debian 13 cloud, build 1")})
+	ready, err := f.store.Ready(ctx, "debian-13-cloud")
+	if err != nil {
+		t.Fatalf("the cloud image: %v", err)
+	}
+	sum := sha512.Sum512([]byte("Debian 13 cloud, build 1"))
+	if ready.Name != "debian-13-genericcloud-amd64.qcow2" || ready.Algorithm != "sha512" || ready.Checksum != hex.EncodeToString(sum[:]) {
+		t.Errorf("the cloud image is %+v", ready)
+	}
+	if img := f.image(t, "debian-13-cloud"); img.Kind != Cloud || img.State != Checked || img.Release.ID != "debian-13" {
+		t.Errorf("the catalog shows %+v", img)
+	}
+	// A new build keeps its name; its checksum tells it apart.
+	f.pub.debianCloud(map[string][]byte{"debian-13-genericcloud-amd64.qcow2": []byte("Debian 13 cloud, build 2")})
+	if err := f.store.Download(ctx, "debian-13-cloud"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(ready.Path); err != nil || string(data) != "Debian 13 cloud, build 2" {
+		t.Errorf("after a new build, the Lanvoy machine holds %q, %v", data, err)
+	}
+	// An image that does not match the checksum listed is refused.
+	f.pub.debianCloud(map[string][]byte{"debian-13-genericcloud-amd64.qcow2": []byte("Debian 13 cloud, build 3")})
+	f.pub.put("/cloud/debian-13-genericcloud-amd64.qcow2", []byte("Debian 13 cloud, altered"))
+	if err := f.store.Download(ctx, "debian-13-cloud"); err == nil || !strings.Contains(err.Error(), "its checksum is") {
+		t.Errorf("an altered cloud image: %v", err)
+	}
+	if got := f.flagged(t); len(got) != 1 || !strings.Contains(got[0], "Lanvoy refused Debian 13's cloud image") || !strings.Contains(got[0], "No guest is created from it") {
+		t.Errorf("the flags are %q", got)
+	}
+}
+
+func TestATemplateComesFromProxmoxsSignedIndex(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := t.Context()
+	f.pub.templates(t, map[string][]byte{
+		"debian-13-standard_13.5-1_amd64.tar.zst":  []byte("Debian 13.5 template"),
+		"debian-13-standard_13.6-1_amd64.tar.zst":  []byte("Debian 13.6 template"),
+		"debian-12-standard_12.12-1_amd64.tar.zst": []byte("Debian 12 template"),
+	})
+	ready, err := f.store.Ready(ctx, "debian-13-template")
+	if err != nil {
+		t.Fatalf("the template: %v", err)
+	}
+	sum := sha512.Sum512([]byte("Debian 13.6 template"))
+	if ready.Name != "debian-13-standard_13.6-1_amd64.tar.zst" || ready.Algorithm != "sha512" || ready.Checksum != hex.EncodeToString(sum[:]) {
+		t.Errorf("the template is %+v, want 13.6, the newest, with the checksum the index gives", ready)
+	}
+	f.pub.mu.Lock()
+	asked := slices.Clone(f.pub.asked)
+	f.pub.mu.Unlock()
+	if !slices.Contains(asked, "/images/system/debian-13-standard_13.6-1_amd64.tar.zst") {
+		t.Errorf("the template was not fetched from the place the index gives: %q", asked)
+	}
+
+	// An index whose signature fails names nothing to download.
+	g := newFixture(t)
+	g.pub.templates(t, map[string][]byte{"debian-13-standard_13.6-1_amd64.tar.zst": []byte("Debian 13.6 template")})
+	g.pub.put("/images/aplinfo-pve-9.dat", []byte("Location: system/debian-13-standard_13.7-1_amd64.tar.zst\nsha512sum: 00\n"))
+	if err := g.store.Download(ctx, "debian-13-template"); err == nil || !strings.Contains(err.Error(), "the signature on aplinfo-pve-9.dat does not match") {
+		t.Errorf("an index altered after it was signed: %v", err)
+	}
+	g.pub.mu.Lock()
+	asked = slices.Clone(g.pub.asked)
+	g.pub.mu.Unlock()
+	if slices.ContainsFunc(asked, func(a string) bool { return strings.HasPrefix(a, "/images/system/") }) {
+		t.Errorf("a template was downloaded, named by an index whose signature fails: %q", asked)
+	}
+}
+
+func TestEachReleaseListsItsInstallerCloudImageAndTemplate(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	var ids []string
+	for _, img := range f.store.Images() {
+		ids = append(ids, img.ID+" "+img.Kind)
+	}
+	want := []string{"debian-13 installer", "debian-13-cloud cloud", "debian-13-template template", "proxmox-ve-9 installer", "ubuntu-22.04 installer"}
+	if !slices.Equal(ids, want) {
+		t.Errorf("the catalog lists %q, want %q", ids, want)
+	}
+	// Every system in the catalog has a cloud image; Proxmox VE 9 has a
+	// template for each but Ubuntu 22.04.
+	for _, r := range Releases {
+		if r.Distribution == "" {
+			continue
+		}
+		if r.Cloud == nil {
+			t.Errorf("%s has no cloud image", r.Name)
+		}
+		if (r.Template == nil) != (r.ID == "ubuntu-22.04") {
+			t.Errorf("%s's template: %v", r.Name, r.Template)
+		}
 	}
 }

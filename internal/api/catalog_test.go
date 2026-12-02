@@ -23,8 +23,15 @@ func TestTheCatalogListsItsVersionsAndOnlyAdminsSetItsProxy(t *testing.T) {
 	if !slices.Equal(ids, []string{"debian-13", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04", "proxmox-ve-9", "proxmox-backup-server-4"}) || c.Proxy != "" {
 		t.Errorf("the catalog lists %q, proxy %q", ids, c.Proxy)
 	}
-	if r := c.Releases[0]; r.Name != "Debian 13" || r.Until.String() != "2028-08-09" || !r.Offered || r.State != "not downloaded" {
+	if r := c.Releases[0]; r.Name != "Debian 13" || r.Until.String() != "2028-08-09" || !r.Offered || r.State != "not downloaded" ||
+		r.Cloud == nil || r.Cloud.Id != "debian-13-cloud" || r.Cloud.State != "not downloaded" || r.Template == nil || r.Template.Id != "debian-13-template" {
 		t.Errorf("Debian 13 shows as %+v", r)
+	}
+	if r := c.Releases[1]; r.Cloud == nil || r.Template != nil {
+		t.Errorf("Ubuntu 22.04, with a cloud image and no template, shows as %+v", r)
+	}
+	if r := c.Releases[4]; r.Cloud != nil || r.Template != nil {
+		t.Errorf("Proxmox VE 9, an installer alone, shows as %+v", r)
 	}
 	if resp, _ := f.do(t, http.MethodPost, "/catalog/debian-12/download", ""); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("downloading a release the catalog lacks: %d, want 404", resp.StatusCode)

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -43,9 +44,9 @@ const PruneEvery = 24 * time.Hour
 // spare is the room a download leaves free on the Lanvoy machine's disk.
 const spare = 1 << 30
 
-// Store keeps the catalog's images on the Lanvoy machine, each release's in
-// a folder of its own: the image, and the publisher's signature with the
-// signed checksums it was checked against, which each use checks again.
+// Store keeps the catalog's images on the Lanvoy machine, each in a folder
+// of its own, named by its ID: the image, and the publisher's signature with
+// the signed checksums it was checked against, which each use checks again.
 type Store struct {
 	dir      string
 	db       *pgxpool.Pool
@@ -60,8 +61,8 @@ type Store struct {
 	// download is held while one image downloads: one at a time.
 	download sync.Mutex
 	mu       sync.Mutex
-	busy     map[string]bool   // Releases whose image downloads.
-	refused  map[string]string // Why an image was refused, by release.
+	busy     map[string]bool   // Images that download, by ID.
+	refused  map[string]string // Why an image was refused, by ID.
 }
 
 // New returns a Store keeping its images in dir and its proxy in db.
@@ -89,8 +90,10 @@ func (s *Store) notify() {
 	}
 }
 
-// Image is a release's image, as the Lanvoy machine holds it.
+// Image is one of a release's images, as the Lanvoy machine holds it.
 type Image struct {
+	ID      string
+	Kind    string
 	Release Release
 	State   string
 	File    string
@@ -103,20 +106,64 @@ type Image struct {
 
 func refusalFlag(id string) string { return "catalog image:" + id }
 
-// Images returns each release's image.
+// entry is one image of a release's: its ID, kind and source.
+type entry struct {
+	id      string
+	kind    string
+	release Release
+	src     Source
+}
+
+// label is how people call the image.
+func (e entry) label() string {
+	switch e.kind {
+	case Cloud:
+		return e.release.Name + "'s cloud image"
+	case Template:
+		return e.release.Name + "'s template"
+	}
+	return "the image of " + e.release.Name
+}
+
+// entries lists every image of every release: its installer, then its cloud
+// image and its template where it has them.
+func (s *Store) entries() []entry {
+	var list []entry
+	for _, r := range s.releases {
+		for _, kind := range []string{Installer, Cloud, Template} {
+			if src, ok := r.Source(kind); ok {
+				list = append(list, entry{id: ImageID(r.ID, kind), kind: kind, release: r, src: src})
+			}
+		}
+	}
+	return list
+}
+
+// entry returns the image named id.
+func (s *Store) entry(id string) (entry, bool) {
+	for _, e := range s.entries() {
+		if e.id == id {
+			return e, true
+		}
+	}
+	return entry{}, false
+}
+
+// Images returns each release's images.
 func (s *Store) Images() []Image {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	images := make([]Image, len(s.releases))
-	for k, r := range s.releases {
-		img := Image{Release: r, State: NotDownloaded}
-		if name, info, ok := s.held(r); ok {
+	entries := s.entries()
+	images := make([]Image, len(entries))
+	for k, e := range entries {
+		img := Image{ID: e.id, Kind: e.kind, Release: e.release, State: NotDownloaded}
+		if name, info, ok := s.held(e); ok {
 			img.State, img.File, img.Size, img.CheckedAt = Checked, name, info.Size(), info.ModTime()
 		}
-		if reason, ok := s.refused[r.ID]; ok {
+		if reason, ok := s.refused[e.id]; ok {
 			img.State, img.Reason = Refused, reason
 		}
-		if s.busy[r.ID] {
+		if s.busy[e.id] {
 			img.State = Downloading
 		}
 		images[k] = img
@@ -124,16 +171,16 @@ func (s *Store) Images() []Image {
 	return images
 }
 
-// held returns the image the Lanvoy machine holds of r, if any.
-func (s *Store) held(r Release) (string, os.FileInfo, bool) {
-	entries, err := os.ReadDir(filepath.Join(s.dir, r.ID))
+// held returns the image the Lanvoy machine holds of e, if any.
+func (s *Store) held(e entry) (string, os.FileInfo, bool) {
+	entries, err := os.ReadDir(filepath.Join(s.dir, e.id))
 	if err != nil {
 		return "", nil, false
 	}
-	for _, e := range entries {
-		if r.Image.File.MatchString(e.Name()) {
-			if info, err := e.Info(); err == nil {
-				return e.Name(), info, true
+	for _, f := range entries {
+		if e.src.File.MatchString(f.Name()) {
+			if info, err := f.Info(); err == nil {
+				return f.Name(), info, true
 			}
 		}
 	}
@@ -197,9 +244,9 @@ func checkSignature(keys openpgp.EntityList, signed io.Reader, signature []byte,
 	return err
 }
 
-// sums reads a list of checksums: each line a checksum and a name, the name
-// marked binary with an asterisk or not.
-func sums(text []byte) map[string]string {
+// listed reads a list of checksums: each line a checksum and a name, the
+// name marked binary with an asterisk or not.
+func listed(text []byte) map[string]string {
 	list := map[string]string{}
 	lines := bufio.NewScanner(bytes.NewReader(text))
 	for lines.Scan() {
@@ -211,9 +258,54 @@ func sums(text []byte) map[string]string {
 	return list
 }
 
-// hashFor returns the hash a list of checksums names.
-func hashFor(name string) func() hash.Hash {
-	if strings.Contains(name, "512") {
+// index reads Proxmox's index of appliance templates: stanzas of fields,
+// each template's with its place, under the index's folder, and its SHA-512
+// checksum. It returns the checksums, and the places, by file name.
+func index(text []byte) (checksums, places map[string]string) {
+	checksums, places = map[string]string{}, map[string]string{}
+	var location, sum string
+	flush := func() {
+		if location != "" && sum != "" {
+			name := path.Base(location)
+			checksums[name], places[name] = strings.ToLower(sum), location
+		}
+		location, sum = "", ""
+	}
+	lines := bufio.NewScanner(bytes.NewReader(text))
+	for lines.Scan() {
+		line := lines.Text()
+		if strings.TrimSpace(line) == "" {
+			flush()
+			continue
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "location":
+			location = strings.TrimSpace(value)
+		case "sha512sum":
+			sum = strings.TrimSpace(value)
+		}
+	}
+	flush()
+	return checksums, places
+}
+
+// Algorithm returns the hash a source's checksums use, as Proxmox VE names
+// it: sha512 or sha256, as the list's name says; Proxmox's index gives
+// SHA-512.
+func (src Source) Algorithm() string {
+	if src.Index || strings.Contains(src.Sums, "512") {
+		return "sha512"
+	}
+	return "sha256"
+}
+
+// hashFor returns the hash a source's checksums use.
+func hashFor(src Source) func() hash.Hash {
+	if src.Algorithm() == "sha512" {
 		return sha512.New
 	}
 	return sha256.New
@@ -221,58 +313,77 @@ func hashFor(name string) func() hash.Hash {
 
 var href = regexp.MustCompile(`href="(?:\./)?([^"/?]+)"`)
 
-// newest returns the newest image name among names that r's image matches.
-func newest(r Release, names []string) string {
+// newest returns the newest image name among names that src's image
+// matches.
+func newest(src Source, names []string) string {
 	best := ""
 	for _, name := range names {
-		if r.Image.File.MatchString(name) && (best == "" || newer(r.Image.File, name, best)) {
+		if src.File.MatchString(name) && (best == "" || newer(src.File, name, best)) {
 			best = name
 		}
 	}
 	return best
 }
 
-// latest is the newest image of a release as its publisher offers it, with
-// what checks it: the signed checksums and their signature, or the image's
-// own signature.
+// latest is the newest of an image as its publisher offers it, with what
+// checks it: the checksums and their signature, or the image's own
+// signature.
 type latest struct {
 	name      string
+	place     string // Where it is, under its source's folder.
 	checksum  string // Hex; empty when the signature covers the image.
 	sums      []byte
-	signature []byte
+	signature []byte // Empty for checksums the publisher does not sign.
 }
 
-// find asks the publisher for r's newest image, and checks the signature on
-// its checksums where it signs them.
-func (s *Store) find(ctx context.Context, c *http.Client, r Release) (latest, error) {
-	keys, err := s.keys(r.Image.Key)
-	if err != nil {
-		return latest{}, err
+// checksums reads a source's list of checksums, by file name, with each
+// file's place under the source's folder.
+func checksums(src Source, list []byte) (sums, places map[string]string) {
+	if src.Index {
+		return index(list)
 	}
-	if r.Image.Sums != "" {
-		list, err := get(ctx, c, r.Image.Directory+r.Image.Sums)
+	sums = listed(list)
+	places = make(map[string]string, len(sums))
+	for name := range sums {
+		places[name] = name
+	}
+	return sums, places
+}
+
+// find asks the publisher for e's newest image, and checks the signature on
+// its checksums where it signs them.
+func (s *Store) find(ctx context.Context, c *http.Client, e entry) (latest, error) {
+	src := e.src
+	if src.Sums != "" {
+		list, err := get(ctx, c, src.Directory+src.Sums)
 		if err != nil {
 			return latest{}, err
 		}
-		signature, err := get(ctx, c, r.Image.Directory+r.Image.Signature)
-		if err != nil {
-			return latest{}, err
+		var signature []byte
+		if src.Signature != "" {
+			keys, err := s.keys(src.Key)
+			if err != nil {
+				return latest{}, err
+			}
+			if signature, err = get(ctx, c, src.Directory+src.Signature); err != nil {
+				return latest{}, err
+			}
+			if err := checkSignature(keys, bytes.NewReader(list), signature, s.now()); err != nil {
+				return latest{}, s.refuse(e, fmt.Sprintf("the signature on %s does not match its publisher's key: %v", src.Sums, err))
+			}
 		}
-		if err := checkSignature(keys, bytes.NewReader(list), signature, s.now()); err != nil {
-			return latest{}, s.refuse(r, fmt.Sprintf("the signature on %s does not match %s's key: %v", r.Image.Sums, r.Name, err))
-		}
-		checksums := sums(list)
-		names := make([]string, 0, len(checksums))
-		for name := range checksums {
+		sums, places := checksums(src, list)
+		names := make([]string, 0, len(sums))
+		for name := range sums {
 			names = append(names, name)
 		}
-		name := newest(r, names)
+		name := newest(src, names)
 		if name == "" {
-			return latest{}, fmt.Errorf("%s lists no image of %s", r.Image.Directory+r.Image.Sums, r.Name)
+			return latest{}, fmt.Errorf("%s lists no file of %s", src.Directory+src.Sums, e.label())
 		}
-		return latest{name: name, checksum: checksums[name], sums: list, signature: signature}, nil
+		return latest{name: name, place: places[name], checksum: sums[name], sums: list, signature: signature}, nil
 	}
-	listing, err := get(ctx, c, r.Image.Directory)
+	listing, err := get(ctx, c, src.Directory)
 	if err != nil {
 		return latest{}, err
 	}
@@ -280,15 +391,15 @@ func (s *Store) find(ctx context.Context, c *http.Client, r Release) (latest, er
 	for _, m := range href.FindAllStringSubmatch(string(listing), -1) {
 		names = append(names, m[1])
 	}
-	name := newest(r, names)
+	name := newest(src, names)
 	if name == "" {
-		return latest{}, fmt.Errorf("%s offers no image of %s", r.Image.Directory, r.Name)
+		return latest{}, fmt.Errorf("%s offers no file of %s", src.Directory, e.label())
 	}
-	signature, err := get(ctx, c, r.Image.Directory+fmt.Sprintf(r.Image.Signature, name))
+	signature, err := get(ctx, c, src.Directory+fmt.Sprintf(src.Signature, name))
 	if err != nil {
 		return latest{}, err
 	}
-	return latest{name: name, signature: signature}, nil
+	return latest{name: name, place: name, signature: signature}, nil
 }
 
 // open opens a file of the store's, by its path within the store's folder,
@@ -314,97 +425,122 @@ func (s *Store) readFile(path string) ([]byte, error) {
 }
 
 // check checks an image file, by its path within the store's folder,
-// against what its publisher signed.
-func (s *Store) check(r Release, path string, l latest) error {
-	keys, err := s.keys(r.Image.Key)
-	if err != nil {
-		return err
-	}
-	f, err := s.open(path)
+// against what its publisher signed, or against the checksum its publisher
+// lists without signing it.
+func (s *Store) check(e entry, file string, l latest) error {
+	f, err := s.open(file)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
 	if l.checksum == "" {
+		keys, err := s.keys(e.src.Key)
+		if err != nil {
+			return err
+		}
 		if err := checkSignature(keys, f, l.signature, s.now()); err != nil {
-			return fmt.Errorf("its signature does not match %s's key: %w", r.Name, err)
+			return fmt.Errorf("its signature does not match its publisher's key: %w", err)
 		}
 		return nil
 	}
-	if err := checkSignature(keys, bytes.NewReader(l.sums), l.signature, s.now()); err != nil {
-		return fmt.Errorf("the signature on %s does not match %s's key: %w", r.Image.Sums, r.Name, err)
+	if e.src.Signature != "" {
+		keys, err := s.keys(e.src.Key)
+		if err != nil {
+			return err
+		}
+		if err := checkSignature(keys, bytes.NewReader(l.sums), l.signature, s.now()); err != nil {
+			return fmt.Errorf("the signature on %s does not match its publisher's key: %w", e.src.Sums, err)
+		}
 	}
-	h := hashFor(r.Image.Sums)()
+	h := hashFor(e.src)()
 	if _, err := io.Copy(h, f); err != nil {
 		return err
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != l.checksum {
-		return fmt.Errorf("its checksum is %s, and %s signs %s", got, r.Image.Sums, l.checksum)
+		return fmt.Errorf("its checksum is %s, and %s lists %s", got, e.src.Sums, l.checksum)
 	}
 	return nil
 }
 
-// kept returns what the image of r was checked against when downloaded.
-func (s *Store) kept(r Release, name string) (latest, error) {
+// kept returns what the image of e was checked against when downloaded.
+func (s *Store) kept(e entry, name string) (latest, error) {
 	l := latest{name: name}
 	var err error
-	if r.Image.Sums == "" {
-		l.signature, err = s.readFile(filepath.Join(r.ID, fmt.Sprintf(r.Image.Signature, name)))
+	if e.src.Sums == "" {
+		l.signature, err = s.readFile(filepath.Join(e.id, fmt.Sprintf(e.src.Signature, name)))
 		return l, err
 	}
-	if l.sums, err = s.readFile(filepath.Join(r.ID, r.Image.Sums)); err != nil {
+	if l.sums, err = s.readFile(filepath.Join(e.id, e.src.Sums)); err != nil {
 		return l, err
 	}
-	if l.signature, err = s.readFile(filepath.Join(r.ID, r.Image.Signature)); err != nil {
-		return l, err
+	if e.src.Signature != "" {
+		if l.signature, err = s.readFile(filepath.Join(e.id, e.src.Signature)); err != nil {
+			return l, err
+		}
 	}
-	l.checksum = sums(l.sums)[name]
+	sums, places := checksums(e.src, l.sums)
+	l.checksum, l.place = sums[name], places[name]
+	if l.checksum == "" {
+		return l, fmt.Errorf("%s, kept beside it, lists no %s", e.src.Sums, name)
+	}
 	return l, nil
 }
 
-// refuse records that r's image was refused, flags it, and returns why.
-func (s *Store) refuse(r Release, reason string) error {
+// refuse records that e's image was refused, flags it, and returns why.
+func (s *Store) refuse(e entry, reason string) error {
 	s.mu.Lock()
-	s.refused[r.ID] = reason
+	s.refused[e.id] = reason
 	s.mu.Unlock()
+	nothing := "Nothing is installed from it."
+	if e.kind != Installer {
+		nothing = "No guest is created from it."
+	}
 	if s.flags != nil {
-		_ = s.flags.Raise(context.Background(), refusalFlag(r.ID), flags.ActNow, fmt.Sprintf(
-			"Lanvoy refused the image of %s: %s. Nothing is installed from it.", r.Name, reason))
+		_ = s.flags.Raise(context.Background(), refusalFlag(e.id), flags.ActNow, fmt.Sprintf(
+			"Lanvoy refused %s: %s. %s", e.label(), reason, nothing))
 	}
 	s.notify()
-	return errors.New("Lanvoy refused the image of " + r.Name + ": " + reason)
+	return errors.New("Lanvoy refused " + e.label() + ": " + reason)
 }
 
-// clear forgets that r's image was refused.
-func (s *Store) clear(r Release) {
+// clear forgets that e's image was refused.
+func (s *Store) clear(e entry) {
 	s.mu.Lock()
-	delete(s.refused, r.ID)
+	delete(s.refused, e.id)
 	s.mu.Unlock()
 	if s.flags != nil {
-		_ = s.flags.Clear(context.Background(), refusalFlag(r.ID))
+		_ = s.flags.Clear(context.Background(), refusalFlag(e.id))
 	}
 }
 
-// Download downloads the newest image of the release named id and checks
-// it, unless the Lanvoy machine holds it already; one download runs at a
-// time.
-func (s *Store) Download(ctx context.Context, id string) error {
-	r, ok := Find(s.releases, id)
+// offered returns the image named id, while its release is offered.
+func (s *Store) offered(id string) (entry, error) {
+	e, ok := s.entry(id)
 	if !ok {
-		return fmt.Errorf("the catalog has no release %q", id)
+		return entry{}, fmt.Errorf("the catalog has no image %q", id)
 	}
-	if !r.Offered(s.now()) {
-		return fmt.Errorf("%s left the catalog when its support ended on %s", r.Name, r.Until.Format(time.DateOnly))
+	if !e.release.Offered(s.now()) {
+		return entry{}, fmt.Errorf("%s left the catalog when its support ended on %s", e.release.Name, e.release.Until.Format(time.DateOnly))
+	}
+	return e, nil
+}
+
+// Download downloads the newest of the image named id and checks it,
+// unless the Lanvoy machine holds it already; one download runs at a time.
+func (s *Store) Download(ctx context.Context, id string) error {
+	e, err := s.offered(id)
+	if err != nil {
+		return err
 	}
 	s.download.Lock()
 	defer s.download.Unlock()
 	s.mu.Lock()
-	s.busy[r.ID] = true
+	s.busy[e.id] = true
 	s.mu.Unlock()
 	s.notify()
 	defer func() {
 		s.mu.Lock()
-		delete(s.busy, r.ID)
+		delete(s.busy, e.id)
 		s.mu.Unlock()
 		s.notify()
 	}()
@@ -412,14 +548,16 @@ func (s *Store) Download(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	l, err := s.find(ctx, c, r)
+	l, err := s.find(ctx, c, e)
 	if err != nil {
 		return err
 	}
-	folder := filepath.Join(s.dir, r.ID)
-	if name, _, ok := s.held(r); ok && name == l.name {
-		if kept, err := s.kept(r, name); err == nil && s.check(r, filepath.Join(r.ID, name), kept) == nil {
-			s.clear(r)
+	folder := filepath.Join(s.dir, e.id)
+	// A cloud image keeps its name from one build to the next, so the
+	// checksum tells a new one.
+	if name, _, ok := s.held(e); ok && name == l.name {
+		if kept, err := s.kept(e, name); err == nil && kept.checksum == l.checksum && s.check(e, filepath.Join(e.id, name), kept) == nil {
+			s.clear(e)
 			return nil
 		}
 	}
@@ -428,44 +566,51 @@ func (s *Store) Download(ctx context.Context, id string) error {
 	}
 	part := filepath.Join(folder, "."+l.name+".part")
 	defer func() { _ = os.Remove(part) }()
-	if err := s.fetch(ctx, c, r.Image.Directory+l.name, filepath.Join(r.ID, "."+l.name+".part")); err != nil {
+	if err := s.fetch(ctx, c, e.src.Directory+l.place, filepath.Join(e.id, "."+l.name+".part")); err != nil {
 		return err
 	}
-	if err := s.check(r, filepath.Join(r.ID, "."+l.name+".part"), l); err != nil {
-		return s.refuse(r, err.Error())
+	if err := s.check(e, filepath.Join(e.id, "."+l.name+".part"), l); err != nil {
+		return s.refuse(e, err.Error())
 	}
 	// What checked it stays beside it, so each use checks it again.
 	write := func(name string, data []byte) error {
 		return os.WriteFile(filepath.Join(folder, name), data, 0o600)
 	}
-	if r.Image.Sums != "" {
-		if err := write(r.Image.Sums, l.sums); err != nil {
+	keep := map[string]bool{l.name: true}
+	if e.src.Sums == "" {
+		keep[fmt.Sprintf(e.src.Signature, l.name)] = true
+		if err := write(fmt.Sprintf(e.src.Signature, l.name), l.signature); err != nil {
 			return err
 		}
-		if err := write(r.Image.Signature, l.signature); err != nil {
+	} else {
+		keep[e.src.Sums] = true
+		if err := write(e.src.Sums, l.sums); err != nil {
 			return err
 		}
-	} else if err := write(fmt.Sprintf(r.Image.Signature, l.name), l.signature); err != nil {
-		return err
+		if e.src.Signature != "" {
+			keep[e.src.Signature] = true
+			if err := write(e.src.Signature, l.signature); err != nil {
+				return err
+			}
+		}
 	}
 	if err := os.Rename(part, filepath.Join(folder, l.name)); err != nil {
 		return err
 	}
 	// The older point release goes, with what checked it.
-	keep := map[string]bool{l.name: true, r.Image.Sums: true, r.Image.Signature: true, fmt.Sprintf(r.Image.Signature, l.name): true}
-	entries, _ := os.ReadDir(folder)
-	for _, e := range entries {
-		if !keep[e.Name()] {
-			_ = os.Remove(filepath.Join(folder, e.Name()))
+	files, _ := os.ReadDir(folder)
+	for _, f := range files {
+		if !keep[f.Name()] {
+			_ = os.Remove(filepath.Join(folder, f.Name()))
 		}
 	}
-	s.clear(r)
+	s.clear(e)
 	return nil
 }
 
-// fetch downloads a publisher's image into path, within the store's folder,
+// fetch downloads a publisher's image into file, within the store's folder,
 // refusing it when the disk lacks room.
-func (s *Store) fetch(ctx context.Context, c *http.Client, address, path string) error {
+func (s *Store) fetch(ctx context.Context, c *http.Client, address, file string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return err
@@ -480,14 +625,14 @@ func (s *Store) fetch(ctx context.Context, c *http.Client, address, path string)
 	}
 	if free, ok := s.free(s.dir); ok && resp.ContentLength > 0 && resp.ContentLength+spare > free {
 		return fmt.Errorf("the image %s needs %s, and the Lanvoy machine has %s free beside the %s it keeps spare",
-			filepath.Base(address), size(resp.ContentLength), size(max(free-spare, 0)), size(spare))
+			path.Base(address), size(resp.ContentLength), size(max(free-spare, 0)), size(spare))
 	}
 	root, err := os.OpenRoot(s.dir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	f, err := root.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	f, err := root.OpenFile(file, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -515,45 +660,64 @@ func size(n int64) string {
 	return fmt.Sprintf("%d MiB", n>>20)
 }
 
-// Path returns the image of the release named id, checked again against
-// what its publisher signed, downloading it first if the Lanvoy machine
-// does not hold it. An image that fails its check is refused and removed.
-func (s *Store) Path(ctx context.Context, id string) (string, error) {
-	r, ok := Find(s.releases, id)
-	if !ok {
-		return "", fmt.Errorf("the catalog has no release %q", id)
-	}
-	name, _, ok := s.held(r)
-	if !ok {
-		if err := s.Download(ctx, id); err != nil {
-			return "", err
-		}
-		if name, _, ok = s.held(r); !ok {
-			return "", fmt.Errorf("the image of %s did not stay on the Lanvoy machine", r.Name)
-		}
-	}
-	path := filepath.Join(s.dir, r.ID, name)
-	l, err := s.kept(r, name)
-	if err == nil {
-		err = s.check(r, filepath.Join(r.ID, name), l)
-	}
-	if err != nil {
-		_ = os.RemoveAll(filepath.Join(s.dir, r.ID))
-		return "", s.refuse(r, err.Error())
-	}
-	return path, nil
+// Ready is an image as a use takes it: its file, checked again, and the
+// checksum its publisher lists for it, with that checksum's hash as Proxmox
+// VE names it; both empty for an image whose signature covers it.
+type Ready struct {
+	Path      string
+	Name      string
+	Algorithm string
+	Checksum  string
 }
 
-// Size returns the size of the image kept of a release, unchecked, as a
-// preview tells it; it fails while none is kept.
-func (s *Store) Size(_ context.Context, id string) (int64, error) {
-	r, ok := Find(s.releases, id)
+// Path returns the image named id, checked again against what its
+// publisher signed, downloading it first if the Lanvoy machine does not
+// hold it. An image that fails its check is refused and removed.
+func (s *Store) Path(ctx context.Context, id string) (string, error) {
+	c, err := s.Ready(ctx, id)
+	return c.Path, err
+}
+
+// Ready returns the image named id as Path does, with its checksum.
+func (s *Store) Ready(ctx context.Context, id string) (Ready, error) {
+	e, ok := s.entry(id)
 	if !ok {
-		return 0, fmt.Errorf("the catalog has no release %q", id)
+		return Ready{}, fmt.Errorf("the catalog has no image %q", id)
 	}
-	_, info, ok := s.held(r)
+	name, _, ok := s.held(e)
 	if !ok {
-		return 0, fmt.Errorf("no image of %s is kept yet", r.Name)
+		if err := s.Download(ctx, id); err != nil {
+			return Ready{}, err
+		}
+		if name, _, ok = s.held(e); !ok {
+			return Ready{}, fmt.Errorf("%s did not stay on the Lanvoy machine", e.label())
+		}
+	}
+	l, err := s.kept(e, name)
+	if err == nil {
+		err = s.check(e, filepath.Join(e.id, name), l)
+	}
+	if err != nil {
+		_ = os.RemoveAll(filepath.Join(s.dir, e.id))
+		return Ready{}, s.refuse(e, err.Error())
+	}
+	c := Ready{Path: filepath.Join(s.dir, e.id, name), Name: name}
+	if l.checksum != "" {
+		c.Algorithm, c.Checksum = e.src.Algorithm(), l.checksum
+	}
+	return c, nil
+}
+
+// Size returns the size of the image kept under id, unchecked, as a preview
+// tells it; it fails while none is kept.
+func (s *Store) Size(_ context.Context, id string) (int64, error) {
+	e, ok := s.entry(id)
+	if !ok {
+		return 0, fmt.Errorf("the catalog has no image %q", id)
+	}
+	_, info, ok := s.held(e)
+	if !ok {
+		return 0, fmt.Errorf("no copy of %s is kept yet", e.label())
 	}
 	return info.Size(), nil
 }
@@ -561,7 +725,7 @@ func (s *Store) Size(_ context.Context, id string) (int64, error) {
 // Prune removes the images of releases the catalog no longer offers, and
 // downloads that stopped half way.
 func (s *Store) Prune() error {
-	entries, err := os.ReadDir(s.dir)
+	folders, err := os.ReadDir(s.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -569,16 +733,16 @@ func (s *Store) Prune() error {
 		return err
 	}
 	removed := false
-	for _, e := range entries {
-		r, ok := Find(s.releases, e.Name())
-		if !ok || !r.Offered(s.now()) {
-			if err := os.RemoveAll(filepath.Join(s.dir, e.Name())); err != nil {
+	for _, f := range folders {
+		e, ok := s.entry(f.Name())
+		if !ok || !e.release.Offered(s.now()) {
+			if err := os.RemoveAll(filepath.Join(s.dir, f.Name())); err != nil {
 				return err
 			}
 			removed = true
 			continue
 		}
-		parts, _ := filepath.Glob(filepath.Join(s.dir, e.Name(), ".*.part"))
+		parts, _ := filepath.Glob(filepath.Join(s.dir, f.Name(), ".*.part"))
 		for _, p := range parts {
 			_ = os.Remove(p)
 		}

@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/install"
+	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
@@ -52,7 +55,7 @@ func labMemberBlank(t *testing.T, name, definition string) {
 // interfaces connected and each member inspected, the plan's lab subnet and
 // the data subnet for the cluster's traffic, the catalog's images, the boot
 // image and the company's emergency key.
-func labClusterFixture(t *testing.T) (*Service, *changes.Engine, int64, []Machine, *fakeAddresses) {
+func labClusterFixture(t *testing.T) (*Service, *changes.Engine, int64, []Machine, *fakeAddresses, *recordtest.DB) {
 	t.Helper()
 	image := os.Getenv("LANVOY_BOOT_IMAGE")
 	if image == "" {
@@ -134,7 +137,7 @@ func labClusterFixture(t *testing.T) (*Service, *changes.Engine, int64, []Machin
 		}
 		members = append(members, machine)
 	}
-	return svc, engine, grace, members, plan
+	return svc, engine, grace, members, plan, db
 }
 
 // labDataCard is the card a member's inspection found besides the one it
@@ -155,11 +158,25 @@ func labDataCard(t *testing.T, svc *Service, m Machine) string {
 }
 
 // TestLabTheMembersFormACluster forms a cluster of the lab's three blank
-// members over Redfish, its traffic on the data network, refuses to remove
-// a member that holds a guest, removes an empty one, which leaves two, then
-// adds it back.
+// members over Redfish, its traffic on the data network; creates and runs
+// guests on it; then refuses to remove a member that holds a guest, removes
+// an empty one, which leaves two, and adds it back. Each part is a subtest,
+// and a part that fails skips the rest.
 func TestLabTheMembersFormACluster(t *testing.T) {
-	svc, engine, grace, members, _ := labClusterFixture(t)
+	svc, engine, grace, members, plan, db := labClusterFixture(t)
+	var c Cluster
+	if !t.Run("form", func(t *testing.T) { c = labFormCluster(t, svc, engine, grace, members) }) {
+		return
+	}
+	if !t.Run("guests", func(t *testing.T) { labGuests(t, svc, engine, grace, db, plan, c) }) {
+		return
+	}
+	t.Run("members", func(t *testing.T) { labChangeMembers(t, svc, engine, grace, members, c) })
+}
+
+// labFormCluster forms the cluster lab of the three members, and checks
+// each takes its ID, with its traffic on the data network.
+func labFormCluster(t *testing.T, svc *Service, engine *changes.Engine, grace int64, members []Machine) Cluster {
 	ctx := t.Context()
 	var choices []MemberChoice
 	for i, m := range members {
@@ -198,21 +215,230 @@ func TestLabTheMembersFormACluster(t *testing.T) {
 			t.Errorf("%s's cluster: %+v", labMembers[i].name, built.Cluster)
 		}
 	}
+	return c
+}
 
-	// A guest on lab-m3, made by hand, keeps it in the cluster.
-	third, err := svc.Machine(ctx, members[2].ID)
+// labLostSubnet is a plan subnet in a VLAN the lab's network does not
+// carry: a guest there boots, and Lanvoy never reaches it.
+const labLostSubnet = 5
+
+// labGuests creates a Debian virtual machine and a Debian container, each on
+// the member Lanvoy suggests, which Lanvoy and Ada, whose scope covers the
+// cluster, sign in to; switches their power; grows the virtual machine's
+// memory and disk; refuses to remove the member holding a guest; deletes
+// both; and fails a virtual machine whose first boot Lanvoy never sees end.
+func labGuests(t *testing.T, svc *Service, engine *changes.Engine, grace int64, db *recordtest.DB, plan *fakeAddresses, c Cluster) {
+	ctx := t.Context()
+	adaKey, adaPrivate := newSSHKey(t)
+	var ada int64
+	if err := db.Superuser.QueryRow(ctx, "INSERT INTO accounts.people (name) VALUES ('Ada Example') RETURNING id").Scan(&ada); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []struct {
+		sql  string
+		args []any
+	}{
+		{"INSERT INTO accounts.accounts (person_id, username, role, created_at) VALUES ($1, 'ada', 'engineer', now())", []any{ada}},
+		{"INSERT INTO accounts.scopes (person_id, cluster_id, level, given_at) VALUES ($1, $2, 'whole', now())", []any{ada, c.ID}},
+		{"INSERT INTO accounts.ssh_keys (person_id, fingerprint, line, added_at) VALUES ($1, $2, $3, now())",
+			[]any{ada, ssh.FingerprintSHA256(adaKey.PublicKey()), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(adaKey.PublicKey())))}},
+	} {
+		if _, err := db.Superuser.Exec(ctx, statement.sql, statement.args...); err != nil {
+			t.Fatalf("give Ada the cluster: %v", err)
+		}
+	}
+	// The storage for guests' disks: the one Proxmox VE's installer made
+	// beside local.
+	storage := "local"
+	for _, st := range c.Status.Storage {
+		if st.Name != "local" && slices.Contains(st.Content, "images") {
+			storage = st.Name
+		}
+	}
+	t.Logf("guests' disks go on %s", storage)
+
+	create := func(kind, name string, memory, disk int64, subnet int64) (CreateGuestParameters, changes.Report) {
+		t.Helper()
+		_, suggested, reason, err := svc.Room(ctx, c.ID, GuestNeeds{Kind: kind, Memory: memory, Disk: disk, Storage: storage, Bridge: "vmbr0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s: Lanvoy suggests %s, with the %s", name, suggested, reason)
+		p, err := svc.CreateGuestParametersFor(ctx, grace, c.ID, GuestChoice{Kind: kind, Release: "debian-13", Name: name, CPUs: 1,
+			Memory: memory, Disk: disk, Storage: storage, Bridge: "vmbr0", Subnet: subnet})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Member != suggested || !strings.HasPrefix(p.Reason, "which Lanvoy suggests, with the most free memory") {
+			t.Errorf("%s goes on %s, %s", name, p.Member, p.Reason)
+		}
+		_, report := labStep(t, svc, engine, grace, CreateGuestKind, p)
+		return p, report
+	}
+	signIn := func(m Machine) {
+		t.Helper()
+		if out, err := svc.runAsLanvoy(ctx, m, "sudo -n sh -c 'hostname; ip -4 -o addr show scope global'", nil); err != nil {
+			t.Errorf("Lanvoy's own account on %s: %v", m.HostName, err)
+		} else {
+			t.Logf("%s: %s", m.HostName, out)
+		}
+		var hostKey string
+		if err := db.Superuser.QueryRow(ctx, "SELECT host_key FROM live.machine_access WHERE machine_id = $1", m.ID).Scan(&hostKey); err != nil {
+			t.Fatal(err)
+		}
+		key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(hostKey))
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := (sshconn.Client{}).Dial(ctx, m.Address, "ada", sshconn.Auth{PrivateKey: adaPrivate}, key)
+		if err != nil {
+			t.Errorf("Ada signs in to %s: %v", m.HostName, err)
+			return
+		}
+		defer func() { _ = session.Close() }()
+		if out, err := session.Run(ctx, "id -un", nil); err != nil || strings.TrimSpace(string(out)) != "ada" {
+			t.Errorf("Ada on %s: %q %v", m.HostName, out, err)
+		}
+	}
+
+	vm, report := create(proxmox.VirtualMachine, "lab-vm", 512<<20, 4<<30, 2)
+	if report.State != changes.Succeeded {
+		t.Fatalf("creating lab-vm: %+v", report.Steps)
+	}
+	ct, report := create(proxmox.Container, "lab-ct", 256<<20, 2<<30, 2)
+	if report.State != changes.Succeeded {
+		t.Fatalf("creating lab-ct: %+v", report.Steps)
+	}
+	guests := map[string]Machine{}
+	for _, name := range []string{"lab-vm", "lab-ct"} {
+		id, err := svc.guestNamed(ctx, c.ID, name)
+		if err != nil || id == 0 {
+			t.Fatalf("%s is not recorded: %v", name, err)
+		}
+		m, err := svc.Machine(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.State != Built || m.Cluster == nil || m.Cluster.Guest == nil {
+			t.Errorf("%s is recorded as %+v", name, m)
+		}
+		signIn(m)
+		guests[name] = m
+	}
+	if guests["lab-vm"].Cluster.Guest.Node != vm.Member || guests["lab-ct"].Cluster.Guest.Node != ct.Member {
+		t.Errorf("the guests run on %s and %s, not %s and %s", guests["lab-vm"].Cluster.Guest.Node, guests["lab-ct"].Cluster.Guest.Node, vm.Member, ct.Member)
+	}
+
+	// Each is shut down, started, restarted and stopped by force, then
+	// started again.
+	for _, name := range []string{"lab-vm", "lab-ct"} {
+		m := guests[name]
+		for _, step := range []struct {
+			kind   string
+			params any
+		}{
+			{ShutDownKind, PowerParameters{Machines: []int64{m.ID}}},
+			{PowerOnKind, PowerParameters{Machines: []int64{m.ID}}},
+			{RestartKind, RestartParameters{Machines: []int64{m.ID}}},
+			{ForceOffKind, PowerParameters{Machines: []int64{m.ID}}},
+			{PowerOnKind, PowerParameters{Machines: []int64{m.ID}}},
+		} {
+			if _, report := labStep(t, svc, engine, grace, step.kind, step.params); report.State != changes.Succeeded {
+				t.Fatalf("%s on %s: %+v", step.kind, name, report.Steps)
+			}
+		}
+	}
+
+	// The virtual machine's memory grows with a restart; its disk, while it
+	// runs.
+	if err := svc.observeCluster(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	vmMachine := guests["lab-vm"]
+	grow, err := svc.ChangeGuestParametersFor(ctx, vmMachine.ID, 1, 1<<30, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.runAsLanvoy(ctx, third, "sudo -n sh -c 'export LC_ALL=C.UTF-8; qm create 9200 --name held --memory 64 >/dev/null'", nil); err != nil {
-		t.Fatalf("make a guest on lab-m3: %v", err)
+	p, report := labStep(t, svc, engine, grace, ChangeGuestKind, grow)
+	if report.State != changes.Succeeded || len(p.Steps) != 2 || !strings.HasPrefix(p.Steps[1].Name, "Restart the virtual machine lab-vm") {
+		t.Errorf("growing lab-vm's memory: %+v", report.Steps)
 	}
-	_, err = engine.Preview(ctx, grace, RemoveMemberKind, RemoveMemberParameters{Cluster: c.ID, Machine: third.ID})
-	if err == nil || !strings.Contains(err.Error(), "lab-m3 holds ") || !strings.Contains(err.Error(), " 9200; move or delete them") {
-		t.Errorf("removing lab-m3 with a guest: %v", err)
+	if err := svc.observeCluster(ctx, c.ID); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := svc.runAsLanvoy(ctx, third, "sudo -n sh -c 'export LC_ALL=C.UTF-8; qm destroy 9200 >/dev/null'", nil); err != nil {
-		t.Fatalf("delete the guest: %v", err)
+	grow, err = svc.ChangeGuestParametersFor(ctx, vmMachine.ID, 1, 1<<30, 6<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, report = labStep(t, svc, engine, grace, ChangeGuestKind, grow)
+	if report.State != changes.Succeeded || len(p.Steps) != 1 {
+		t.Errorf("growing lab-vm's disk: %+v", report.Steps)
+	}
+	out, err := svc.runAsLanvoy(ctx, vmMachine, "awk '/MemTotal/ {print $2}' /proc/meminfo; lsblk -bdno SIZE /dev/sda", nil)
+	t.Logf("lab-vm's memory and disk: %s", out)
+	if fields := strings.Fields(string(out)); err != nil || len(fields) != 2 || fields[1] != strconv.FormatInt(6<<30, 10) {
+		t.Errorf("lab-vm's memory and disk: %q %v", out, err)
+	} else if kib, _ := strconv.ParseInt(fields[0], 10, 64); kib < 900<<10 {
+		t.Errorf("lab-vm has %d KiB of memory", kib)
+	}
+
+	// The member holding lab-vm cannot leave the cluster while it does.
+	if err := svc.observeCluster(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	host, err := svc.Machine(ctx, guests["lab-vm"].Cluster.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = engine.Preview(ctx, grace, RemoveMemberKind, RemoveMemberParameters{Cluster: c.ID, Machine: host.ID})
+	if err == nil || !strings.Contains(err.Error(), "holds ") || !strings.Contains(err.Error(), "lab-vm") {
+		t.Errorf("removing %s, which holds lab-vm: %v", host.HostName, err)
+	}
+
+	// Both are deleted with their disks.
+	for _, name := range []string{"lab-vm", "lab-ct"} {
+		m := guests[name]
+		if _, report := labStep(t, svc, engine, grace, DeleteGuestKind, DeleteGuestParameters{Machine: m.ID, RequestedBy: grace}); report.State != changes.Succeeded {
+			t.Fatalf("deleting %s: %+v", name, report.Steps)
+		}
+		if id, _ := svc.guestNamed(ctx, c.ID, name); id != 0 {
+			t.Errorf("%s is still a guest", name)
+		}
+	}
+
+	// A virtual machine Lanvoy never reaches fails its first boot, with its
+	// console's last output.
+	plan.subnets[labLostSubnet] = fakeSubnet{network: netip.MustParsePrefix("10.150.99.0/24"), vlan: 999, gateway: netip.MustParseAddr("10.150.99.1")}
+	plan.nextIn[labLostSubnet] = netip.MustParseAddr("10.150.99.10")
+	timeout := svc.guestTimeout
+	svc.guestTimeout = 3 * time.Minute
+	_, report = create(proxmox.VirtualMachine, "lab-lost", 512<<20, 4<<30, labLostSubnet)
+	svc.guestTimeout = timeout
+	if report.State != changes.Failed {
+		t.Fatalf("a virtual machine Lanvoy never reaches: %s", report.State)
+	}
+	failed := report.Steps[3].Reason
+	t.Logf("lab-lost: %s", failed)
+	if !strings.Contains(failed, "lab-lost did not answer at 10.150.99.10 within 3 minutes of its start") ||
+		!strings.Contains(failed, "The console's last output:\n") || !strings.Contains(failed, "lab-lost") {
+		t.Errorf("lab-lost's failure: %q", failed)
+	}
+	lost, err := svc.guestNamed(ctx, c.ID, "lab-lost")
+	if err != nil || lost == 0 {
+		t.Fatalf("lab-lost is not recorded: %v", err)
+	}
+	if _, report := labStep(t, svc, engine, grace, DeleteGuestKind, DeleteGuestParameters{Machine: lost, RequestedBy: grace}); report.State != changes.Succeeded {
+		t.Fatalf("deleting lab-lost: %+v", report.Steps)
+	}
+}
+
+// labChangeMembers removes lab-m3, which holds no guest, leaving two
+// members, then adds it back.
+func labChangeMembers(t *testing.T, svc *Service, engine *changes.Engine, grace int64, members []Machine, c Cluster) {
+	ctx := t.Context()
+	third, err := svc.Machine(ctx, members[2].ID)
+	if err != nil {
+		t.Fatal(err)
 	}
 	p, report := labStep(t, svc, engine, grace, RemoveMemberKind, RemoveMemberParameters{Cluster: c.ID, Machine: third.ID})
 	if !strings.HasSuffix(p.Steps[1].Name, twoMembers) || report.State != changes.Succeeded {

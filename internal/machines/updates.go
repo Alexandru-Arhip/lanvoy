@@ -13,6 +13,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 )
 
 // The updates of design/features/operating-systems.md: Lanvoy reads the
@@ -770,6 +771,14 @@ func (a *restartMachines) Access() bool { return false }
 func (a *restartMachines) Steps(ctx context.Context) ([]changes.Step, error) {
 	steps := make([]changes.Step, 0, len(a.p.Machines))
 	for _, id := range a.p.Machines {
+		// A guest restarts through its cluster.
+		if step, guest, err := a.s.guestPowerStep(ctx, id, proxmox.Reboot); guest {
+			if err != nil {
+				return nil, err
+			}
+			steps = append(steps, step)
+			continue
+		}
 		if m, err := a.s.Machine(ctx, id); err == nil && m.Management != nil && !throughOS(m) {
 			if m, err = a.s.switchable(ctx, id); err != nil {
 				return nil, err

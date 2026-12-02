@@ -18,7 +18,7 @@ export function Catalog() {
   const navigate = useNavigate();
   const catalog = $api.useQuery("get", "/catalog");
   const session = $api.useQuery("get", "/session");
-  const download = $api.useMutation("post", "/catalog/{release}/download");
+  const download = $api.useMutation("post", "/catalog/{image}/download");
   const proxy = $api.useMutation("post", "/catalog/proxy", {
     onSuccess: (p: { change: number }) =>
       navigate({ to: "/changes/$change", params: { change: p.change } }),
@@ -45,7 +45,11 @@ export function Catalog() {
         Lanvoy offers each version while its publisher supports it with security
         updates. It downloads each installation image from its publisher and
         checks it against the publisher&apos;s signature, the first time an
-        installation needs it or when asked here.
+        installation needs it or when asked here. Guests start from each
+        system&apos;s cloud image and from Proxmox&apos;s templates, checked the
+        same way, except Debian&apos;s cloud image: Debian signs no checksums
+        for it, so Lanvoy checks it against the ones Debian&apos;s server lists
+        over HTTPS.
       </p>
       <table>
         <thead>
@@ -57,32 +61,66 @@ export function Catalog() {
           </tr>
         </thead>
         <tbody>
-          {c.releases.map((r) => (
-            <tr key={r.id} data-testid={`release-${r.id}`}>
-              <td>{r.name}</td>
-              <td>
-                {r.until}
-                {!r.offered && ", no longer offered"}
-              </td>
-              <td>
-                {r.state}
-                {r.state === "checked" && `: ${r.file}, ${size(r.size)}`}
-                {r.state === "refused" && `: ${r.reason}`}
-              </td>
-              <td>
-                {r.offered && r.state !== "downloading" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      download.mutate({ params: { path: { release: r.id } } });
-                    }}
-                  >
-                    Download {r.name} now
-                  </button>
-                )}
-              </td>
-            </tr>
-          ))}
+          {c.releases.map((r) => {
+            const guests = [
+              { image: r.cloud, label: `${r.name} cloud image` },
+              { image: r.template, label: `${r.name} template` },
+            ];
+            return [
+              <tr key={r.id} data-testid={`release-${r.id}`}>
+                <td>{r.name}</td>
+                <td>
+                  {r.until}
+                  {!r.offered && ", no longer offered"}
+                </td>
+                <td>
+                  {r.state}
+                  {r.state === "checked" && `: ${r.file}, ${size(r.size)}`}
+                  {r.state === "refused" && `: ${r.reason}`}
+                </td>
+                <td>
+                  {r.offered && r.state !== "downloading" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        download.mutate({ params: { path: { image: r.id } } });
+                      }}
+                    >
+                      Download {r.name} now
+                    </button>
+                  )}
+                </td>
+              </tr>,
+              ...guests.map(({ image, label }) =>
+                image ? (
+                  <tr key={image.id} data-testid={`image-${image.id}`}>
+                    <td>{label}</td>
+                    <td />
+                    <td>
+                      {image.state}
+                      {image.state === "checked" &&
+                        `: ${image.file}, ${size(image.size)}`}
+                      {image.state === "refused" && `: ${image.reason}`}
+                    </td>
+                    <td>
+                      {r.offered && image.state !== "downloading" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            download.mutate({
+                              params: { path: { image: image.id } },
+                            });
+                          }}
+                        >
+                          Download the {label} now
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ) : null,
+              ),
+            ];
+          })}
         </tbody>
       </table>
       {download.isError && <p role="alert">{message(download.error)}</p>}

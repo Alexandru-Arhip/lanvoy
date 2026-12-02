@@ -119,14 +119,16 @@ type GuestResources struct {
 	Disk     int64
 }
 
-// Storage is one storage as one member sees it.
+// Storage is one storage as one member sees it, with the kinds of content
+// it holds, as Proxmox VE names them: images, rootdir, iso, vztmpl, import.
 type Storage struct {
-	Name   string
-	Node   string
-	Type   string
-	Shared bool
-	Size   int64
-	Used   int64
+	Name    string
+	Node    string
+	Type    string
+	Shared  bool
+	Size    int64
+	Used    int64
+	Content []string `json:",omitempty"`
 }
 
 // Resources reads what the cluster's members, guests and storage hold.
@@ -148,6 +150,7 @@ func (c *Client) Resources(ctx context.Context) (Resources, error) {
 		Storage    string  `json:"storage"`
 		PluginType string  `json:"plugintype"`
 		Shared     int     `json:"shared"`
+		Content    string  `json:"content"`
 	}
 	if err := c.get(ctx, "/cluster/resources", &entries); err != nil {
 		return Resources{}, err
@@ -166,9 +169,11 @@ func (c *Client) Resources(ctx context.Context) (Resources, error) {
 				CPUs: int(e.MaxCPU), Memory: e.MaxMem, Disk: e.MaxDisk,
 			})
 		case "storage":
-			r.Storage = append(r.Storage, Storage{
-				Name: e.Storage, Node: e.Node, Type: e.PluginType, Shared: e.Shared == 1, Size: e.MaxDisk, Used: e.Disk,
-			})
+			st := Storage{Name: e.Storage, Node: e.Node, Type: e.PluginType, Shared: e.Shared == 1, Size: e.MaxDisk, Used: e.Disk}
+			if e.Content != "" {
+				st.Content = strings.Split(e.Content, ",")
+			}
+			r.Storage = append(r.Storage, st)
 		}
 	}
 	slices.SortFunc(r.Members, func(a, b MemberResources) int { return strings.Compare(a.Name, b.Name) })
@@ -212,9 +217,19 @@ type Disk struct {
 
 // Config reads a guest's configuration.
 func (c *Client) Config(ctx context.Context, node, kind string, id int) (Config, error) {
+	values, err := c.RawConfig(ctx, node, kind, id)
+	if err != nil {
+		return Config{}, err
+	}
+	return parseConfig(kind, values), nil
+}
+
+// RawConfig reads a guest's configuration as Proxmox VE writes it: each
+// setting's value, as text.
+func (c *Client) RawConfig(ctx context.Context, node, kind string, id int) (map[string]string, error) {
 	var raw map[string]any
 	if err := c.get(ctx, guestPath(node, kind, id)+"/config", &raw); err != nil {
-		return Config{}, err
+		return nil, err
 	}
 	values := make(map[string]string, len(raw))
 	for k, v := range raw {
@@ -227,7 +242,7 @@ func (c *Client) Config(ctx context.Context, node, kind string, id int) (Config,
 			values[k] = fmt.Sprint(v)
 		}
 	}
-	return parseConfig(kind, values), nil
+	return values, nil
 }
 
 var (

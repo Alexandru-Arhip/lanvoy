@@ -87,7 +87,8 @@ func cluster(c machines.Cluster) Cluster {
 			}
 		}
 		for i, sto := range st.Storage {
-			status.Storage[i] = ClusterStorage{Name: sto.Name, Node: sto.Node, Type: sto.Type, Shared: sto.Shared, Size: sto.Size, Used: sto.Used}
+			status.Storage[i] = ClusterStorage{Name: sto.Name, Node: sto.Node, Type: sto.Type, Shared: sto.Shared, Size: sto.Size, Used: sto.Used,
+				Content: append([]string{}, sto.Content...)}
 		}
 		out.Status = &status
 	}

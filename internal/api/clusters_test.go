@@ -66,7 +66,7 @@ func TestClustersAndTheirGuestsShowThroughTheAPI(t *testing.T) {
 	if g.Cluster == nil || g.Cluster.Id != cluster || g.Cluster.Member != nil || value(g.Cluster.Host) != member || !g.Cluster.Majority {
 		t.Fatalf("the guest's cluster: %s", body)
 	}
-	if gg := g.Cluster.Guest; gg == nil || gg.Kind != Qemu || gg.Id != 100 || gg.State != "running" || value(gg.Cards[0].Vlan) != 20 ||
+	if gg := g.Cluster.Guest; gg == nil || gg.Kind != GuestKindQemu || gg.Id != 100 || gg.State != "running" || value(gg.Cards[0].Vlan) != 20 ||
 		!slices.Equal(gg.Interfaces[0].Addresses, []string{"192.168.150.50/24"}) || gg.Disks[0].Size != 3<<30 {
 		t.Errorf("the guest: %s", body)
 	}
@@ -129,5 +129,49 @@ func TestFormingAndChangingMembersArePreviewedThroughTheAPI(t *testing.T) {
 	}
 	if resp, _ := f.do(t, http.MethodPost, fmt.Sprintf("/clusters/%d/members/%d/remove", cluster+1, member), ""); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("removing from a cluster that is not: %d", resp.StatusCode)
+	}
+}
+
+func TestGuestsAreCreatedChangedAndDeletedThroughTheAPI(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	cluster, member, guest := f.addCluster(t)
+	create := `{"kind": "qemu", "release": "debian-13", "name": "app", "cpus": 1, "memory": 512, "disk": 4, "storage": "local", "bridge": "vmbr0", "subnet": 1}`
+	if resp, _ := f.do(t, http.MethodPost, fmt.Sprintf("/clusters/%d/guests", cluster+1), create); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("creating on a cluster that is not: %d", resp.StatusCode)
+	}
+	// The recorded cluster keeps no API token, which placing a guest needs.
+	resp, body := f.do(t, http.MethodPost, fmt.Sprintf("/clusters/%d/guests", cluster), create)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "keeps no API token for the cluster") {
+		t.Errorf("creating on a cluster Lanvoy cannot reach: %d %s", resp.StatusCode, body)
+	}
+	resp, body = f.do(t, http.MethodPost, fmt.Sprintf("/clusters/%d/guests", cluster), strings.Replace(create, `"name": "app"`, `"name": "App"`, 1))
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), `\"App\" is no host name`) {
+		t.Errorf("a guest's name that is no host name: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := f.do(t, http.MethodGet, fmt.Sprintf("/clusters/%d/room?kind=qemu&memory=512&disk=4&storage=local&bridge=vmbr0", cluster+1), ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("the room on a cluster that is not: %d", resp.StatusCode)
+	}
+
+	resp, body = f.do(t, http.MethodPost, fmt.Sprintf("/machines/%d/resources", guest), `{"cpus": 2, "memory": 1024, "disk": 2}`)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "disks only grow") {
+		t.Errorf("shrinking a disk: %d %s", resp.StatusCode, body)
+	}
+	resp, body = f.do(t, http.MethodPost, fmt.Sprintf("/machines/%d/resources", guest), `{"cpus": 2, "memory": 1024, "disk": 8}`)
+	if resp.StatusCode != http.StatusCreated || !strings.Contains(string(body), "Give db 2 processors and 1 GiB of memory, in place of 1 and 512 MiB") ||
+		!strings.Contains(string(body), "Grow db's disk scsi0 on local from 3 GiB to 8 GiB, without stopping it") ||
+		!strings.Contains(string(body), "so it takes its new processors and memory") {
+		t.Errorf("growing a guest: %d %s", resp.StatusCode, body)
+	}
+	resp, body = f.do(t, http.MethodPost, fmt.Sprintf("/machines/%d/resources", member), `{"cpus": 2, "memory": 1024}`)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "lab-pve is no guest of a cluster") {
+		t.Errorf("changing a member as a guest: %d %s", resp.StatusCode, body)
+	}
+	resp, body = f.do(t, http.MethodPost, fmt.Sprintf("/machines/%d/delete", guest), "")
+	if resp.StatusCode != http.StatusCreated || !strings.Contains(string(body), "Delete the virtual machine db, ID 100, from its cluster with its disks: scsi0, 3 GiB on local") {
+		t.Errorf("deleting a guest: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := f.do(t, http.MethodPost, fmt.Sprintf("/machines/%d/delete", member), ""); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("deleting a member as a guest: %d", resp.StatusCode)
 	}
 }

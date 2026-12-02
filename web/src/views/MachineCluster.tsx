@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 
 import type { Schemas } from "../api/client";
 import { addressesText, binary, guestKind, when } from "../format";
+import { GuestActions } from "./GuestForms";
 
 /** How a machine belongs to a cluster: as a member, or as a guest with what the cluster reads of it. */
 export function MachineCluster({ m }: { m: Schemas["Machine"] }) {
@@ -97,7 +98,9 @@ export function MachineCluster({ m }: { m: Schemas["Machine"] }) {
           </tr>
         </tbody>
       </table>
-      {!c.majority && (
+      {c.majority ? (
+        <GuestActions m={m} />
+      ) : (
         <p role="alert">
           The cluster has lost its majority, so it refuses every change.
         </p>
