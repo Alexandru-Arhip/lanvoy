@@ -3589,3 +3589,210 @@ describe("clusters", () => {
     );
   });
 });
+
+describe("forming clusters", () => {
+  const subnet = (id: number, network: string, purpose: string) => ({
+    id,
+    network,
+    gateway: "",
+    dnsServers: [],
+    domain: "lab",
+    purpose,
+    reserved: [],
+    assignments: [],
+    nextFree: "",
+    scanning: false,
+    unknown: [],
+  });
+  const plan = {
+    vlans: [],
+    suggestions: [],
+    subnets: [
+      subnet(1, "192.168.150.0/24", "the lab"),
+      subnet(2, "10.150.30.0/24", "cluster traffic"),
+    ],
+  };
+  const blank = {
+    id: 21,
+    systemUuid: "7ed7eb64-d8c2-45d8-9ee3-5eddad3fa601",
+    serialNumber: "7ED7EB64D8C245D89EE35EDDAD3FA601",
+    osReached: false,
+    address: "",
+    state: "observed",
+    connectedAt: "2026-12-02T10:00:00Z",
+    hostName: "7ED7EB64D8C245D89EE35EDDAD3FA601",
+    distribution: "",
+    version: "",
+    kernel: "",
+    timeZone: "",
+    products: [],
+    approvalForEveryChange: false,
+    localUsers: [],
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+    maker: "QEMU",
+    model: "",
+    virtualization: "",
+    physical: true,
+    managementInterface: {
+      protocol: "redfish",
+      address: "192.168.150.1:8017",
+      reachable: true,
+      virtualMedia: true,
+    },
+    inspection: {
+      inspectedAt: "2026-12-02T10:05:00Z",
+      uuid: "",
+      serialNumber: "",
+      manufacturer: "QEMU",
+      model: "",
+      reached: "enp1s0",
+      networkCards: [
+        { name: "enp1s0", mac: "52:54:00:4c:41:07" },
+        { name: "enp2s0", mac: "52:54:00:4c:42:07" },
+      ],
+      disks: [
+        {
+          name: "vda",
+          model: "",
+          serialNumber: "",
+          sizeBytes: 21474836480,
+          kind: "HDD",
+          transport: "virtio",
+          empty: true,
+        },
+      ],
+    },
+  };
+
+  test("a cluster is formed of the machines inspected, on the subnet Lanvoy suggests, over the cards chosen", async () => {
+    const requests = renderApp("/clusters", [
+      session,
+      { method: "GET", path: "/clusters", status: 200, body: [] },
+      { method: "GET", path: "/machines", status: 200, body: [blank] },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      {
+        method: "POST",
+        path: "/clusters/form",
+        status: 201,
+        body: { ...report, change: 31 },
+      },
+      { method: "GET", path: "/changes/31", status: 200, body: report },
+    ]);
+    fireEvent.change(await screen.findByLabelText("Cluster name"), {
+      target: { value: "lab" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: blank.hostName }));
+    fireEvent.change(screen.getByLabelText(`Host name of ${blank.hostName}`), {
+      target: { value: "lab-m1" },
+    });
+    expect(
+      screen.getByLabelText<HTMLSelectElement>(
+        "Subnet of the cluster's traffic",
+      ).value,
+    ).toBe("2");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview forming the cluster" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/clusters/form")?.body,
+      ).toEqual({
+        name: "lab",
+        subnet: 1,
+        clusterSubnet: 2,
+        repository: "no-subscription",
+        members: [{ machine: 21, disk: "vda", name: "lab-m1", card: "enp2s0" }],
+      });
+    });
+  });
+
+  test("a member is added and removed from the cluster's page", async () => {
+    const office = {
+      id: 4,
+      platformId: "mhnvtcwukmwyjjsbshvv",
+      name: "lab",
+      connectedAt: "2026-12-02T10:00:00Z",
+      readAt: "2026-12-02T10:05:00Z",
+      reachable: true,
+      missedReads: 0,
+      readError: "",
+      clusterSubnet: 2,
+      status: {
+        standalone: false,
+        majority: true,
+        version: "9.3.1",
+        members: [
+          {
+            name: "lab-m2",
+            address: "192.168.150.42",
+            online: true,
+            cpus: 2,
+            cpuUsed: 0.1,
+            memory: 4 * 2 ** 30,
+            memoryUsed: 2 ** 30,
+            disk: 20 * 2 ** 30,
+            diskUsed: 2 ** 30,
+            machine: 22,
+          },
+        ],
+        storage: [],
+      },
+    };
+    const requests = renderApp("/clusters/4", [
+      session,
+      { method: "GET", path: "/clusters/4", status: 200, body: office },
+      { method: "GET", path: "/machines", status: 200, body: [blank] },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      {
+        method: "POST",
+        path: "/clusters/4/members",
+        status: 201,
+        body: { ...report, change: 32 },
+      },
+      { method: "GET", path: "/changes/32", status: 200, body: report },
+    ]);
+    fireEvent.change(
+      await screen.findByLabelText(`Host name of ${blank.hostName}`),
+      { target: { value: "lab-m1" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview adding the member" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/clusters/4/members")?.body,
+      ).toEqual({
+        machine: 21,
+        disk: "vda",
+        name: "lab-m1",
+        subnet: 1,
+        repository: "no-subscription",
+        card: "enp2s0",
+      });
+    });
+    cleanup();
+    const removing = renderApp("/clusters/4", [
+      session,
+      { method: "GET", path: "/clusters/4", status: 200, body: office },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      {
+        method: "POST",
+        path: "/clusters/4/members/22/remove",
+        status: 201,
+        body: { ...report, change: 33 },
+      },
+      { method: "GET", path: "/changes/33", status: 200, body: report },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Preview removing lab-m2" }),
+    );
+    await waitFor(() => {
+      expect(removing.map((r) => r.path)).toContain(
+        "/api/v1/clusters/4/members/22/remove",
+      );
+    });
+  });
+});

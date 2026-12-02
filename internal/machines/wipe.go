@@ -483,7 +483,7 @@ func (st *wipeStep) forget(ctx context.Context) error {
 		}
 	}
 	if s.flags != nil {
-		for _, subject := range []string{owedFlag(m.ID), supportFlag(m.ID), sourcesFlag(m.ID), planFlag(m.ID), securityFlag(m.ID)} {
+		for _, subject := range []string{owedFlag(m.ID), supportFlag(m.ID), sourcesFlag(m.ID), planFlag(m.ID), securityFlag(m.ID), leftFlag(m.ID)} {
 			_ = s.flags.Clear(ctx, subject)
 		}
 	}

@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
@@ -18,7 +21,7 @@ import (
 // clusterRun answers the scripts a member of a pretend cluster answers: what
 // connecting a cluster reads, and pveum making Lanvoy's API token. ok is
 // false for any other script.
-func (p *pretendMachine) clusterRun(username string, privileged bool, script string) ([]byte, bool, error) {
+func (p *pretendMachine) clusterRun(username string, privileged bool, script string, stdin []byte) ([]byte, bool, error) {
 	switch script {
 	case asRoot(username, clusterLookScript):
 		if !privileged {
@@ -32,6 +35,14 @@ func (p *pretendMachine) clusterRun(username string, privileged bool, script str
 			version = "9.3.1"
 		}
 		return fmt.Appendf(nil, "version=%s\nstatus=%s\nauthority:\n%s", version, p.cluster.StatusJSON(), p.cluster.Authority()), true, nil
+	case asRoot(username, createClusterScript), asRoot(username, joinScript), asRoot(username, delnodeScript),
+		asRoot(username, rootKeyScript), asRoot(username, authorizeScript), asRoot(username, trustedKeyScript),
+		asRoot(username, knownHostScript), asRoot(username, knownHostCheckScript):
+		if !privileged {
+			return nil, true, errors.New("exit status 1: sudo: a password is required")
+		}
+		out, err := p.formRun(username, script, stdin)
+		return out, true, err
 	case asRoot(username, tokenScript):
 		if !privileged {
 			return nil, true, errors.New("exit status 1: sudo: a password is required")
@@ -43,6 +54,117 @@ func (p *pretendMachine) clusterRun(username string, privileged bool, script str
 		return out, true, nil
 	}
 	return nil, false, nil
+}
+
+// pretendAuthorized are the root keys each pretend cluster's members share,
+// as /etc/pve/priv/authorized_keys holds them.
+var pretendAuthorized = struct {
+	sync.Mutex
+	keys map[*proxmoxtest.Cluster][]string
+}{keys: map[*proxmoxtest.Cluster][]string{}}
+
+func authorized(c *proxmoxtest.Cluster) []string {
+	pretendAuthorized.Lock()
+	defer pretendAuthorized.Unlock()
+	return slices.Clone(pretendAuthorized.keys[c])
+}
+
+// rootKey is the key root on a pretend member signs in to the others with.
+func rootKey(host string) string {
+	return "ssh-rsa AAAAB3NzaC1yc2E" + strings.ReplaceAll(host, "-", "") + " root@" + host
+}
+
+// formRun answers the scripts that form a cluster and change its members,
+// as a Proxmox VE member does them.
+func (p *pretendMachine) formRun(username, script string, stdin []byte) ([]byte, error) {
+	lines := strings.Split(string(stdin), "\n")
+	for len(lines) < 3 {
+		lines = append(lines, "")
+	}
+	if p.cluster == nil {
+		return nil, errors.New("exit status 127: sh: 1: pvecm: not found")
+	}
+	switch script {
+	case asRoot(username, createClusterScript):
+		if name := p.cluster.State().Name; name != "" {
+			if name == lines[0] {
+				return nil, nil
+			}
+			return nil, errors.New("exit status 3: it belongs to another cluster already")
+		}
+		p.cluster.Update(func(s *proxmoxtest.State) { s.Name, s.Quorate = lines[0], true })
+		p.links = []string{lines[1], lines[2]}
+	case asRoot(username, rootKeyScript):
+		return []byte(rootKey(p.facts.HostName) + "\n"), nil
+	case asRoot(username, authorizeScript), asRoot(username, trustedKeyScript):
+		key := strings.TrimSpace(string(stdin))
+		pretendAuthorized.Lock()
+		defer pretendAuthorized.Unlock()
+		held := slices.Contains(pretendAuthorized.keys[p.cluster], key)
+		if script == asRoot(username, trustedKeyScript) {
+			if !held {
+				return nil, errors.New("exit status 1")
+			}
+			return nil, nil
+		}
+		if !held {
+			pretendAuthorized.keys[p.cluster] = append(pretendAuthorized.keys[p.cluster], key)
+		}
+	case asRoot(username, knownHostScript):
+		if line := strings.TrimSpace(string(stdin)); !slices.Contains(p.knownHosts, line) {
+			p.knownHosts = append(p.knownHosts, line)
+		}
+	case asRoot(username, knownHostCheckScript):
+		if !slices.Contains(p.knownHosts, strings.TrimSpace(string(stdin))) {
+			return nil, errors.New("exit status 1")
+		}
+	case asRoot(username, joinScript):
+		if p.silentJoins > 0 {
+			p.silentJoins--
+			return nil, nil
+		}
+		if p.failJoins > 0 {
+			p.failJoins--
+			return nil, errors.New("exit status 255: unable to connect to the peer")
+		}
+		if p.cluster.State().Name != "" {
+			return nil, errors.New("exit status 3: it belongs to a cluster already")
+		}
+		peer := p.peers[lines[0]]
+		if peer == nil {
+			return nil, fmt.Errorf("exit status 255: ssh: connect to host %s port 22: No route to host", lines[0])
+		}
+		peer.mu.Lock()
+		cluster, hostKey := peer.cluster, peer.hostKey.PublicKey()
+		peer.mu.Unlock()
+		if !slices.Contains(authorized(cluster), rootKey(p.facts.HostName)) {
+			return nil, fmt.Errorf("exit status 255: root@%s: Permission denied (publickey)", lines[0])
+		}
+		if !slices.Contains(p.knownHosts, lines[0]+" "+strings.TrimSpace(string(ssh.MarshalAuthorizedKey(hostKey)))) {
+			return nil, errors.New("exit status 255: Host key verification failed")
+		}
+		cluster.Update(func(s *proxmoxtest.State) {
+			s.Members = append(s.Members, proxmoxtest.Member{Name: p.facts.HostName, Address: p.address, Online: true, CPUs: 2, Memory: 4 << 30})
+		})
+		p.cluster, p.links = cluster, []string{lines[1], lines[2]}
+	case asRoot(username, delnodeScript):
+		name := lines[0]
+		// Of two members, the one that remains holds no majority alone
+		// until it takes one expected vote.
+		if len(p.cluster.State().Members) == 2 && lines[1] != "yes" {
+			return nil, errors.New("exit status 255: cluster not ready - no quorum?")
+		}
+		p.cluster.Update(func(s *proxmoxtest.State) {
+			s.Members = slices.DeleteFunc(s.Members, func(m proxmoxtest.Member) bool { return m.Name == name })
+			s.Quorate = true
+		})
+		pretendAuthorized.Lock()
+		pretendAuthorized.keys[p.cluster] = slices.DeleteFunc(pretendAuthorized.keys[p.cluster], func(k string) bool {
+			return strings.HasSuffix(k, " root@"+name)
+		})
+		pretendAuthorized.Unlock()
+	}
+	return nil, nil
 }
 
 const clusterID = "mhnvtcwukmwyjjsbshvv"

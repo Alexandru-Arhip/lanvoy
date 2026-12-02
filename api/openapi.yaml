@@ -251,6 +251,33 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /clusters/form:
+    post:
+      operationId: previewFormCluster
+      summary: Preview forming a Proxmox VE cluster
+      description: |
+        Installs each member with Proxmox VE 9, as installing a machine
+        does, at the next free addresses of the subnet; gives each, on the
+        cluster's own subnet if one is chosen, a VLAN interface on its main
+        bridge, or else a bridge over the card chosen; creates the cluster
+        on the first member and joins the others in turn over SSH, checking
+        each join; then records the cluster, with Lanvoy's own API account,
+        and gives the person who asks its whole scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FormClusterRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /clusters/{cluster}:
     parameters:
       - $ref: "#/components/parameters/ClusterID"
@@ -268,6 +295,55 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /clusters/{cluster}/members:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+    post:
+      operationId: previewAddMember
+      summary: Preview adding a member to a cluster
+      description: |
+        Installs the member, gives it its interface on the cluster's own
+        subnet where Lanvoy formed the cluster with one, and joins it over
+        SSH through another member. A lone host first makes itself a
+        cluster under its own name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddMemberRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/members/{machine}/remove:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewRemoveMember
+      summary: Preview removing a member from its cluster
+      description: |
+        Refused while the member holds guests. Shuts it down, takes it out
+        of the cluster through another member, and flags it until it is
+        installed anew or wiped, since started as it is it would disturb
+        the cluster.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /machines/{machine}:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -3001,6 +3077,64 @@ components:
         credentials:
           description: The handle of credentials kept for the members Lanvoy does not reach yet; absent when it reaches them all.
           type: string
+    MemberChoice:
+      type: object
+      required: [machine, disk, name]
+      properties:
+        machine:
+          type: integer
+          format: int64
+        disk:
+          description: The disk's name, as the machine's last inspection found it.
+          type: string
+        name:
+          description: The member's host name, one DNS label, which is its name in the cluster.
+          type: string
+        card:
+          description: The card its bridge on the cluster's subnet goes over, for a subnet without a VLAN.
+          type: string
+    FormClusterRequest:
+      type: object
+      required: [name, subnet, repository, members]
+      properties:
+        name:
+          description: The cluster's name, letters, digits and hyphens, at most 15.
+          type: string
+        subnet:
+          description: The plan's subnet whose next free addresses the members take.
+          type: integer
+          format: int64
+        clusterSubnet:
+          description: The plan's subnet the cluster's traffic runs on; absent to share the main network.
+          type: integer
+          format: int64
+        repository:
+          type: string
+          enum: [enterprise, no-subscription]
+        members:
+          description: The members, the first of which creates the cluster.
+          type: array
+          items:
+            $ref: "#/components/schemas/MemberChoice"
+    AddMemberRequest:
+      type: object
+      required: [machine, disk, name, subnet, repository]
+      properties:
+        machine:
+          type: integer
+          format: int64
+        disk:
+          type: string
+        name:
+          type: string
+        card:
+          type: string
+        subnet:
+          type: integer
+          format: int64
+        repository:
+          type: string
+          enum: [enterprise, no-subscription]
     ConnectInterfaceRequest:
       type: object
       additionalProperties: false
@@ -3963,6 +4097,10 @@ components:
           type: integer
         readError:
           type: string
+        clusterSubnet:
+          description: The plan subnet its traffic runs on, where Lanvoy formed it with one; absent otherwise.
+          type: integer
+          format: int64
         status:
           $ref: "#/components/schemas/ClusterStatus"
     ClusterStatus:

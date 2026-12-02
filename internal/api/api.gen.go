@@ -57,6 +57,24 @@ func (e AccountState) Valid() bool {
 	}
 }
 
+// Defines values for AddMemberRequestRepository.
+const (
+	AddMemberRequestRepositoryEnterprise     AddMemberRequestRepository = "enterprise"
+	AddMemberRequestRepositoryNoSubscription AddMemberRequestRepository = "no-subscription"
+)
+
+// Valid indicates whether the value is a known member of the AddMemberRequestRepository enum.
+func (e AddMemberRequestRepository) Valid() bool {
+	switch e {
+	case AddMemberRequestRepositoryEnterprise:
+		return true
+	case AddMemberRequestRepositoryNoSubscription:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AnsweredIdentityThrough.
 const (
 	ItsManagementInterface AnsweredIdentityThrough = "its management interface"
@@ -357,6 +375,24 @@ func (e FlagLevel) Valid() bool {
 	}
 }
 
+// Defines values for FormClusterRequestRepository.
+const (
+	FormClusterRequestRepositoryEnterprise     FormClusterRequestRepository = "enterprise"
+	FormClusterRequestRepositoryNoSubscription FormClusterRequestRepository = "no-subscription"
+)
+
+// Valid indicates whether the value is a known member of the FormClusterRequestRepository enum.
+func (e FormClusterRequestRepository) Valid() bool {
+	switch e {
+	case FormClusterRequestRepositoryEnterprise:
+		return true
+	case FormClusterRequestRepositoryNoSubscription:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GuestKind.
 const (
 	Lxc  GuestKind = "lxc"
@@ -398,16 +434,16 @@ func (e InspectedDiskKind) Valid() bool {
 
 // Defines values for InstallRequestRepository.
 const (
-	Enterprise     InstallRequestRepository = "enterprise"
-	NoSubscription InstallRequestRepository = "no-subscription"
+	InstallRequestRepositoryEnterprise     InstallRequestRepository = "enterprise"
+	InstallRequestRepositoryNoSubscription InstallRequestRepository = "no-subscription"
 )
 
 // Valid indicates whether the value is a known member of the InstallRequestRepository enum.
 func (e InstallRequestRepository) Valid() bool {
 	switch e {
-	case Enterprise:
+	case InstallRequestRepositoryEnterprise:
 		return true
-	case NoSubscription:
+	case InstallRequestRepositoryNoSubscription:
 		return true
 	default:
 		return false
@@ -815,6 +851,19 @@ type AccountRole string
 // AccountState Pending until its person sets it up from a setup code.
 type AccountState string
 
+// AddMemberRequest defines model for AddMemberRequest.
+type AddMemberRequest struct {
+	Card       *string                    `json:"card,omitempty"`
+	Disk       string                     `json:"disk"`
+	Machine    int64                      `json:"machine"`
+	Name       string                     `json:"name"`
+	Repository AddMemberRequestRepository `json:"repository"`
+	Subnet     int64                      `json:"subnet"`
+}
+
+// AddMemberRequestRepository defines model for AddMemberRequest.Repository.
+type AddMemberRequestRepository string
+
 // AddressPlan defines model for AddressPlan.
 type AddressPlan struct {
 	Subnets []PlanSubnet `json:"subnets"`
@@ -1120,9 +1169,11 @@ type ChosenPackageOrigin string
 // what Lanvoy read of it last, at readAt; an unreachable cluster keeps
 // it. A lone member is a cluster of one.
 type Cluster struct {
-	ConnectedAt time.Time `json:"connectedAt"`
-	Id          int64     `json:"id"`
-	MissedReads int       `json:"missedReads"`
+	// ClusterSubnet The plan subnet its traffic runs on, where Lanvoy formed it with one; absent otherwise.
+	ClusterSubnet *int64    `json:"clusterSubnet,omitempty"`
+	ConnectedAt   time.Time `json:"connectedAt"`
+	Id            int64     `json:"id"`
+	MissedReads   int       `json:"missedReads"`
 
 	// Name Its name, or its lone member's.
 	Name string `json:"name"`
@@ -1343,6 +1394,25 @@ type Flag struct {
 
 // FlagLevel defines model for Flag.Level.
 type FlagLevel string
+
+// FormClusterRequest defines model for FormClusterRequest.
+type FormClusterRequest struct {
+	// ClusterSubnet The plan's subnet the cluster's traffic runs on; absent to share the main network.
+	ClusterSubnet *int64 `json:"clusterSubnet,omitempty"`
+
+	// Members The members, the first of which creates the cluster.
+	Members []MemberChoice `json:"members"`
+
+	// Name The cluster's name, letters, digits and hyphens, at most 15.
+	Name       string                       `json:"name"`
+	Repository FormClusterRequestRepository `json:"repository"`
+
+	// Subnet The plan's subnet whose next free addresses the members take.
+	Subnet int64 `json:"subnet"`
+}
+
+// FormClusterRequestRepository defines model for FormClusterRequest.Repository.
+type FormClusterRequestRepository string
 
 // Guest What a cluster reads of one guest, at readAt.
 type Guest struct {
@@ -1802,6 +1872,19 @@ type ManagementInterface struct {
 
 // ManagementInterfaceProtocol defines model for ManagementInterface.Protocol.
 type ManagementInterfaceProtocol string
+
+// MemberChoice defines model for MemberChoice.
+type MemberChoice struct {
+	// Card The card its bridge on the cluster's subnet goes over, for a subnet without a VLAN.
+	Card *string `json:"card,omitempty"`
+
+	// Disk The disk's name, as the machine's last inspection found it.
+	Disk    string `json:"disk"`
+	Machine int64  `json:"machine"`
+
+	// Name The member's host name, one DNS label, which is its name in the cluster.
+	Name string `json:"name"`
+}
 
 // MemoryModule defines model for MemoryModule.
 type MemoryModule struct {
@@ -2556,6 +2639,12 @@ type ApproveChangeJSONRequestBody = ApprovalRequest
 // PreviewConnectClusterJSONRequestBody defines body for PreviewConnectCluster for application/json ContentType.
 type PreviewConnectClusterJSONRequestBody = ConnectClusterRequest
 
+// PreviewFormClusterJSONRequestBody defines body for PreviewFormCluster for application/json ContentType.
+type PreviewFormClusterJSONRequestBody = FormClusterRequest
+
+// PreviewAddMemberJSONRequestBody defines body for PreviewAddMember for application/json ContentType.
+type PreviewAddMemberJSONRequestBody = AddMemberRequest
+
 // PreviewConsoleJSONRequestBody defines body for PreviewConsole for application/json ContentType.
 type PreviewConsoleJSONRequestBody = ConsoleRequest
 
@@ -2756,9 +2845,18 @@ type ServerInterface interface {
 	// PreviewConnectCluster Preview connecting a Proxmox VE cluster
 	// (POST /clusters/connect)
 	PreviewConnectCluster(w http.ResponseWriter, r *http.Request)
+	// PreviewFormCluster Preview forming a Proxmox VE cluster
+	// (POST /clusters/form)
+	PreviewFormCluster(w http.ResponseWriter, r *http.Request)
 	// GetCluster One cluster
 	// (GET /clusters/{cluster})
 	GetCluster(w http.ResponseWriter, r *http.Request, cluster ClusterID)
+	// PreviewAddMember Preview adding a member to a cluster
+	// (POST /clusters/{cluster}/members)
+	PreviewAddMember(w http.ResponseWriter, r *http.Request, cluster ClusterID)
+	// PreviewRemoveMember Preview removing a member from its cluster
+	// (POST /clusters/{cluster}/members/{machine}/remove)
+	PreviewRemoveMember(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID)
 	// PreviewConsole Preview sending the console of machines to serial, or taking Lanvoy's part off
 	// (POST /console)
 	PreviewConsole(w http.ResponseWriter, r *http.Request)
@@ -3319,6 +3417,20 @@ func (siw *ServerInterfaceWrapper) PreviewConnectCluster(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewFormCluster operation middleware
+func (siw *ServerInterfaceWrapper) PreviewFormCluster(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewFormCluster(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetCluster operation middleware
 func (siw *ServerInterfaceWrapper) GetCluster(w http.ResponseWriter, r *http.Request) {
 
@@ -3336,6 +3448,67 @@ func (siw *ServerInterfaceWrapper) GetCluster(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCluster(w, r, cluster)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewAddMember operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAddMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewAddMember(w, r, cluster)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRemoveMember operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRemoveMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRemoveMember(w, r, cluster, machine)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5407,7 +5580,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect-interface", wrapper.PreviewConnectInterface)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/clusters", wrapper.ListClusters)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/connect", wrapper.PreviewConnectCluster)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/form", wrapper.PreviewFormCluster)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/clusters/{cluster}", wrapper.GetCluster)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/members", wrapper.PreviewAddMember)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/members/{machine}/remove", wrapper.PreviewRemoveMember)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}", wrapper.GetMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/identity", wrapper.ConfirmIdentity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/adopt", wrapper.PreviewAdopt)
@@ -6420,6 +6596,70 @@ func (response PreviewConnectCluster422JSONResponse) VisitPreviewConnectClusterR
 	return err
 }
 
+type PreviewFormClusterRequestObject struct {
+	Body *PreviewFormClusterJSONRequestBody
+}
+
+type PreviewFormClusterResponseObject interface {
+	VisitPreviewFormClusterResponse(w http.ResponseWriter) error
+}
+
+type PreviewFormCluster201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewFormCluster201JSONResponse) VisitPreviewFormClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewFormCluster400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewFormCluster400JSONResponse) VisitPreviewFormClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewFormCluster401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewFormCluster401JSONResponse) VisitPreviewFormClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewFormCluster422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewFormCluster422JSONResponse) VisitPreviewFormClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetClusterRequestObject struct {
 	Cluster ClusterID `json:"cluster"`
 }
@@ -6466,6 +6706,150 @@ func (response GetCluster404JSONResponse) VisitGetClusterResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddMemberRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+	Body    *PreviewAddMemberJSONRequestBody
+}
+
+type PreviewAddMemberResponseObject interface {
+	VisitPreviewAddMemberResponse(w http.ResponseWriter) error
+}
+
+type PreviewAddMember201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewAddMember201JSONResponse) VisitPreviewAddMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddMember400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewAddMember400JSONResponse) VisitPreviewAddMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddMember401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewAddMember401JSONResponse) VisitPreviewAddMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddMember404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewAddMember404JSONResponse) VisitPreviewAddMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddMember422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewAddMember422JSONResponse) VisitPreviewAddMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveMemberRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+	Machine MachineID `json:"machine"`
+}
+
+type PreviewRemoveMemberResponseObject interface {
+	VisitPreviewRemoveMemberResponse(w http.ResponseWriter) error
+}
+
+type PreviewRemoveMember201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRemoveMember201JSONResponse) VisitPreviewRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveMember401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRemoveMember401JSONResponse) VisitPreviewRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveMember404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRemoveMember404JSONResponse) VisitPreviewRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveMember422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRemoveMember422JSONResponse) VisitPreviewRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -12284,9 +12668,18 @@ type StrictServerInterface interface {
 	// PreviewConnectCluster Preview connecting a Proxmox VE cluster
 	// (POST /clusters/connect)
 	PreviewConnectCluster(ctx context.Context, request PreviewConnectClusterRequestObject) (PreviewConnectClusterResponseObject, error)
+	// PreviewFormCluster Preview forming a Proxmox VE cluster
+	// (POST /clusters/form)
+	PreviewFormCluster(ctx context.Context, request PreviewFormClusterRequestObject) (PreviewFormClusterResponseObject, error)
 	// GetCluster One cluster
 	// (GET /clusters/{cluster})
 	GetCluster(ctx context.Context, request GetClusterRequestObject) (GetClusterResponseObject, error)
+	// PreviewAddMember Preview adding a member to a cluster
+	// (POST /clusters/{cluster}/members)
+	PreviewAddMember(ctx context.Context, request PreviewAddMemberRequestObject) (PreviewAddMemberResponseObject, error)
+	// PreviewRemoveMember Preview removing a member from its cluster
+	// (POST /clusters/{cluster}/members/{machine}/remove)
+	PreviewRemoveMember(ctx context.Context, request PreviewRemoveMemberRequestObject) (PreviewRemoveMemberResponseObject, error)
 	// PreviewConsole Preview sending the console of machines to serial, or taking Lanvoy's part off
 	// (POST /console)
 	PreviewConsole(ctx context.Context, request PreviewConsoleRequestObject) (PreviewConsoleResponseObject, error)
@@ -13005,6 +13398,37 @@ func (sh *strictHandler) PreviewConnectCluster(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// PreviewFormCluster operation middleware
+func (sh *strictHandler) PreviewFormCluster(w http.ResponseWriter, r *http.Request) {
+	var request PreviewFormClusterRequestObject
+
+	var body PreviewFormClusterJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewFormCluster(ctx, request.(PreviewFormClusterRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewFormCluster")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewFormClusterResponseObject); ok {
+		if err := validResponse.VisitPreviewFormClusterResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetCluster operation middleware
 func (sh *strictHandler) GetCluster(w http.ResponseWriter, r *http.Request, cluster ClusterID) {
 	var request GetClusterRequestObject
@@ -13024,6 +13448,66 @@ func (sh *strictHandler) GetCluster(w http.ResponseWriter, r *http.Request, clus
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetClusterResponseObject); ok {
 		if err := validResponse.VisitGetClusterResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewAddMember operation middleware
+func (sh *strictHandler) PreviewAddMember(w http.ResponseWriter, r *http.Request, cluster ClusterID) {
+	var request PreviewAddMemberRequestObject
+
+	request.Cluster = cluster
+
+	var body PreviewAddMemberJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewAddMember(ctx, request.(PreviewAddMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewAddMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewAddMemberResponseObject); ok {
+		if err := validResponse.VisitPreviewAddMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRemoveMember operation middleware
+func (sh *strictHandler) PreviewRemoveMember(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID) {
+	var request PreviewRemoveMemberRequestObject
+
+	request.Cluster = cluster
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRemoveMember(ctx, request.(PreviewRemoveMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRemoveMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRemoveMemberResponseObject); ok {
+		if err := validResponse.VisitPreviewRemoveMemberResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -67,12 +67,16 @@ func (s *Service) SubnetFor(ctx context.Context, id int64) (machines.SubnetFacts
 }
 
 // Offer returns the next address of a subnet Lanvoy would hand out that
-// nothing is seen using and that answers no probe. One that answers is
-// flagged, as when an engineer assigns it.
-func (s *Service) Offer(ctx context.Context, subnet int64) (netip.Addr, error) {
+// nothing is seen using and that answers no probe, besides the addresses
+// offered already for the same change, as for each member of a cluster. One
+// that answers is flagged, as when an engineer assigns it.
+func (s *Service) Offer(ctx context.Context, subnet int64, besides ...netip.Addr) (netip.Addr, error) {
 	sn, err := s.subnetWith(ctx, subnet, netip.Addr{})
 	if err != nil {
 		return netip.Addr{}, err
+	}
+	for _, a := range besides {
+		sn.Assignments = append(sn.Assignments, Assignment{Address: a})
 	}
 	for range maxOffers {
 		a := nextFree(sn)

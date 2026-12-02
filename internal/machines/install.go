@@ -822,6 +822,10 @@ func (s *Service) recordBuilt(ctx context.Context, p planned, name string, m ssh
 	if err != nil {
 		return fmt.Errorf("record the installed machine: %w", err)
 	}
+	// A member that left its cluster may start again, installed anew.
+	if s.flags != nil {
+		_ = s.flags.Clear(ctx, leftFlag(p.m.ID))
+	}
 	s.notify(p.m.ID)
 	// The plan names the interface that holds the address, a bridge over
 	// the card where the system set one up, as Proxmox does.

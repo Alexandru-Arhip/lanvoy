@@ -607,6 +607,29 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("This change needs no approval.")).toBeVisible();
 
+  // A cluster of lab-metal alone, previewed: Proxmox VE installed on it, and
+  // the cluster created; make lab-cluster forms one of three members.
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByLabel("Cluster name").fill("metal");
+  await page.getByRole("checkbox", { name: metalSerial }).check();
+  await page.getByLabel(`Host name of ${metalSerial}`).fill("metal-pve");
+  await page
+    .getByLabel("Subnet of the cluster's traffic")
+    .selectOption({ label: "None: share the main network" });
+  await page
+    .getByRole("button", { name: "Preview forming the cluster" })
+    .click();
+  await expect(
+    page.getByText(
+      /Install Proxmox VE 9 on .*'s disk vda, as metal-pve at 192\.168\.150\.\d+/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByText(
+      /Create the Proxmox VE cluster metal on metal-pve, with its corosync link at 192\.168\.150\.\d+$/,
+    ),
+  ).toBeVisible();
+
   // A USB stick, for a machine without virtual media: made on the machines
   // list for the lab's subnet, it waits there, its image ready to download;
   // make lab-install starts lab-metal from one.

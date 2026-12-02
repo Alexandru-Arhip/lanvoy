@@ -136,6 +136,10 @@ type Service struct {
 	// clusterAddress maps a member's address to where its API answers;
 	// tests point it at a pretend cluster. Nil leaves it as it is.
 	clusterAddress func(address string) string
+	// joinTimeout bounds how long a cluster takes to list a member it
+	// created or joined, holding its majority, and joinPoll paces the
+	// look; tests shorten them.
+	joinTimeout, joinPoll time.Duration
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it
@@ -170,6 +174,7 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 		releases: catalog.Releases,
 		netTimer: RevertAfter, netSettle: 5 * time.Second, netMargin: 10 * time.Second,
 		netGrace: time.Minute, netPoll: 3 * time.Second, netTry: 15 * time.Second,
+		joinTimeout: 2 * time.Minute, joinPoll: 5 * time.Second,
 	}
 }
 
@@ -179,6 +184,9 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		ConnectKind:          s.connectAction,
 		ConnectInterfaceKind: s.connectInterfaceAction,
 		ConnectClusterKind:   s.connectClusterAction,
+		FormClusterKind:      s.formClusterAction,
+		AddMemberKind:        s.addMemberAction,
+		RemoveMemberKind:     s.removeMemberAction,
 		EmergencyKeysKind:    s.emergencyKeysAction,
 		AdoptKind:            s.adoptAction,
 		TimeZoneKind:         s.timeZoneAction,

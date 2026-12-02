@@ -109,3 +109,25 @@ func TestAnAdminGivesAndRemovesAClustersScopeThroughTheAPI(t *testing.T) {
 		t.Errorf("after the removal: %s", body)
 	}
 }
+
+func TestFormingAndChangingMembersArePreviewedThroughTheAPI(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	cluster, member, _ := f.addCluster(t)
+	resp, body := f.do(t, http.MethodPost, "/clusters/form", fmt.Sprintf(
+		`{"name": "office", "subnet": 1, "repository": "no-subscription", "members": [{"machine": %d, "disk": "vda", "name": "pve-1"}]}`, member))
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("forming of a machine not inspected: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := f.do(t, http.MethodPost, fmt.Sprintf("/clusters/%d/members", cluster+1),
+		`{"machine": 1, "disk": "vda", "name": "pve-2", "subnet": 1, "repository": "no-subscription"}`); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("adding to a cluster that is not: %d", resp.StatusCode)
+	}
+	resp, body = f.do(t, http.MethodPost, fmt.Sprintf("/clusters/%d/members/%d/remove", cluster, member), "")
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "the cluster's only member") {
+		t.Errorf("removing the only member: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := f.do(t, http.MethodPost, fmt.Sprintf("/clusters/%d/members/%d/remove", cluster+1, member), ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("removing from a cluster that is not: %d", resp.StatusCode)
+	}
+}

@@ -1,7 +1,9 @@
 <!--
   lab-metal, a blank physical machine as Lanvoy finds one: an empty disk, no
   operating system, reached through its management interfaces, which
-  sushy-tools and ipmi_sim emulate over libvirt. lab.sh fills in {{name}},
+  sushy-tools and ipmi_sim emulate over libvirt; lab-m1, lab-m2 and lab-m3
+  too, with a Redfish interface alone and a card on the data network, which
+  lab.sh adds. lab.sh fills in {{name}},
   {{mac}}, {{serial}}, {{uuid}} and {{serial_number}}, and leaves it powered
   off. lab.sh gives each new machine a new system UUID, so a machine created
   again is a new machine, as in real life, and its firmware reports the

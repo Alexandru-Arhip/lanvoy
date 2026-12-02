@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Creates and destroys the lab in libvirt, the same way every time: two Debian
 # machines and an Ubuntu one, made from the official cloud images; a Proxmox
-# machine, made from a disk built once; a blank one; and one that runs the
-# Lanvoy machine image. sushy-tools, in containers on the lab's computer,
-# plays the Redfish interfaces of the blank machine and of lab-1, and
-# ipmi_sim the blank machine's IPMI interface. See CONTRIBUTING.md.
+# machine, made from a disk built once; four blank ones; and one that runs
+# the Lanvoy machine image. sushy-tools, in containers on the lab's computer,
+# plays the Redfish interfaces of the blank machines and of lab-1, and
+# ipmi_sim lab-metal's IPMI interface. See CONTRIBUTING.md.
 #
 #   lab.sh up          create the Debian, Ubuntu and Proxmox machines, and wait
 #                      until they answer; builds the Proxmox disk if missing;
-#                      create the blank machine, powered off, and start the
+#                      create the blank machines, powered off, and start the
 #                      management interfaces
 #   lab.sh interfaces  start the management interfaces again
 #   lab.sh pve-base    build the Proxmox disk again, from today's packages
@@ -67,7 +67,10 @@ PVE_VERSIONS=$STATE/pve-base-versions
 # account, admin, whose password is kept in BMC_PASSWORD: 16 characters,
 # which IPMI keeps whole.
 METAL_MACHINE=lab-metal
-BMC_MACHINES="lab-metal lab-1"
+# MEMBER_MACHINES start blank as lab-metal does, with a card on the data
+# network besides, for the cluster Lanvoy forms of them.
+MEMBER_MACHINES="lab-m1 lab-m2 lab-m3"
+BMC_MACHINES="lab-metal lab-1 $MEMBER_MACHINES"
 BMC_IMAGE=lanvoy-lab-sushy:30fd6a9
 BMC_USER="admin"
 BMC_PASSWORD=$STATE/lab_bmc_password
@@ -92,9 +95,9 @@ hosts() {
 }
 
 # machines prints the hosts lab.sh up creates from a disk image: all but the
-# image's and the blank one.
+# image's and the blank ones.
 machines() {
-	hosts | grep -v -E "^($IMAGE_MACHINE|$METAL_MACHINE) "
+	hosts | grep -v -E "^($IMAGE_MACHINE|$METAL_MACHINE|${MEMBER_MACHINES// /|}) "
 }
 
 # base names the volume a machine's disk starts from.
@@ -173,17 +176,33 @@ interfaces_said() {
 	say "  ipmitool -I lanplus -C 3 -H $GATEWAY -p $(ipmi_port "$IPMI_MACHINE") -U $BMC_USER -f $BMC_PASSWORD   # $IPMI_MACHINE's IPMI interface"
 }
 
-# create_metal creates the blank machine, with an empty disk, and leaves it
-# powered off, as a new server arrives.
+# create_metal creates the blank machines, lab-metal and the cluster's
+# members.
 create_metal() {
-	local name mac address domain=lanvoy-$METAL_MACHINE uuid
-	read -r name mac address < <(hosts | grep -E "^$METAL_MACHINE ")
+	local member
+	create_blank "$METAL_MACHINE"
+	for member in $MEMBER_MACHINES; do
+		create_blank "$member"
+	done
+}
+
+# create_blank creates a blank machine, with an empty disk, and leaves it
+# powered off, as a new server arrives. A member of the cluster gets a card
+# on the data network besides, its address after 52:54:00:4c:42 as the
+# other machines' data cards take theirs.
+create_blank() {
+	local name mac address domain=lanvoy-$1 uuid
+	read -r name mac address < <(hosts | grep -E "^$1 ")
 	uuid=$(cat /proc/sys/kernel/random/uuid)
 	virsh -q vol-create-as "$POOL" "$domain.qcow2" "$DISK_SIZE" --format qcow2 >/dev/null
-	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" -e "s|{{serial}}|$(serial_port "$METAL_MACHINE")|g" \
+	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" -e "s|{{serial}}|$(serial_port "$1")|g" \
 		-e "s|{{uuid}}|$uuid|g" -e "s|{{serial_number}}|$(tr '[:lower:]' '[:upper:]' <<<"${uuid//-/}")|g" \
-		"$LAB/metal.xml" >"$WORK/metal.xml"
-	virsh -q define "$WORK/metal.xml" >/dev/null
+		"$LAB/metal.xml" >"$WORK/$domain.xml"
+	virsh -q define "$WORK/$domain.xml" >/dev/null
+	if [[ " $MEMBER_MACHINES " == *" $1 "* ]]; then
+		virsh -q attach-interface --domain "$domain" --type network --source "$DATA_NETWORK" \
+			--model virtio --mac "52:54:00:4c:42:${mac##*:}" --config >/dev/null
+	fi
 	say "created $domain, blank and powered off"
 }
 
