@@ -224,9 +224,10 @@ const labLostSubnet = 5
 
 // labGuests creates a Debian virtual machine and a Debian container, each on
 // the member Lanvoy suggests, which Lanvoy and Ada, whose scope covers the
-// cluster, sign in to; switches their power; grows the virtual machine's
-// memory and disk; refuses to remove the member holding a guest; deletes
-// both; and fails a virtual machine whose first boot Lanvoy never sees end.
+// cluster, sign in to; switches their power; takes snapshots of both, rolls
+// them back, copies and moves them; grows the virtual machine's memory and
+// disk; refuses to remove the member holding a guest; deletes both; and
+// fails a virtual machine whose first boot Lanvoy never sees end.
 func labGuests(t *testing.T, svc *Service, engine *changes.Engine, grace int64, db *recordtest.DB, plan *fakeAddresses, c Cluster) {
 	ctx := t.Context()
 	adaKey, adaPrivate := newSSHKey(t)
@@ -349,6 +350,10 @@ func labGuests(t *testing.T, svc *Service, engine *changes.Engine, grace int64, 
 		}
 	}
 
+	// Snapshots, copies and moves, while the disks hold what the members'
+	// thin storage has room for twice over.
+	labCopies(t, svc, engine, grace, db, c, signIn)
+
 	// The virtual machine's memory grows with a restart; its disk, while it
 	// runs.
 	if err := svc.observeCluster(ctx, c.ID); err != nil {
@@ -386,7 +391,11 @@ func labGuests(t *testing.T, svc *Service, engine *changes.Engine, grace int64, 
 	if err := svc.observeCluster(ctx, c.ID); err != nil {
 		t.Fatal(err)
 	}
-	host, err := svc.Machine(ctx, guests["lab-vm"].Cluster.Host)
+	moved, err := svc.Machine(ctx, guests["lab-vm"].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := svc.Machine(ctx, moved.Cluster.Host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,6 +438,198 @@ func labGuests(t *testing.T, svc *Service, engine *changes.Engine, grace int64, 
 	}
 	if _, report := labStep(t, svc, engine, grace, DeleteGuestKind, DeleteGuestParameters{Machine: lost, RequestedBy: grace}); report.State != changes.Succeeded {
 		t.Fatalf("deleting lab-lost: %+v", report.Steps)
+	}
+}
+
+// labCopies snapshots lab-vm and lab-ct while they run; writes a file in
+// each and gives Bob the cluster's scope, then rolls each back: the file is
+// gone, Bob's account is back, put in line right after the rollback, and
+// each started again. It then copies each while it runs, as lab-vm2 and
+// lab-ct2, which answer at their own names and addresses with their own
+// host keys and machine IDs beside the originals, and deletes the copies;
+// then moves lab-vm while it runs, and lab-ct with a brief stop.
+func labCopies(t *testing.T, svc *Service, engine *changes.Engine, grace int64, db *recordtest.DB, c Cluster, signIn func(Machine)) {
+	ctx := t.Context()
+	guest := func(name string) Machine {
+		t.Helper()
+		if err := svc.observeCluster(ctx, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		id, err := svc.guestNamed(ctx, c.ID, name)
+		if err != nil || id == 0 {
+			t.Fatalf("%s is not recorded: %v", name, err)
+		}
+		m, err := svc.Machine(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	run := func(m Machine, script string) string {
+		t.Helper()
+		out, err := svc.runAsLanvoy(ctx, m, script, nil)
+		if err != nil {
+			t.Fatalf("%s on %s: %v", script, m.HostName, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	bootID := func(m Machine) string { return run(m, "cat /proc/sys/kernel/random/boot_id") }
+	const marker = "/var/tmp/lanvoy-after-snapshot"
+
+	// The snapshots, then a file and Bob's account after them.
+	booted := map[string]string{}
+	for _, name := range []string{"lab-vm", "lab-ct"} {
+		m := guest(name)
+		p, err := svc.SnapshotParametersFor(ctx, m.ID, "before", "before the lab writes its file")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, report := labStep(t, svc, engine, grace, SnapshotGuestKind, p); report.State != changes.Succeeded {
+			t.Fatalf("the snapshot of %s: %+v", name, report.Steps)
+		}
+		run(m, "sudo -n touch "+marker)
+		booted[name] = bootID(m)
+	}
+	bobKey, bobPrivate := newSSHKey(t)
+	var bob int64
+	if err := db.Superuser.QueryRow(ctx, "INSERT INTO accounts.people (name) VALUES ('Bob Example') RETURNING id").Scan(&bob); err != nil {
+		t.Fatal(err)
+	}
+	bobLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(bobKey.PublicKey())))
+	for _, statement := range []struct {
+		sql  string
+		args []any
+	}{
+		{"INSERT INTO accounts.accounts (person_id, username, role, created_at) VALUES ($1, 'bob', 'engineer', now())", []any{bob}},
+		{"INSERT INTO accounts.scopes (person_id, cluster_id, level, given_at) VALUES ($1, $2, 'whole', now())", []any{bob, c.ID}},
+		{"INSERT INTO accounts.ssh_keys (person_id, fingerprint, line, added_at) VALUES ($1, $2, $3, now())",
+			[]any{bob, ssh.FingerprintSHA256(bobKey.PublicKey()), bobLine}},
+	} {
+		if _, err := db.Superuser.Exec(ctx, statement.sql, statement.args...); err != nil {
+			t.Fatalf("give Bob the cluster: %v", err)
+		}
+	}
+	bobSignsIn := func(m Machine) error {
+		var hostKey string
+		if err := db.Superuser.QueryRow(ctx, "SELECT host_key FROM live.machine_access WHERE machine_id = $1", m.ID).Scan(&hostKey); err != nil {
+			return err
+		}
+		key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(hostKey))
+		if err != nil {
+			return err
+		}
+		session, err := (sshconn.Client{}).Dial(ctx, m.Address, "bob", sshconn.Auth{PrivateKey: bobPrivate}, key)
+		if err != nil {
+			return err
+		}
+		return session.Close()
+	}
+	bobAccount := MachineAccount{Person: bob, Username: "bob", Name: "Bob Example", Active: true, Keys: []string{bobLine}}
+	steps, err := svc.AccountSteps(ctx, bobAccount, []int64{guest("lab-vm").ID, guest("lab-ct").ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runSteps(t, steps)
+	for _, name := range []string{"lab-vm", "lab-ct"} {
+		if err := bobSignsIn(guest(name)); err != nil {
+			t.Fatalf("Bob signs in to %s before the rollback: %v", name, err)
+		}
+	}
+
+	// Each rolls back: the file goes, Bob's account comes back.
+	for _, name := range []string{"lab-vm", "lab-ct"} {
+		m := guest(name)
+		choice, err := svc.SnapshotChoiceFor(ctx, m.ID, "before")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, report := labStep(t, svc, engine, grace, RollbackGuestKind, choice)
+		if report.State != changes.Succeeded || len(p.Steps) != 3 {
+			t.Fatalf("rolling %s back: %+v", name, report.Steps)
+		}
+		if out := run(m, "if [ -e "+marker+" ]; then echo kept; else echo gone; fi"); out != "gone" {
+			t.Errorf("the file written after the snapshot on %s: %s", name, out)
+		}
+		if err := bobSignsIn(m); err != nil {
+			t.Errorf("Bob signs in to %s after the rollback: %v", name, err)
+		}
+		if after := bootID(m); after == booted[name] {
+			t.Errorf("%s did not start again from the snapshot", name)
+		}
+		if _, report := labStep(t, svc, engine, grace, DeleteSnapshotKind, choice); report.State != changes.Succeeded {
+			t.Fatalf("deleting %s's snapshot: %+v", name, report.Steps)
+		}
+		if m = guest(name); len(m.Cluster.Guest.Snapshots) != 0 {
+			t.Errorf("%s keeps %+v", name, m.Cluster.Guest.Snapshots)
+		}
+	}
+
+	// Each is copied while it runs, beside the original.
+	for _, name := range []string{"lab-vm", "lab-ct"} {
+		original := guest(name)
+		p, err := svc.CloneGuestParametersFor(ctx, grace, original.ID, name+"2", 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, report := labStep(t, svc, engine, grace, CloneGuestKind, p); report.State != changes.Succeeded {
+			t.Fatalf("copying %s: %+v", name, report.Steps)
+		}
+		copied := guest(name + "2")
+		if copied.State != Built || copied.Address == original.Address || copied.Cluster.Guest.Node != original.Cluster.Guest.Node {
+			t.Errorf("%s2 is recorded as %+v", name, copied)
+		}
+		signIn(copied)
+		ids := map[string]string{}
+		for _, m := range []Machine{original, copied} {
+			out := strings.Fields(run(m, "hostname; cat /etc/machine-id; sudo -n cat /home/lanvoy/.ssh/authorized_keys | wc -l"))
+			t.Logf("%s: %q", m.HostName, out)
+			if len(out) != 3 || out[0] != m.HostName || out[2] != "1" {
+				t.Errorf("%s answers %q", m.HostName, out)
+				continue
+			}
+			ids[m.HostName] = out[1]
+		}
+		if ids[original.HostName] == ids[copied.HostName] {
+			t.Errorf("%s and its copy share the machine ID %s", name, ids[original.HostName])
+		}
+		var keys []string
+		if err := db.Superuser.QueryRow(ctx, "SELECT array_agg(host_key) FROM live.machine_access WHERE machine_id IN ($1, $2)", original.ID, copied.ID).Scan(&keys); err != nil {
+			t.Fatal(err)
+		}
+		if len(keys) != 2 || keys[0] == keys[1] {
+			t.Errorf("%s and its copy share their host key", name)
+		}
+		if _, report := labStep(t, svc, engine, grace, DeleteGuestKind, DeleteGuestParameters{Machine: copied.ID, RequestedBy: grace}); report.State != changes.Succeeded {
+			t.Fatalf("deleting %s2: %+v", name, report.Steps)
+		}
+	}
+
+	// lab-vm moves while it runs; lab-ct, with a brief stop.
+	for _, name := range []string{"lab-vm", "lab-ct"} {
+		m := guest(name)
+		before, from := bootID(m), m.Cluster.Guest.Node
+		_, suggested, reason, err := svc.MigrationRoom(ctx, m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s: Lanvoy suggests moving it from %s to %s, with the %s", name, from, suggested, reason)
+		p, err := svc.MigrateGuestParametersFor(ctx, m.ID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, report := labStep(t, svc, engine, grace, MigrateGuestKind, p); report.State != changes.Succeeded {
+			t.Fatalf("moving %s: %+v", name, report.Steps)
+		}
+		if m = guest(name); m.Cluster.Guest.Node != suggested || m.Cluster.Guest.Node == from {
+			t.Errorf("%s is on %s, not %s", name, m.Cluster.Guest.Node, suggested)
+		}
+		after := bootID(m)
+		switch {
+		case name == "lab-vm" && after != before:
+			t.Errorf("lab-vm restarted as it moved")
+		case name == "lab-ct" && after == before:
+			t.Errorf("lab-ct did not start anew on %s", m.Cluster.Guest.Node)
+		}
 	}
 }
 

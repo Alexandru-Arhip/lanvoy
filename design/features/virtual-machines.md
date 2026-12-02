@@ -47,6 +47,25 @@ Forms Proxmox VE clusters and runs their virtual machines and LXC containers.
 - Processors and memory change while a container runs; a running virtual machine takes them at a restart, which the preview shows. A disk only grows, while the guest runs.
 - Deleting a guest stops it, deletes it with its disks, and gives its addresses back to the plan; it leaves the machines list.
 
+## Copying a guest
+
+- A clone is a full copy of a guest Lanvoy built, on its member and storage, with its resources, made while the original runs. Proxmox VE has a virtual machine's guest agent freeze its filesystems while the copy completes, and copies a running container only from a snapshot, which Lanvoy takes, then deletes; a running container on storage that takes no snapshots must be shut down first. A linked clone needs a template, which cannot run, in place of the original; a copy on another member, shared storage. The copy moves afterward instead.
+- The copy takes a new identity before it reaches the network. Proxmox VE gives its cards new MAC addresses, while the original's network settings select theirs by that address, so they never apply to the copy. A virtual machine takes a new seed for cloud-init, whose new instance ID has cloud-init set its name, its address from the plan and a host key Lanvoy makes. A container takes its name with its address from Proxmox VE, then its host key from the setup Lanvoy runs inside it. Either gets a new machine ID, and Lanvoy's own account keeps only its new key.
+- The engineer gives the copy's name and its subnet, the original's by default. Lanvoy signs in with the new host key, then adds the emergency account and the engineers' accounts, as for a new guest. A member with less free memory than the copy is given holds it, as Proxmox VE allows, and the preview says so.
+- Lanvoy copies only the guests it built, whose systems it knows take a new identity from it.
+
+## Snapshots
+
+- A snapshot records a guest's disks, without its memory: a running virtual machine's filesystems are frozen through its guest agent while it is taken, and a running container is frozen. It needs storage that takes snapshots, such as LVM-thin, ZFS, Ceph or qcow2 files; Lanvoy asks Proxmox VE, and refuses where it reports none. The engineer names it, as Proxmox VE requires: a letter, then 1 to 39 letters, digits, hyphens or underscores; a description may follow.
+- Rolling back returns the disks to the snapshot. A running guest stops, starts again from it, and Lanvoy waits until it signs in; a stopped guest stays stopped. Recording memory as well would return a running guest as it was, without a restart, but it takes room as large as that memory, pauses the guest while it is written, leaves its clock stale, along with its connections. Containers cannot record their memory.
+- Right after a rollback, Lanvoy brings the guest's accounts in line with access now, because the snapshot holds them as they were then: people locked out after it are locked again, those given access later get their accounts back with the keys of their profiles, and the emergency keys are set. The snapshot's accounts work only until that step ends, a few seconds after the guest starts, which the preview says. A guest that stays stopped is brought in line when it next answers, flagged meanwhile. Whatever else differs, packages or settings for instance, is recorded as the rollback's result, not an outside change.
+
+## Moving a guest
+
+- The engineer chooses the member, or takes Lanvoy's suggestion, ranked by room as for a new guest. The member needs the guest's storage, under the same name, with room for its disks, and its bridge. For a virtual machine, Proxmox VE's check adds the members it refuses, and a device of its member's own, passed through to it, keeps it where it is.
+- A running virtual machine moves while it runs: its memory, with its disks on its member's own storage, crosses the network encrypted over SSH, on the cluster's first link, as Proxmox VE does by default. A running container shuts down through its system, never by force; Proxmox VE moves it stopped, and Lanvoy starts it on its new member. A stopped guest moves stopped.
+- A move locks the cluster, as creating a guest does, so no other change fills the member it moves to.
+
 ## Maintenance
 
 - Putting a member into maintenance moves every guest away. Virtual machines move while running. LXC containers restart on another member, since Proxmox VE cannot move them while they run, so they stop briefly.
@@ -61,24 +80,24 @@ Forms Proxmox VE clusters and runs their virtual machines and LXC containers.
 
 A guest is a virtual machine or an LXC container.
 
-| Action                    | Steps                                                                                        | Effects                                                                           |
-| ------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Form a cluster            | Install the members, create the cluster on the first, join the others one at a time          | Destroys the data on the members' chosen disks unless they are empty              |
-| Add a member              | Install it, join it, check the cluster agrees                                                | Destroys the data on its chosen disks unless they are empty                       |
-| Remove a member           | Check it holds no guests, shut it down, take it out of the cluster, check the cluster agrees | Stops the member; refused while it holds guests                                   |
-| Create a guest            | Create it from its image or template, start it, sign in to check                             | None                                                                              |
-| Start, shut down, restart | Ask the guest, wait, check its state                                                         | Shutting down or restarting stops what runs on it                                 |
-| Force stop                | Stop the guest without asking it                                                             | Stops what runs on it; unsaved data may be lost                                   |
-| Change resources          | Change processors, memory or disk size, restart if needed                                    | A needed restart stops what runs on it; disks only grow                           |
-| Clone                     | Copy the guest, give the copy its own name and address                                       | None                                                                              |
-| Take a snapshot           | Record the guest's state                                                                     | None                                                                              |
-| Roll back to a snapshot   | Return the guest to the snapshot                                                             | Destroys everything since the snapshot; cannot be undone                          |
-| Delete a snapshot         | Remove it                                                                                    | Destroys the snapshot; cannot be undone                                           |
-| Migrate                   | Move the guest to another member                                                             | A virtual machine keeps running; an LXC container stops briefly                   |
-| Delete a guest            | Stop it, remove it and its disks                                                             | Destroys its data; cannot be undone                                               |
-| Maintenance               | Move every guest away, mark the member                                                       | LXC containers stop briefly; guests that cannot move stop if the engineer chooses |
-| Return from maintenance   | Unmark the member, move guests back if the engineer chose to                                 | LXC containers moved back stop briefly                                            |
-| Update the cluster        | For each member in turn: maintenance, updates, restart if needed, return                     | As for maintenance, one member at a time                                          |
+| Action                    | Steps                                                                                                | Effects                                                                            |
+| ------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Form a cluster            | Install the members, create the cluster on the first, join the others one at a time                  | Destroys the data on the members' chosen disks unless they are empty               |
+| Add a member              | Install it, join it, check the cluster agrees                                                        | Destroys the data on its chosen disks unless they are empty                        |
+| Remove a member           | Check it holds no guests, shut it down, take it out of the cluster, check the cluster agrees         | Stops the member; refused while it holds guests                                    |
+| Create a guest            | Create it from its image or template, start it, sign in to check                                     | None                                                                               |
+| Start, shut down, restart | Ask the guest, wait, check its state                                                                 | Shutting down or restarting stops what runs on it                                  |
+| Force stop                | Stop the guest without asking it                                                                     | Stops what runs on it; unsaved data may be lost                                    |
+| Change resources          | Change processors, memory or disk size, restart if needed                                            | A needed restart stops what runs on it; disks only grow                            |
+| Clone                     | Copy the guest whole, give the copy its own name, address, host key and machine ID, sign in to check | None                                                                               |
+| Take a snapshot           | Record the guest's disks                                                                             | None                                                                               |
+| Roll back to a snapshot   | Return the guest's disks to the snapshot, start it again if it ran, bring its accounts in line       | Destroys everything since the snapshot; cannot be undone; a running guest restarts |
+| Delete a snapshot         | Remove it                                                                                            | Destroys the snapshot; cannot be undone                                            |
+| Migrate                   | Move the guest to another member                                                                     | A virtual machine keeps running; an LXC container stops briefly                    |
+| Delete a guest            | Stop it, remove it and its disks                                                                     | Destroys its data; cannot be undone                                                |
+| Maintenance               | Move every guest away, mark the member                                                               | LXC containers stop briefly; guests that cannot move stop if the engineer chooses  |
+| Return from maintenance   | Unmark the member, move guests back if the engineer chose to                                         | LXC containers moved back stop briefly                                             |
+| Update the cluster        | For each member in turn: maintenance, updates, restart if needed, return                             | As for maintenance, one member at a time                                           |
 
 ## What Lanvoy reads
 
@@ -94,7 +113,7 @@ A guest is a virtual machine or an LXC container.
 ## Failures
 
 - A member that fails to join stops the change. It stays installed but outside the cluster, and retrying joins it: a member that runs Proxmox VE under its name and address is not installed again.
-- A migration that fails leaves the guest running where it was.
+- A move that fails leaves the guest running where it was: Proxmox VE keeps a virtual machine going, and Lanvoy starts a container there again. A container that moved but does not start on its new member stays there, stopped, and the report says so.
 - A guest that fails to move during maintenance stops the change. The report lists the guests that moved, and the member is not marked.
 - A cluster without a majority refuses every change on its members' and guests' systems, and is flagged. Switching a member's power through its management interface stays possible, since starting members is how a cluster regains its majority, and people's accounts follow access changes at once, so a disabled person is locked out.
 - A guest that does not finish its first boot within 10 minutes, or that Lanvoy cannot sign in to, fails the step, with its console's last output in the report: a virtual machine's, or else what its setup printed. The guest stays, and retrying starts it anew, with new keys.

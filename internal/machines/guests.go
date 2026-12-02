@@ -223,6 +223,9 @@ type guestPlan struct {
 	member  memberRef
 	subnet  SubnetFacts
 	keys    []string // The company's emergency keys.
+	// original is the guest a clone copies, which it takes a new identity
+	// from; nil for a guest created from its image.
+	original *Machine
 }
 
 func (g *guestPlan) kindName() string { return kindWord(g.p.Kind) }
@@ -282,21 +285,37 @@ func (a *createGuest) Steps(ctx context.Context) ([]changes.Step, error) {
 		&allowContentStep{s: s, cluster: p.Cluster, storage: imageStorage, content: g.content()},
 		&guestImageStep{g: g},
 		&createGuestStep{g: g},
-		&buildGuestStep{g: g},
 	}
+	rest, err := g.buildSteps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(steps, rest...), nil
+}
+
+// buildSteps are the steps that build a guest once it exists: its first
+// start with its seed or setup, the seed taken away, the emergency account,
+// the terminal's trust and the engineers' accounts, then a read of its
+// cluster.
+func (g *guestPlan) buildSteps(ctx context.Context) ([]changes.Step, error) {
+	s, p := g.s, g.p
+	steps := []changes.Step{&buildGuestStep{g: g}}
 	if p.Kind == proxmox.VirtualMachine {
 		steps = append(steps, &seedGoneStep{g: g})
 	}
 	find := func(ctx context.Context) (int64, error) {
 		id, err := s.guestNamed(ctx, p.Cluster, p.Name)
 		if err == nil && id == 0 {
-			err = fmt.Errorf("%s is not recorded as a guest of the cluster %s", p.Name, c.Name)
+			err = fmt.Errorf("%s is not recorded as a guest of the cluster %s", p.Name, g.cluster)
 		}
 		return id, err
 	}
+	keys := g.keys
 	steps = append(steps, &builtStep{s: s, find: find,
-		name:  fmt.Sprintf("Add the company's %d emergency %s to the account %s, with administrator rights, on %s", len(keys), plural(len(keys), "key", "keys"), EmergencyAccount, p.Name),
-		build: func(m Machine) (changes.Step, error) { return &emergencyStep{s: s, m: m, keys: keys}, nil }})
+		name: fmt.Sprintf("Add the company's %d emergency %s to the account %s, with administrator rights, on %s", len(keys), plural(len(keys), "key", "keys"), EmergencyAccount, p.Name),
+		build: func(_ context.Context, m Machine) (changes.Step, error) {
+			return &emergencyStep{s: s, m: m, keys: keys}, nil
+		}})
 	if s.terminalAuthority != nil {
 		key, err := s.terminalAuthority(ctx)
 		if err != nil {
@@ -304,20 +323,25 @@ func (a *createGuest) Steps(ctx context.Context) ([]changes.Step, error) {
 		}
 		steps = append(steps, &builtStep{s: s, find: find,
 			name:  fmt.Sprintf("Let %s trust Lanvoy's terminal certificates for the accounts it keeps", p.Name),
-			build: func(m Machine) (changes.Step, error) { return &trustStep{s: s, m: m, key: key}, nil }})
+			build: func(_ context.Context, m Machine) (changes.Step, error) { return &trustStep{s: s, m: m, key: key}, nil }})
 	}
 	accounts, err := s.clusterAccounts(ctx, p.Cluster)
 	if err != nil {
 		return nil, err
 	}
+	verb := "Create"
+	if g.original != nil {
+		// The copy holds the original's accounts already.
+		verb = "Keep"
+	}
 	for _, account := range accounts {
 		steps = append(steps, &builtStep{s: s, find: find,
-			name: fmt.Sprintf("Create %s's account, %s, with their keys, on %s", account.Name, account.Username, p.Name),
-			build: func(m Machine) (changes.Step, error) {
+			name: fmt.Sprintf("%s %s's account, %s, with their keys, on %s", verb, account.Name, account.Username, p.Name),
+			build: func(ctx context.Context, m Machine) (changes.Step, error) {
 				return s.accountStep(ctx, account, m)
 			}})
 	}
-	return append(steps, &readClusterStep{s: s, cluster: p.Cluster, name: c.Name}), nil
+	return append(steps, &readClusterStep{s: s, cluster: p.Cluster, name: g.cluster}), nil
 }
 
 func plural(n int, one, many string) string {
@@ -787,6 +811,9 @@ type buildGuestStep struct {
 
 func (st *buildGuestStep) Name() string {
 	g := st.g
+	if g.original != nil {
+		return st.cloneName()
+	}
 	if g.p.Kind == proxmox.VirtualMachine {
 		return fmt.Sprintf("Give %s its first boot's settings through cloud-init, from a seed Lanvoy makes: its name, %s, Lanvoy's own account, a host key Lanvoy makes "+
 			"and the guest agent, from its system's repositories; "+
@@ -873,7 +900,7 @@ func (st *buildGuestStep) Do(ctx context.Context) error {
 		if err := client.Power(ctx, g.p.Member, g.p.Kind, res.ID, proxmox.Start, nil); err != nil {
 			return fmt.Errorf("start %s: %w", g.p.Name, err)
 		}
-		setup, err := containerSetup(keys, s.proxy(ctx))
+		setup, err := containerSetup(keys, s.proxy(ctx), g.original != nil)
 		if err != nil {
 			return err
 		}
@@ -946,11 +973,12 @@ func seedFile(id int) string { return fmt.Sprintf("lanvoy-seed-%d.iso", id) }
 
 // seedFiles are a virtual machine's seed for cloud-init's NoCloud source,
 // each in JSON, which its YAML reads: meta-data, with a new instance ID, so
-// a seed made again runs again; user-data, with its name, Lanvoy's own
-// account with sudo, and the host key Lanvoy made, as an installation sets
-// them, and the guest agent, from the system's repositories, through the
-// company's proxy where there is one; network-config, with its address on
-// its card.
+// a seed made again runs again, and a clone takes a new identity; user-data,
+// with its name, Lanvoy's own account with sudo, and the host key Lanvoy
+// made, as an installation sets them, and the guest agent, from the
+// system's repositories, through the company's proxy where there is one;
+// network-config, with its address on its card, which its MAC address
+// picks, so a clone, whose cards have new ones, never takes the original's.
 func (g *guestPlan) seedFiles(mac string, keys installKeys, proxy string) (map[string][]byte, error) {
 	var instance [8]byte
 	_, _ = rand.Read(instance[:])
@@ -976,11 +1004,23 @@ func (g *guestPlan) seedFiles(mac string, keys installKeys, proxy string) (map[s
 			"ed25519_private": string(pem.EncodeToMemory(host)),
 			"ed25519_public":  strings.TrimSpace(string(ssh.MarshalAuthorizedKey(keys.hostPublic))),
 		},
-		"write_files": []map[string]string{
-			{"path": "/etc/sudoers.d/" + AccountName, "permissions": "0440", "content": AccountName + " ALL=(ALL) NOPASSWD:ALL\n"},
-			{"path": "/etc/ssh/sshd_config.d/10-lanvoy.conf", "permissions": "0644", "content": "PasswordAuthentication no\nKbdInteractiveAuthentication no\n"},
-		},
 	}
+	writeFiles := []map[string]any{
+		{"path": "/etc/sudoers.d/" + AccountName, "permissions": "0440", "content": AccountName + " ALL=(ALL) NOPASSWD:ALL\n"},
+		{"path": "/etc/ssh/sshd_config.d/10-lanvoy.conf", "permissions": "0644", "content": "PasswordAuthentication no\nKbdInteractiveAuthentication no\n"},
+	}
+	if g.original != nil {
+		// A copy takes a new machine ID early in its first boot, and its
+		// account of Lanvoy's the new key alone, once cloud-init has added it
+		// beside the original's.
+		user["bootcmd"] = [][]string{{"cloud-init-per", "instance", "lanvoy-machine-id", "sh", "-c",
+			"rm -f /etc/machine-id /var/lib/dbus/machine-id && systemd-machine-id-setup"}}
+		writeFiles = append(writeFiles, map[string]any{
+			"path": "/home/" + AccountName + "/.ssh/authorized_keys", "permissions": "0600", "owner": AccountName + ":" + AccountName, "defer": true,
+			"content": string(ssh.MarshalAuthorizedKey(keys.lanvoyPublic)),
+		})
+	}
+	user["write_files"] = writeFiles
 	if g.subnet.Domain != "" {
 		user["fqdn"] = g.p.Name + "." + g.subnet.Domain
 	}
@@ -1049,20 +1089,25 @@ exec pct exec "$id" -- sh -s`
 
 // containerSetup is what a container runs to be built, as an installation
 // leaves a system: Lanvoy's own account with sudo, and the host key Lanvoy
-// made, once its network is up. Sudo and the SSH server come from the
-// system's repositories, through the company's proxy, where the template
-// lacks them.
-func containerSetup(keys installKeys, proxy string) ([]byte, error) {
+// made, once its network is up, with a new machine ID for a clone. Sudo and
+// the SSH server come from the system's repositories, through the company's
+// proxy, where the template lacks them.
+func containerSetup(keys installKeys, proxy string, newIdentity bool) ([]byte, error) {
 	host, err := ssh.MarshalPrivateKey(keys.host, "")
 	if err != nil {
 		return nil, err
 	}
 	b64 := func(data []byte) string { return base64.StdEncoding.EncodeToString(data) }
+	identity := "0"
+	if newIdentity {
+		identity = "1"
+	}
 	values := strings.NewReplacer(
 		"{lanvoy}", b64(ssh.MarshalAuthorizedKey(keys.lanvoyPublic)),
 		"{host}", b64(pem.EncodeToMemory(host)),
 		"{host_public}", b64(ssh.MarshalAuthorizedKey(keys.hostPublic)),
 		"{proxy}", shellQuote(proxy),
+		"{new_identity}", identity,
 	)
 	return []byte(values.Replace(containerSetupInside)), nil
 }
@@ -1078,6 +1123,7 @@ lanvoy_keys={lanvoy}
 host_key={host}
 host_key_public={host_public}
 proxy={proxy}
+new_identity={new_identity}
 tries=0
 until ip -4 route show default | grep -q default; do
 	tries=$((tries + 1))
@@ -1111,6 +1157,10 @@ umask 022
 printf "%s" "$host_key_public" | base64 -d >/etc/ssh/ssh_host_ed25519_key.pub
 mkdir -p /etc/ssh/sshd_config.d
 printf "PasswordAuthentication no\nKbdInteractiveAuthentication no\n" >/etc/ssh/sshd_config.d/10-lanvoy.conf
+if [ "$new_identity" = 1 ]; then
+	rm -f /etc/machine-id /var/lib/dbus/machine-id
+	systemd-machine-id-setup >/dev/null 2>&1 || dbus-uuidgen --ensure=/etc/machine-id
+fi
 systemctl enable ssh >/dev/null 2>&1 || true
 systemctl restart ssh
 `

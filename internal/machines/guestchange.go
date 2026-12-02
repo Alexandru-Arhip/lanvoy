@@ -43,25 +43,61 @@ func (s *Service) guestOf(ctx context.Context, id int64) (Machine, Guest, error)
 // errGuestGone means the cluster holds the guest no more.
 var errGuestGone = errors.New("the cluster holds the guest no more")
 
-// guestNow returns the guest as its cluster lists it now, on the member that
-// holds it now; or, for a guest just created, which the cluster's list lags
-// behind, as the member the record names lists it.
+// guestNow returns the guest on the member that holds it now. The cluster's
+// list lags by up to ten seconds behind a guest just created, moved or
+// deleted, so the member it names is asked first, then the member the
+// record names, then the others; what the list gives beside the member
+// stays.
 func guestNow(ctx context.Context, client *proxmox.Client, g Guest) (proxmox.GuestResources, error) {
 	r, err := client.Resources(ctx)
 	if err != nil {
 		return proxmox.GuestResources{}, err
 	}
+	listed := proxmox.GuestResources{}
+	var nodes []string
 	for _, res := range r.Guests {
 		if res.ID == g.ID && res.Kind == g.Kind {
+			listed = res
+			nodes = append(nodes, res.Node)
+		}
+	}
+	nodes = append(nodes, g.Node)
+	online := map[string]bool{}
+	for _, m := range r.Members {
+		nodes = append(nodes, m.Name)
+		online[m.Name] = m.Online
+	}
+	asked := map[string]bool{}
+	var unanswered error
+	for _, node := range nodes {
+		if node == "" || asked[node] {
+			continue
+		}
+		asked[node] = true
+		guests, err := client.NodeGuests(ctx, node, g.Kind)
+		if err != nil {
+			if online[node] {
+				unanswered = err
+			}
+			continue
+		}
+		for _, res := range guests {
+			if res.ID != g.ID {
+				continue
+			}
+			if listed.ID != 0 {
+				listed.Node, listed.State = res.Node, res.State
+				return listed, nil
+			}
 			return res, nil
 		}
 	}
-	if guests, err := client.NodeGuests(ctx, g.Node, g.Kind); err == nil {
-		for _, res := range guests {
-			if res.ID == g.ID {
-				return res, nil
-			}
-		}
+	switch {
+	case unanswered != nil && listed.ID != 0:
+		// A member that holds it may not answer: the list stands.
+		return listed, nil
+	case unanswered != nil:
+		return proxmox.GuestResources{}, unanswered
 	}
 	return proxmox.GuestResources{}, fmt.Errorf("%w: the %s %d", errGuestGone, kindWord(g.Kind), g.ID)
 }
@@ -89,10 +125,10 @@ func (st *guestPowerStep) Name() string {
 	}
 	switch st.action {
 	case proxmox.Start:
-		return fmt.Sprintf("Start the %s %s through its cluster, and wait %s", kind, name, answers)
+		return fmt.Sprintf("Start the %s %s through its cluster%s, and wait %s", kind, name, st.why, answers)
 	case proxmox.Shutdown:
-		return fmt.Sprintf("Shut down the %s %s through its cluster, asking its operating system, and wait up to %s until it stops; "+
-			"Lanvoy never stops it by force on its own", kind, name, durationWords(st.s.powerTimeout))
+		return fmt.Sprintf("Shut down the %s %s through its cluster%s, asking its operating system, and wait up to %s until it stops; "+
+			"Lanvoy never stops it by force on its own", kind, name, st.why, durationWords(st.s.powerTimeout))
 	case proxmox.Reboot:
 		return fmt.Sprintf("Restart the %s %s through its cluster%s, asking its operating system, and wait %s again", kind, name, st.why, answers)
 	}

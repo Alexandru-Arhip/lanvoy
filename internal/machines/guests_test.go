@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -101,6 +102,11 @@ type guestFixture struct {
 	dialer  *pretendDialer
 	// silent: guests Lanvoy starts never answer.
 	silent atomic.Bool
+	// seeds holds the files of each seed a virtual machine started from,
+	// by its ID.
+	seeds sync.Map
+	// setups holds what each container's setup was given, by its ID.
+	setups sync.Map
 }
 
 func newGuestFixture(t *testing.T) *guestFixture {
@@ -220,6 +226,7 @@ func (g *guestFixture) started(t *testing.T, guest proxmoxtest.Guest) {
 		t.Errorf("the seed: %v", err)
 		return
 	}
+	g.seeds.Store(guest.ID, files)
 	var user struct {
 		Users []struct {
 			Keys []string `json:"ssh_authorized_keys"`
@@ -287,6 +294,7 @@ func (g *guestFixture) setUpContainer(t *testing.T) func(int, []byte) error {
 				values[k] = v
 			}
 		}
+		g.setups.Store(id, values)
 		decode := func(k string) []byte {
 			data, _ := base64.StdEncoding.DecodeString(values[k])
 			return data

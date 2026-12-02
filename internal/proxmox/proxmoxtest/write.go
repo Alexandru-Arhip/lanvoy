@@ -106,6 +106,9 @@ var (
 // serveRead answers the reads that changing guests needs; false for a path
 // it does not know.
 func (c *Cluster) serveRead(w http.ResponseWriter, r *http.Request, path string) bool {
+	if c.serveCopyRead(w, r, path) {
+		return true
+	}
 	switch {
 	case path == "/cluster/nextid":
 		id := 100
@@ -212,7 +215,7 @@ var (
 	downloadPath = regexp.MustCompile(`^/nodes/([^/]+)/storage/([^/]+)/(download-url|upload)$`)
 	volumePath   = regexp.MustCompile(`^/nodes/([^/]+)/storage/([^/]+)/content/(.+)$`)
 	createPath   = regexp.MustCompile(`^/nodes/([^/]+)/(qemu|lxc)$`)
-	guestWrite   = regexp.MustCompile(`^/nodes/([^/]+)/(qemu|lxc)/(\d+)(/config|/resize|/status/(start|shutdown|reboot|stop))?$`)
+	guestWrite   = regexp.MustCompile(`^/nodes/([^/]+)/(qemu|lxc)/(\d+)(/config|/resize|/status/(start|shutdown|reboot|stop)|/clone|/migrate|/snapshot|/snapshot/([^/]+)(/rollback)?)?$`)
 )
 
 // serveWrite answers a request that changes something, as a member does:
@@ -281,6 +284,16 @@ func (c *Cluster) serveWrite(w http.ResponseWriter, r *http.Request, path string
 			c.resize(w, g, form)
 		case m[5] != "" && r.Method == http.MethodPost:
 			c.power(w, path, g, m[5], form)
+		case m[4] == "/clone" && r.Method == http.MethodPost:
+			c.clone(w, path, g, form)
+		case m[4] == "/migrate" && r.Method == http.MethodPost:
+			c.migrate(w, path, g, form)
+		case m[4] == "/snapshot" && r.Method == http.MethodPost:
+			c.snapshot(w, path, g, form)
+		case m[6] != "" && m[7] != "" && r.Method == http.MethodPost:
+			c.rollback(w, path, g, m[6])
+		case m[6] != "" && m[7] == "" && r.Method == http.MethodDelete:
+			c.deleteSnapshot(w, path, g, m[6])
 		default:
 			refuse(w, http.StatusNotImplemented, "Method '"+r.Method+" "+path+"' not implemented")
 		}

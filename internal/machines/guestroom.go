@@ -72,6 +72,14 @@ func (s *Service) Room(ctx context.Context, cluster int64, needs GuestNeeds) ([]
 		r.Short = r.Holds && r.Free < needs.Memory
 		rooms = append(rooms, r)
 	}
+	rooms, suggested, reason := ranked(rooms)
+	return rooms, suggested, reason, nil
+}
+
+// ranked sorts rooms: those that can hold the guest first, by free memory
+// compared to the MiB, then by name; then the others. It returns the member
+// Lanvoy suggests, empty when none can hold the guest, and why.
+func ranked(rooms []MemberRoom) ([]MemberRoom, string, string) {
 	slices.SortStableFunc(rooms, func(a, b MemberRoom) int {
 		switch {
 		case a.Holds != b.Holds:
@@ -88,9 +96,9 @@ func (s *Service) Room(ctx context.Context, cluster int64, needs GuestNeeds) ([]
 		return strings.Compare(a.Member, b.Member)
 	})
 	if len(rooms) == 0 || !rooms[0].Holds {
-		return rooms, "", "no member can hold it", nil
+		return rooms, "", "no member can hold it"
 	}
-	return rooms, rooms[0].Member, suggestion(rooms), nil
+	return rooms, rooms[0].Member, suggestion(rooms)
 }
 
 // suggestion says why Lanvoy suggests the first of rooms: memory is compared
