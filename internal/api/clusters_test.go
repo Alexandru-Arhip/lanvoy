@@ -175,3 +175,51 @@ func TestGuestsAreCreatedChangedAndDeletedThroughTheAPI(t *testing.T) {
 		t.Errorf("deleting a member as a guest: %d", resp.StatusCode)
 	}
 }
+
+func TestGuestsAreCopiedSnapshottedAndMovedThroughTheAPI(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	_, member, guest := f.addCluster(t)
+	if _, err := f.db.Superuser.Exec(t.Context(), `
+		UPDATE live.machines SET guest = jsonb_set(guest, '{snapshots}', '[{"name": "before", "taken": "2026-12-01T09:00:00Z", "description": "the first"}]')
+		WHERE id = $1`, guest); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		method, path, body string
+		status             int
+		want               string
+	}{
+		{http.MethodPost, fmt.Sprintf("/machines/%d/clone", guest), `{"name": "db2", "subnet": 1}`, http.StatusUnprocessableEntity,
+			"Lanvoy copies only the guests it built, whose systems take a new identity from it; db is not one"},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/clone", guest), `{"name": "db2", "subnet": 0}`, http.StatusUnprocessableEntity,
+			"a copy needs a subnet of the plan for its address"},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/clone", guest), `{"name": "Db 2", "subnet": 1}`, http.StatusUnprocessableEntity, "is no host name"},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/clone", guest+100), `{"name": "db2", "subnet": 1}`, http.StatusNotFound, ""},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/snapshots", guest), `{"name": "1st"}`, http.StatusUnprocessableEntity,
+			"a snapshot's name starts with a letter"},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/snapshots", guest), `{"name": "before", "description": "again"}`, http.StatusUnprocessableEntity,
+			"db has a snapshot called before already"},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/snapshots", guest), `{"name": "second", "description": "` + strings.Repeat("x", 1001) + `"}`,
+			http.StatusUnprocessableEntity, "a snapshot's description holds at most 1000 characters"},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/snapshots", guest), `{"name": "second"}`, http.StatusUnprocessableEntity,
+			"keeps no API token for the cluster"},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/snapshots", member), `{"name": "second"}`, http.StatusUnprocessableEntity,
+			"lab-pve is no guest of a cluster"},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/snapshots/before/rollback", guest), "", http.StatusCreated,
+			"Roll the virtual machine db back to its snapshot before, taken 2026-12-01 09:00 UTC: its disk returns to that moment; Proxmox VE stops it first"},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/snapshots/after/rollback", guest), "", http.StatusUnprocessableEntity,
+			"db has no snapshot called after"},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/snapshots/before/delete", guest), "", http.StatusCreated,
+			"Delete the snapshot before of the virtual machine db, taken 2026-12-01 09:00 UTC"},
+		{http.MethodGet, fmt.Sprintf("/machines/%d/migration", guest), "", http.StatusUnprocessableEntity, "keeps no API token for the cluster"},
+		{http.MethodGet, fmt.Sprintf("/machines/%d/migration", guest+100), "", http.StatusNotFound, ""},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/migrate", guest), `{"member": "lab-pve"}`, http.StatusUnprocessableEntity, "db is on lab-pve already"},
+		{http.MethodPost, fmt.Sprintf("/machines/%d/migrate", guest), `{}`, http.StatusUnprocessableEntity, "keeps no API token for the cluster"},
+	} {
+		resp, body := f.do(t, c.method, c.path, c.body)
+		if resp.StatusCode != c.status || !strings.Contains(string(body), c.want) {
+			t.Errorf("%s %s %s: %d %s, want %d %q", c.method, c.path, c.body, resp.StatusCode, body, c.status, c.want)
+		}
+	}
+}

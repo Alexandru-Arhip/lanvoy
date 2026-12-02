@@ -4147,4 +4147,166 @@ describe("guests", () => {
       );
     });
   });
+
+  test("a guest is copied, snapshotted, rolled back and moved from its page", async () => {
+    const app = {
+      id: 30,
+      systemUuid: "6f1c2a9e-0000-4000-8000-000000000102",
+      serialNumber: "",
+      osReached: true,
+      address: "10.150.20.5",
+      state: "built",
+      connectedAt: "2026-12-02T10:00:00Z",
+      hostName: "app",
+      distribution: "debian",
+      version: "13",
+      kernel: "6.12",
+      timeZone: "Etc/UTC",
+      products: [],
+      approvalForEveryChange: false,
+      localUsers: [],
+      reachable: true,
+      missedReads: 0,
+      readError: "",
+      maker: "",
+      model: "",
+      virtualization: "kvm",
+      physical: false,
+      cluster: {
+        id: 4,
+        name: "lab",
+        host: 22,
+        majority: true,
+        guest: {
+          kind: "qemu",
+          id: 102,
+          name: "app",
+          node: "lab-m2",
+          state: "running",
+          template: false,
+          cpus: 1,
+          memory: 512 * 2 ** 20,
+          disks: [
+            {
+              name: "scsi0",
+              storage: "local-lvm",
+              volume: "vm-102-disk-0",
+              size: 4 * 2 ** 30,
+            },
+          ],
+          cards: [],
+          snapshots: [
+            {
+              name: "before",
+              taken: "2026-12-02T09:00:00Z",
+              description: "the first",
+            },
+          ],
+          interfaces: [],
+          readAt: "2026-12-02T10:05:00Z",
+        },
+      },
+    };
+    // The guest's own subnet comes second, so the copy's is not the first by chance.
+    const twoSubnets = {
+      ...plan,
+      subnets: [
+        {
+          ...plan.subnets[0],
+          id: 2,
+          network: "10.150.10.0/24",
+          vlan: { vlanId: 10 },
+          purpose: "office",
+        },
+        ...plan.subnets,
+      ],
+    };
+    const migration = {
+      members: [
+        {
+          member: "lab-m1",
+          machine: 21,
+          free: 3 * 2 ** 30,
+          holds: true,
+          short: false,
+        },
+      ],
+      suggested: "lab-m1",
+      reason: "only member that can hold it: 3 GiB not given to running guests",
+    };
+    // The previews are left unanswered, so the page stays while each is sent.
+    const requests = renderApp("/machines/30", [
+      session,
+      { method: "GET", path: "/machines/30", status: 200, body: app },
+      { method: "GET", path: "/history", status: 200, body: [] },
+      { method: "GET", path: "/plan", status: 200, body: twoSubnets },
+      {
+        method: "GET",
+        path: "/machines/30/migration",
+        status: 200,
+        body: migration,
+      },
+    ]);
+    const sent = (path: string) =>
+      requests.find((r) => r.method === "POST" && r.path === `/api/v1${path}`);
+    const snapshots = await screen.findByTestId("guest-snapshots");
+    expect(snapshots.textContent).toContain("before");
+    expect(snapshots.textContent).toContain(": the first");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview rolling back to before" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Preview deleting the snapshot before",
+      }),
+    );
+    fireEvent.change(screen.getByLabelText("Snapshot name"), {
+      target: { value: "second" },
+    });
+    fireEvent.change(screen.getByLabelText("Description"), {
+      target: { value: "before the upgrade" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview taking a snapshot" }),
+    );
+    await waitFor(() => {
+      expect(sent("/machines/30/snapshots")?.body).toEqual({
+        name: "second",
+        description: "before the upgrade",
+      });
+    });
+    expect(sent("/machines/30/snapshots/before/rollback")).toBeDefined();
+    expect(sent("/machines/30/snapshots/before/delete")).toBeDefined();
+
+    fireEvent.change(screen.getByLabelText("Copy's name"), {
+      target: { value: "app2" },
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByLabelText<HTMLSelectElement>("Subnet of the copy's address")
+          .value,
+      ).toBe("3");
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview copying app" }),
+    );
+    await waitFor(() => {
+      expect(sent("/machines/30/clone")?.body).toEqual({
+        name: "app2",
+        subnet: 3,
+      });
+    });
+
+    const room = await screen.findByTestId("migration-room");
+    expect(room.textContent).toContain(
+      "Lanvoy suggests lab-m1, with the only member that can hold it",
+    );
+    fireEvent.change(screen.getByLabelText("Member to move it to"), {
+      target: { value: "lab-m1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview moving app" }));
+    await waitFor(() => {
+      expect(sent("/machines/30/migrate")?.body).toEqual({ member: "lab-m1" });
+    });
+  });
 });

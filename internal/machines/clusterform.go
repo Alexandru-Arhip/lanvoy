@@ -285,7 +285,7 @@ func (s *Service) memberSteps(ctx context.Context, subnet, clusterSubnet int64, 
 	return append(steps, &builtStep{s: s, id: m.Machine,
 		name: fmt.Sprintf("Give %s the %s, for the cluster's traffic; %s restores its settings on its own if Lanvoy cannot reach it on them within %s",
 			m.Name, iface.text(), m.Name, durationWords(RevertAfter)),
-		build: func(built Machine) (changes.Step, error) {
+		build: func(ctx context.Context, built Machine) (changes.Step, error) {
 			st, err := s.netStateOf(ctx, built, nil)
 			if err != nil {
 				return nil, err

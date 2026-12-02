@@ -61,10 +61,10 @@ async function approveOwn(page: Page) {
 }
 
 /** Starts the change on screen and waits for it to succeed. */
-async function startAndSucceed(page: Page) {
+async function startAndSucceed(page: Page, timeout = 60_000) {
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByTestId("state")).toHaveText("succeeded", {
-    timeout: 60_000,
+    timeout,
   });
 }
 
@@ -994,9 +994,20 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     "A member of the cluster lab-pve, which knows it as lab-pve.",
   );
 
-  // A container on lab-pve, previewed: Lanvoy suggests lab-pve, its only
-  // member, and creates it from Debian 13's template; make lab-cluster
-  // creates guests for real.
+  // Debian 13's template, downloaded on the Catalog page, then a container
+  // on lab-pve: Lanvoy suggests lab-pve, its only member, creates it from
+  // that template, and signs in to it. lab-pve's storage, a folder, takes no
+  // container snapshots, so a snapshot is refused with why; a copy of the
+  // container, shut down, is previewed; then the container is deleted. make
+  // lab-cluster runs every action on storage that takes snapshots.
+  await page.getByRole("link", { name: "Catalog", exact: true }).click();
+  const debianTemplate = page.getByTestId("image-debian-13-template");
+  if (!(await debianTemplate.textContent())?.includes("checked")) {
+    await debianTemplate
+      .getByRole("button", { name: "Download the Debian 13 template now" })
+      .click();
+  }
+  await expect(debianTemplate).toContainText("checked", { timeout: 300_000 });
   await page.getByRole("link", { name: "Clusters" }).click();
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await page.getByLabel("Kind").selectOption({ label: "Container" });
@@ -1020,6 +1031,37 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
       /Have lab-pve fetch Debian 13's template from Lanvoy into its storage local/,
     ),
   ).toBeVisible();
+  await startAndSucceed(page, 600_000);
+  const webCT = async () => {
+    await page.getByRole("link", { name: "Machines" }).click();
+    await page.getByRole("link", { name: "web-ct", exact: true }).click();
+    await expect(page.getByTestId("guest-actions")).toBeVisible();
+  };
+  await webCT();
+  await page.getByLabel("Snapshot name").fill("first");
+  await page.getByRole("button", { name: "Preview taking a snapshot" }).click();
+  await expect(
+    page.getByText(
+      "web-ct's disk is on local, which takes no snapshots, as Proxmox VE reports",
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Preview shutting down" }).click();
+  await approveOwn(page);
+  await startAndSucceed(page, 180_000);
+  await webCT();
+  await page.getByLabel("Copy's name").fill("web-ct2");
+  await page.getByRole("button", { name: "Preview copying web-ct" }).click();
+  await expect(
+    page.getByText(
+      /Copy the container web-ct whole as web-ct2 on lab-pve, while it is stopped: its disk onto local/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await webCT();
+  await page
+    .getByRole("button", { name: "Preview deleting web-ct with its disks" })
+    .click();
+  await approveOwn(page);
+  await startAndSucceed(page, 180_000);
 
   // The history, filtered by person: Grace's changes, approvals and runs.
   await page.getByRole("link", { name: "History" }).click();

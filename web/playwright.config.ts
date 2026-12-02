@@ -7,7 +7,8 @@ const address = "192.168.150.1:8444";
 
 export default defineConfig({
   testDir: "e2e",
-  timeout: 10 * 60_000,
+  // The walk downloads a template and creates a container on lab-pve.
+  timeout: 20 * 60_000,
   workers: 1,
   reporter: "list",
   globalSetup: "./e2e/global-setup.ts",

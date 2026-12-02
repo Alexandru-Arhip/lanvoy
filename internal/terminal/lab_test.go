@@ -85,7 +85,9 @@ func (l *lab) run(t *testing.T, person int64, kind string, parameters any) chang
 
 // typeIn types script into a terminal, then exit once it shows done, as a
 // person would, and returns what it showed until the shell ended: what is
-// typed ahead may be dropped, as sudo does.
+// typed ahead may be dropped, as sudo does. done is what script prints, never
+// a part of what is typed, since the terminal may echo a line more than once
+// before it runs.
 func typeIn(t *testing.T, s *Session, script, done string) string {
 	t.Helper()
 	var mu sync.Mutex
@@ -112,7 +114,7 @@ func typeIn(t *testing.T, s *Session, script, done string) string {
 	if _, err := s.Input().Write([]byte(script + "\n")); err != nil {
 		t.Fatalf("type: %v", err)
 	}
-	for deadline := time.Now().Add(30 * time.Second); strings.Count(shown(), done) < 2; time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); !strings.Contains(shown(), done); time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the terminal did not show %q; it showed:\n%s", done, shown())
 		}
@@ -227,7 +229,7 @@ func TestLabTheTerminalSignsInAsTheEngineer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open a terminal on %s: %v", m.name, err)
 		}
-		shown := typeIn(t, session, "id -un; sudo -n true && echo SUDO-OK", "SUDO-OK")
+		shown := typeIn(t, session, "id -un; sudo -n true && printf 'SUDO-%s\\n' OK", "SUDO-OK")
 		select {
 		case <-session.Closed():
 		case <-time.After(10 * time.Second):

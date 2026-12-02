@@ -58,6 +58,9 @@ type State struct {
 	// IgnoresShutdown lists the guests, by ID, that do not answer a request
 	// to shut down.
 	IgnoresShutdown map[int]bool
+	// NoSnapshots lists the storages, by name, that take no snapshots, as
+	// a folder holding raw disks does.
+	NoSnapshots map[string]bool
 	// Lags: the cluster's list of resources gives the guests as they were
 	// at the last Settle, as a real cluster's lags behind its members.
 	Lags bool
@@ -120,6 +123,8 @@ type Cluster struct {
 	// of a guest. Neither may call the cluster.
 	fetch   func(node, url string) ([]byte, error)
 	started func(Guest)
+	// snapshotted and rolledBack are told of each snapshot and rollback.
+	snapshotted, rolledBack func(g Guest, name string)
 }
 
 // New starts a pretend cluster in state. It stops when the test ends.
@@ -447,6 +452,14 @@ func (c *Cluster) serveGuest(w http.ResponseWriter, g Guest, what string) {
 			}
 			if card.VLAN != 0 {
 				value += ",tag=" + strconv.Itoa(card.VLAN)
+			}
+			// A container's card set through the API keeps what it was set
+			// with, with the MAC address Proxmox VE gave it.
+			if set, ok := g.Settings[card.Name]; ok && g.Kind == proxmox.Container {
+				value = set
+				if !strings.Contains(set, "hwaddr=") {
+					value += ",hwaddr=" + strings.ToUpper(card.MAC)
+				}
 			}
 			cfg[card.Name] = value
 		}

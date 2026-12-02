@@ -417,6 +417,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview copying a guest Lanvoy built, with its own name and address
+         * @description A full copy on the original's member and storage, with its
+         *     resources, made while it runs. The copy takes a new identity at its
+         *     first start: its name, its address from the plan, a host key Lanvoy
+         *     makes and a new machine ID, then the accounts as creating a guest
+         *     gives them.
+         */
+        post: operations["previewCloneGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview taking a snapshot of a guest's disks
+         * @description Disks only, without memory: a running virtual machine's filesystems
+         *     are frozen through its guest agent while it is taken. Refused where
+         *     Proxmox VE reports that the disks' storage takes no snapshots.
+         */
+        post: operations["previewSnapshotGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/snapshots/{snapshot}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description The snapshot's name. */
+                snapshot: components["parameters"]["SnapshotName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview rolling a guest back to a snapshot
+         * @description Destroys everything its disks took since, which cannot be undone. A
+         *     running guest stops, then starts again from the snapshot; its
+         *     accounts are then brought in line with access as it stands.
+         */
+        post: operations["previewRollbackGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/snapshots/{snapshot}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description The snapshot's name. */
+                snapshot: components["parameters"]["SnapshotName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview deleting a guest's snapshot
+         * @description Destroys the snapshot, which cannot be undone.
+         */
+        post: operations["previewDeleteSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/migration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The room each other member has for a guest, and the member Lanvoy suggests it moves to
+         * @description As for a new guest, beside the member that holds it now. For a
+         *     virtual machine, the members Proxmox VE refuses come last, with
+         *     why; a device of its member's own keeps it where it is.
+         */
+        get: operations["getMigrationRoom"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/migrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview moving a guest to another member
+         * @description A running virtual machine moves while it runs. A running container
+         *     shuts down through its system, moves, and starts on its new member.
+         *     A move that fails leaves the guest running where it was.
+         */
+        post: operations["previewMigrateGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}/identity": {
         parameters: {
             query?: never;
@@ -2571,6 +2719,24 @@ export interface components {
              */
             disk?: number;
         };
+        CloneGuestRequest: {
+            /** @description The copy's name. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The plan subnet the copy takes its address in.
+             */
+            subnet: number;
+        };
+        SnapshotRequest: {
+            /** @description A letter, then 1 to 39 letters, digits, hyphens or underscores. */
+            name: string;
+            description?: string;
+        };
+        MigrateGuestRequest: {
+            /** @description The member it moves to; absent for the one Lanvoy suggests. */
+            member?: string;
+        };
         AddMemberRequest: {
             /** Format: int64 */
             machine: number;
@@ -3728,6 +3894,8 @@ export interface components {
         /** @description The local user's name. */
         LocalUsername: string;
         MachineID: number;
+        /** @description The snapshot's name. */
+        SnapshotName: string;
         ClusterID: number;
         StickID: number;
         PersonID: number;
@@ -4189,6 +4357,135 @@ export interface operations {
         requestBody?: never;
         responses: {
             201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewCloneGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloneGuestRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewSnapshotGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnapshotRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRollbackGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description The snapshot's name. */
+                snapshot: components["parameters"]["SnapshotName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewDeleteSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description The snapshot's name. */
+                snapshot: components["parameters"]["SnapshotName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getMigrationRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The members, from the most room. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterRoom"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewMigrateGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrateGuestRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];

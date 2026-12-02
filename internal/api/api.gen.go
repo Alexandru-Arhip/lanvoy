@@ -1220,6 +1220,15 @@ type ChosenPackage struct {
 // ChosenPackageOrigin Where it came from; unknown while the machine has no package lists.
 type ChosenPackageOrigin string
 
+// CloneGuestRequest defines model for CloneGuestRequest.
+type CloneGuestRequest struct {
+	// Name The copy's name.
+	Name string `json:"name"`
+
+	// Subnet The plan subnet the copy takes its address in.
+	Subnet int64 `json:"subnet"`
+}
+
 // Cluster A Proxmox VE cluster, identified by Proxmox VE's own cluster ID, with
 // what Lanvoy read of it last, at readAt; an unreachable cluster keeps
 // it. A lone member is a cluster of one.
@@ -2015,6 +2024,12 @@ type MemoryModule struct {
 	Type        string `json:"type"`
 }
 
+// MigrateGuestRequest defines model for MigrateGuestRequest.
+type MigrateGuestRequest struct {
+	// Member The member it moves to; absent for the one Lanvoy suggests.
+	Member *string `json:"member,omitempty"`
+}
+
 // NetworkCard defines model for NetworkCard.
 type NetworkCard struct {
 	Health    string `json:"health"`
@@ -2502,6 +2517,14 @@ type SignIn struct {
 	Username string `json:"username"`
 }
 
+// SnapshotRequest defines model for SnapshotRequest.
+type SnapshotRequest struct {
+	Description *string `json:"description,omitempty"`
+
+	// Name A letter, then 1 to 39 letters, digits, hyphens or underscores.
+	Name string `json:"name"`
+}
+
 // StepReport defines model for StepReport.
 type StepReport struct {
 	Destroys []string `json:"destroys"`
@@ -2690,6 +2713,9 @@ type MachineID = int64
 // PersonID defines model for PersonID.
 type PersonID = int64
 
+// SnapshotName defines model for SnapshotName.
+type SnapshotName = string
+
 // StickID defines model for StickID.
 type StickID = int64
 
@@ -2833,6 +2859,9 @@ type PreviewConnectInterfaceJSONRequestBody = ConnectInterfaceRequest
 // PreviewApprovalForEveryChangeJSONRequestBody defines body for PreviewApprovalForEveryChange for application/json ContentType.
 type PreviewApprovalForEveryChangeJSONRequestBody = ApprovalMark
 
+// PreviewCloneGuestJSONRequestBody defines body for PreviewCloneGuest for application/json ContentType.
+type PreviewCloneGuestJSONRequestBody = CloneGuestRequest
+
 // ConfirmIdentityJSONRequestBody defines body for ConfirmIdentity for application/json ContentType.
 type ConfirmIdentityJSONRequestBody = IdentityConfirmation
 
@@ -2841,6 +2870,9 @@ type PreviewInspectJSONRequestBody = InspectRequest
 
 // PreviewInstallJSONRequestBody defines body for PreviewInstall for application/json ContentType.
 type PreviewInstallJSONRequestBody = InstallRequest
+
+// PreviewMigrateGuestJSONRequestBody defines body for PreviewMigrateGuest for application/json ContentType.
+type PreviewMigrateGuestJSONRequestBody = MigrateGuestRequest
 
 // PreviewRenameJSONRequestBody defines body for PreviewRename for application/json ContentType.
 type PreviewRenameJSONRequestBody = RenameRequest
@@ -2853,6 +2885,9 @@ type PreviewNetworkRemovalJSONRequestBody = NetworkRemovalRequest
 
 // PreviewChangeGuestJSONRequestBody defines body for PreviewChangeGuest for application/json ContentType.
 type PreviewChangeGuestJSONRequestBody = GuestResourcesRequest
+
+// PreviewSnapshotGuestJSONRequestBody defines body for PreviewSnapshotGuest for application/json ContentType.
+type PreviewSnapshotGuestJSONRequestBody = SnapshotRequest
 
 // PreviewTimeZoneJSONRequestBody defines body for PreviewTimeZone for application/json ContentType.
 type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
@@ -3096,6 +3131,9 @@ type ServerInterface interface {
 	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
 	// (POST /machines/{machine}/approval)
 	PreviewApprovalForEveryChange(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewCloneGuest Preview copying a guest Lanvoy built, with its own name and address
+	// (POST /machines/{machine}/clone)
+	PreviewCloneGuest(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// CheckConsole Whether one may open the machine's console now
 	// (GET /machines/{machine}/console/check)
 	CheckConsole(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -3114,6 +3152,12 @@ type ServerInterface interface {
 	// PreviewInstall Preview installing a system of the catalog on a machine, over Redfish or a USB stick
 	// (POST /machines/{machine}/install)
 	PreviewInstall(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewMigrateGuest Preview moving a guest to another member
+	// (POST /machines/{machine}/migrate)
+	PreviewMigrateGuest(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// GetMigrationRoom The room each other member has for a guest, and the member Lanvoy suggests it moves to
+	// (GET /machines/{machine}/migration)
+	GetMigrationRoom(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// PreviewRename Preview renaming a machine
 	// (POST /machines/{machine}/name)
 	PreviewRename(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -3126,6 +3170,15 @@ type ServerInterface interface {
 	// PreviewChangeGuest Preview giving a guest processors, memory and a larger disk
 	// (POST /machines/{machine}/resources)
 	PreviewChangeGuest(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewSnapshotGuest Preview taking a snapshot of a guest's disks
+	// (POST /machines/{machine}/snapshots)
+	PreviewSnapshotGuest(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewDeleteSnapshot Preview deleting a guest's snapshot
+	// (POST /machines/{machine}/snapshots/{snapshot}/delete)
+	PreviewDeleteSnapshot(w http.ResponseWriter, r *http.Request, machine MachineID, snapshot SnapshotName)
+	// PreviewRollbackGuest Preview rolling a guest back to a snapshot
+	// (POST /machines/{machine}/snapshots/{snapshot}/rollback)
+	PreviewRollbackGuest(w http.ResponseWriter, r *http.Request, machine MachineID, snapshot SnapshotName)
 	// CheckTerminal Whether one may open a terminal on the machine now
 	// (GET /machines/{machine}/terminal/check)
 	CheckTerminal(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -4507,6 +4560,32 @@ func (siw *ServerInterfaceWrapper) PreviewApprovalForEveryChange(w http.Response
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewCloneGuest operation middleware
+func (siw *ServerInterfaceWrapper) PreviewCloneGuest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewCloneGuest(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CheckConsole operation middleware
 func (siw *ServerInterfaceWrapper) CheckConsole(w http.ResponseWriter, r *http.Request) {
 
@@ -4663,6 +4742,58 @@ func (siw *ServerInterfaceWrapper) PreviewInstall(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewMigrateGuest operation middleware
+func (siw *ServerInterfaceWrapper) PreviewMigrateGuest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewMigrateGuest(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMigrationRoom operation middleware
+func (siw *ServerInterfaceWrapper) GetMigrationRoom(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMigrationRoom(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewRename operation middleware
 func (siw *ServerInterfaceWrapper) PreviewRename(w http.ResponseWriter, r *http.Request) {
 
@@ -4758,6 +4889,102 @@ func (siw *ServerInterfaceWrapper) PreviewChangeGuest(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewChangeGuest(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewSnapshotGuest operation middleware
+func (siw *ServerInterfaceWrapper) PreviewSnapshotGuest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewSnapshotGuest(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewDeleteSnapshot operation middleware
+func (siw *ServerInterfaceWrapper) PreviewDeleteSnapshot(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "snapshot" -------------
+	var snapshot SnapshotName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "snapshot", r.PathValue("snapshot"), &snapshot, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "snapshot", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewDeleteSnapshot(w, r, machine, snapshot)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRollbackGuest operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRollbackGuest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "snapshot" -------------
+	var snapshot SnapshotName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "snapshot", r.PathValue("snapshot"), &snapshot, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "snapshot", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRollbackGuest(w, r, machine, snapshot)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5916,6 +6143,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}", wrapper.GetMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/resources", wrapper.PreviewChangeGuest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/delete", wrapper.PreviewDeleteGuest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/clone", wrapper.PreviewCloneGuest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/snapshots", wrapper.PreviewSnapshotGuest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/snapshots/{snapshot}/rollback", wrapper.PreviewRollbackGuest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/snapshots/{snapshot}/delete", wrapper.PreviewDeleteSnapshot)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/migration", wrapper.GetMigrationRoom)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/migrate", wrapper.PreviewMigrateGuest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/identity", wrapper.ConfirmIdentity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/adopt", wrapper.PreviewAdopt)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/approval", wrapper.PreviewApprovalForEveryChange)
@@ -9068,6 +9301,85 @@ func (response PreviewApprovalForEveryChange422JSONResponse) VisitPreviewApprova
 	return err
 }
 
+type PreviewCloneGuestRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewCloneGuestJSONRequestBody
+}
+
+type PreviewCloneGuestResponseObject interface {
+	VisitPreviewCloneGuestResponse(w http.ResponseWriter) error
+}
+
+type PreviewCloneGuest201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewCloneGuest201JSONResponse) VisitPreviewCloneGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCloneGuest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewCloneGuest400JSONResponse) VisitPreviewCloneGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCloneGuest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewCloneGuest401JSONResponse) VisitPreviewCloneGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCloneGuest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewCloneGuest404JSONResponse) VisitPreviewCloneGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCloneGuest422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewCloneGuest422JSONResponse) VisitPreviewCloneGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CheckConsoleRequestObject struct {
 	Machine MachineID `json:"machine"`
 }
@@ -9491,6 +9803,149 @@ func (response PreviewInstall422JSONResponse) VisitPreviewInstallResponse(w http
 	return err
 }
 
+type PreviewMigrateGuestRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewMigrateGuestJSONRequestBody
+}
+
+type PreviewMigrateGuestResponseObject interface {
+	VisitPreviewMigrateGuestResponse(w http.ResponseWriter) error
+}
+
+type PreviewMigrateGuest201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewMigrateGuest201JSONResponse) VisitPreviewMigrateGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewMigrateGuest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewMigrateGuest400JSONResponse) VisitPreviewMigrateGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewMigrateGuest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewMigrateGuest401JSONResponse) VisitPreviewMigrateGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewMigrateGuest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewMigrateGuest404JSONResponse) VisitPreviewMigrateGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewMigrateGuest422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewMigrateGuest422JSONResponse) VisitPreviewMigrateGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMigrationRoomRequestObject struct {
+	Machine MachineID `json:"machine"`
+}
+
+type GetMigrationRoomResponseObject interface {
+	VisitGetMigrationRoomResponse(w http.ResponseWriter) error
+}
+
+type GetMigrationRoom200JSONResponse ClusterRoom
+
+func (response GetMigrationRoom200JSONResponse) VisitGetMigrationRoomResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMigrationRoom401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetMigrationRoom401JSONResponse) VisitGetMigrationRoomResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMigrationRoom404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetMigrationRoom404JSONResponse) VisitGetMigrationRoomResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMigrationRoom422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response GetMigrationRoom422JSONResponse) VisitGetMigrationRoomResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewRenameRequestObject struct {
 	Machine MachineID `json:"machine"`
 	Body    *PreviewRenameJSONRequestBody
@@ -9796,6 +10251,215 @@ func (response PreviewChangeGuest404JSONResponse) VisitPreviewChangeGuestRespons
 type PreviewChangeGuest422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewChangeGuest422JSONResponse) VisitPreviewChangeGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSnapshotGuestRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewSnapshotGuestJSONRequestBody
+}
+
+type PreviewSnapshotGuestResponseObject interface {
+	VisitPreviewSnapshotGuestResponse(w http.ResponseWriter) error
+}
+
+type PreviewSnapshotGuest201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewSnapshotGuest201JSONResponse) VisitPreviewSnapshotGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSnapshotGuest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewSnapshotGuest400JSONResponse) VisitPreviewSnapshotGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSnapshotGuest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewSnapshotGuest401JSONResponse) VisitPreviewSnapshotGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSnapshotGuest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewSnapshotGuest404JSONResponse) VisitPreviewSnapshotGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSnapshotGuest422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewSnapshotGuest422JSONResponse) VisitPreviewSnapshotGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDeleteSnapshotRequestObject struct {
+	Machine  MachineID    `json:"machine"`
+	Snapshot SnapshotName `json:"snapshot"`
+}
+
+type PreviewDeleteSnapshotResponseObject interface {
+	VisitPreviewDeleteSnapshotResponse(w http.ResponseWriter) error
+}
+
+type PreviewDeleteSnapshot201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewDeleteSnapshot201JSONResponse) VisitPreviewDeleteSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDeleteSnapshot401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewDeleteSnapshot401JSONResponse) VisitPreviewDeleteSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDeleteSnapshot404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewDeleteSnapshot404JSONResponse) VisitPreviewDeleteSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDeleteSnapshot422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewDeleteSnapshot422JSONResponse) VisitPreviewDeleteSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRollbackGuestRequestObject struct {
+	Machine  MachineID    `json:"machine"`
+	Snapshot SnapshotName `json:"snapshot"`
+}
+
+type PreviewRollbackGuestResponseObject interface {
+	VisitPreviewRollbackGuestResponse(w http.ResponseWriter) error
+}
+
+type PreviewRollbackGuest201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRollbackGuest201JSONResponse) VisitPreviewRollbackGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRollbackGuest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRollbackGuest401JSONResponse) VisitPreviewRollbackGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRollbackGuest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRollbackGuest404JSONResponse) VisitPreviewRollbackGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRollbackGuest422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRollbackGuest422JSONResponse) VisitPreviewRollbackGuestResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -13394,6 +14058,9 @@ type StrictServerInterface interface {
 	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
 	// (POST /machines/{machine}/approval)
 	PreviewApprovalForEveryChange(ctx context.Context, request PreviewApprovalForEveryChangeRequestObject) (PreviewApprovalForEveryChangeResponseObject, error)
+	// PreviewCloneGuest Preview copying a guest Lanvoy built, with its own name and address
+	// (POST /machines/{machine}/clone)
+	PreviewCloneGuest(ctx context.Context, request PreviewCloneGuestRequestObject) (PreviewCloneGuestResponseObject, error)
 	// CheckConsole Whether one may open the machine's console now
 	// (GET /machines/{machine}/console/check)
 	CheckConsole(ctx context.Context, request CheckConsoleRequestObject) (CheckConsoleResponseObject, error)
@@ -13412,6 +14079,12 @@ type StrictServerInterface interface {
 	// PreviewInstall Preview installing a system of the catalog on a machine, over Redfish or a USB stick
 	// (POST /machines/{machine}/install)
 	PreviewInstall(ctx context.Context, request PreviewInstallRequestObject) (PreviewInstallResponseObject, error)
+	// PreviewMigrateGuest Preview moving a guest to another member
+	// (POST /machines/{machine}/migrate)
+	PreviewMigrateGuest(ctx context.Context, request PreviewMigrateGuestRequestObject) (PreviewMigrateGuestResponseObject, error)
+	// GetMigrationRoom The room each other member has for a guest, and the member Lanvoy suggests it moves to
+	// (GET /machines/{machine}/migration)
+	GetMigrationRoom(ctx context.Context, request GetMigrationRoomRequestObject) (GetMigrationRoomResponseObject, error)
 	// PreviewRename Preview renaming a machine
 	// (POST /machines/{machine}/name)
 	PreviewRename(ctx context.Context, request PreviewRenameRequestObject) (PreviewRenameResponseObject, error)
@@ -13424,6 +14097,15 @@ type StrictServerInterface interface {
 	// PreviewChangeGuest Preview giving a guest processors, memory and a larger disk
 	// (POST /machines/{machine}/resources)
 	PreviewChangeGuest(ctx context.Context, request PreviewChangeGuestRequestObject) (PreviewChangeGuestResponseObject, error)
+	// PreviewSnapshotGuest Preview taking a snapshot of a guest's disks
+	// (POST /machines/{machine}/snapshots)
+	PreviewSnapshotGuest(ctx context.Context, request PreviewSnapshotGuestRequestObject) (PreviewSnapshotGuestResponseObject, error)
+	// PreviewDeleteSnapshot Preview deleting a guest's snapshot
+	// (POST /machines/{machine}/snapshots/{snapshot}/delete)
+	PreviewDeleteSnapshot(ctx context.Context, request PreviewDeleteSnapshotRequestObject) (PreviewDeleteSnapshotResponseObject, error)
+	// PreviewRollbackGuest Preview rolling a guest back to a snapshot
+	// (POST /machines/{machine}/snapshots/{snapshot}/rollback)
+	PreviewRollbackGuest(ctx context.Context, request PreviewRollbackGuestRequestObject) (PreviewRollbackGuestResponseObject, error)
 	// CheckTerminal Whether one may open a terminal on the machine now
 	// (GET /machines/{machine}/terminal/check)
 	CheckTerminal(ctx context.Context, request CheckTerminalRequestObject) (CheckTerminalResponseObject, error)
@@ -15063,6 +15745,39 @@ func (sh *strictHandler) PreviewApprovalForEveryChange(w http.ResponseWriter, r 
 	}
 }
 
+// PreviewCloneGuest operation middleware
+func (sh *strictHandler) PreviewCloneGuest(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewCloneGuestRequestObject
+
+	request.Machine = machine
+
+	var body PreviewCloneGuestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewCloneGuest(ctx, request.(PreviewCloneGuestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewCloneGuest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewCloneGuestResponseObject); ok {
+		if err := validResponse.VisitPreviewCloneGuestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CheckConsole operation middleware
 func (sh *strictHandler) CheckConsole(w http.ResponseWriter, r *http.Request, machine MachineID) {
 	var request CheckConsoleRequestObject
@@ -15240,6 +15955,65 @@ func (sh *strictHandler) PreviewInstall(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// PreviewMigrateGuest operation middleware
+func (sh *strictHandler) PreviewMigrateGuest(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewMigrateGuestRequestObject
+
+	request.Machine = machine
+
+	var body PreviewMigrateGuestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewMigrateGuest(ctx, request.(PreviewMigrateGuestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewMigrateGuest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewMigrateGuestResponseObject); ok {
+		if err := validResponse.VisitPreviewMigrateGuestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMigrationRoom operation middleware
+func (sh *strictHandler) GetMigrationRoom(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request GetMigrationRoomRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMigrationRoom(ctx, request.(GetMigrationRoomRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMigrationRoom")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMigrationRoomResponseObject); ok {
+		if err := validResponse.VisitGetMigrationRoomResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // PreviewRename operation middleware
 func (sh *strictHandler) PreviewRename(w http.ResponseWriter, r *http.Request, machine MachineID) {
 	var request PreviewRenameRequestObject
@@ -15365,6 +16139,93 @@ func (sh *strictHandler) PreviewChangeGuest(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewChangeGuestResponseObject); ok {
 		if err := validResponse.VisitPreviewChangeGuestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewSnapshotGuest operation middleware
+func (sh *strictHandler) PreviewSnapshotGuest(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewSnapshotGuestRequestObject
+
+	request.Machine = machine
+
+	var body PreviewSnapshotGuestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewSnapshotGuest(ctx, request.(PreviewSnapshotGuestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewSnapshotGuest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewSnapshotGuestResponseObject); ok {
+		if err := validResponse.VisitPreviewSnapshotGuestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewDeleteSnapshot operation middleware
+func (sh *strictHandler) PreviewDeleteSnapshot(w http.ResponseWriter, r *http.Request, machine MachineID, snapshot SnapshotName) {
+	var request PreviewDeleteSnapshotRequestObject
+
+	request.Machine = machine
+	request.Snapshot = snapshot
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewDeleteSnapshot(ctx, request.(PreviewDeleteSnapshotRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewDeleteSnapshot")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewDeleteSnapshotResponseObject); ok {
+		if err := validResponse.VisitPreviewDeleteSnapshotResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRollbackGuest operation middleware
+func (sh *strictHandler) PreviewRollbackGuest(w http.ResponseWriter, r *http.Request, machine MachineID, snapshot SnapshotName) {
+	var request PreviewRollbackGuestRequestObject
+
+	request.Machine = machine
+	request.Snapshot = snapshot
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRollbackGuest(ctx, request.(PreviewRollbackGuestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRollbackGuest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRollbackGuestResponseObject); ok {
+		if err := validResponse.VisitPreviewRollbackGuestResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

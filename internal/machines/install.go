@@ -206,8 +206,10 @@ func (a *installation) Steps(ctx context.Context) ([]changes.Step, error) {
 			return nil, fmt.Errorf("read the terminal authority: %w", err)
 		}
 		steps = append(steps, &builtStep{s: a.s, id: p.m.ID,
-			name:  fmt.Sprintf("Let %s trust Lanvoy's terminal certificates for the accounts it keeps", a.p.Name),
-			build: func(m Machine) (changes.Step, error) { return &trustStep{s: a.s, m: m, key: key}, nil }})
+			name: fmt.Sprintf("Let %s trust Lanvoy's terminal certificates for the accounts it keeps", a.p.Name),
+			build: func(_ context.Context, m Machine) (changes.Step, error) {
+				return &trustStep{s: a.s, m: m, key: key}, nil
+			}})
 	}
 	accounts, err := a.s.coveringAccounts(ctx, p.m.ID)
 	if err != nil {
@@ -219,7 +221,7 @@ func (a *installation) Steps(ctx context.Context) ([]changes.Step, error) {
 		}
 		steps = append(steps, &builtStep{s: a.s, id: p.m.ID,
 			name: fmt.Sprintf("Create %s's account, %s, with their keys, on %s", account.Name, account.Username, a.p.Name),
-			build: func(m Machine) (changes.Step, error) {
+			build: func(ctx context.Context, m Machine) (changes.Step, error) {
 				return a.s.accountStep(ctx, account, m)
 			}})
 	}
@@ -908,11 +910,13 @@ func (st *installStep) Check(ctx context.Context) error {
 // which the preview cannot know yet. find, where set, finds the machine, as
 // for a guest the change creates.
 type builtStep struct {
-	s     *Service
-	id    int64
-	find  func(context.Context) (int64, error)
-	name  string
-	build func(Machine) (changes.Step, error)
+	s    *Service
+	id   int64
+	find func(context.Context) (int64, error)
+	name string
+	// build makes the step on the machine, with the context the step runs
+	// in: the change runs after the request that planned it has ended.
+	build func(context.Context, Machine) (changes.Step, error)
 }
 
 func (st *builtStep) Name() string { return st.name }
@@ -938,7 +942,7 @@ func (st *builtStep) step(ctx context.Context) (changes.Step, error) {
 	if !m.OSReached {
 		return nil, fmt.Errorf("%s has no installed system yet", m.HostName)
 	}
-	return st.build(m)
+	return st.build(ctx, m)
 }
 
 func (st *builtStep) Done(ctx context.Context) (bool, error) {

@@ -218,9 +218,17 @@ func settledGuests(ctx context.Context, client *proxmox.Client, listed []proxmox
 	guests := make([]proxmox.GuestResources, 0, len(listed))
 	for _, res := range listed {
 		seen[res.ID] = true
-		if _, kept := held[res.ID]; !kept {
+		h, kept := held[res.ID]
+		switch {
+		case !kept:
 			if _, found, answered := onMember(res.Node, res.Kind, res.ID); answered && !found {
 				continue
+			}
+		case h.Node != "" && h.Node != res.Node:
+			// Lanvoy moved it, and the list has not caught up: the member the
+			// record names holds it now, unless it moved on.
+			if now, found, _ := onMember(h.Node, res.Kind, res.ID); found {
+				res.Node, res.State = now.Node, now.State
 			}
 		}
 		guests = append(guests, res)
