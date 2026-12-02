@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,7 +100,7 @@ type guestFixture struct {
 	media   *media.Server
 	dialer  *pretendDialer
 	// silent: guests Lanvoy starts never answer.
-	silent bool
+	silent atomic.Bool
 }
 
 func newGuestFixture(t *testing.T) *guestFixture {
@@ -203,7 +204,7 @@ func (g *guestFixture) pretendGuest(t *testing.T, address, name, uuid string, la
 // started brings up a guest the cluster started: a virtual machine from its
 // seed, the first time; on a restart, the system it runs starts anew.
 func (g *guestFixture) started(t *testing.T, guest proxmoxtest.Guest) {
-	if g.silent {
+	if g.silent.Load() {
 		return
 	}
 	if guest.Kind != proxmox.VirtualMachine {
@@ -276,7 +277,7 @@ func (g *guestFixture) restarted(guest proxmoxtest.Guest) {
 // given and the address it was created with.
 func (g *guestFixture) setUpContainer(t *testing.T) func(int, []byte) error {
 	return func(id int, inside []byte) error {
-		if g.silent {
+		if g.silent.Load() {
 			return nil
 		}
 		values := map[string]string{}
@@ -448,7 +449,7 @@ func TestEachGuestImagesChecksumIsCreditedToWhoListsIt(t *testing.T) {
 func TestAFirstBootThatNeverFinishesFailsWithTheConsolesLastOutput(t *testing.T) {
 	t.Parallel()
 	g := newGuestFixture(t)
-	g.silent = true
+	g.silent.Store(true)
 	_, report := g.create(t, g.choice(proxmox.VirtualMachine, "app"))
 	if report.State != changes.Failed {
 		t.Fatalf("a guest that never answers: %s", report.State)
@@ -466,7 +467,7 @@ func TestAFirstBootThatNeverFinishesFailsWithTheConsolesLastOutput(t *testing.T)
 	}
 
 	// Retried, with a guest that answers, it starts anew and is built.
-	g.silent = false
+	g.silent.Store(false)
 	report, err := g.engine.Retry(t.Context(), report.ChangeID, g.grace)
 	if err != nil || report.State != changes.Succeeded {
 		t.Fatalf("the retry: %v %+v", err, report.Steps)
@@ -708,7 +709,7 @@ func TestAMemberThatCannotHoldAGuestSaysWhy(t *testing.T) {
 func TestAGuestThatAnswersWithAnotherHostKeyIsRefused(t *testing.T) {
 	t.Parallel()
 	g := newGuestFixture(t)
-	g.silent = true
+	g.silent.Store(true)
 	impostor, _ := newSSHKey(t)
 	lanvoy, _ := newSSHKey(t)
 	g.pretendGuest(t, "10.20.0.5", "app", "", lanvoy.PublicKey(), impostor)
