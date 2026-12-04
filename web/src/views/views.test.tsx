@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 
 import type { Schemas } from "../api/client";
@@ -3829,6 +3835,127 @@ describe("forming clusters", () => {
       expect(removing.map((r) => r.path)).toContain(
         "/api/v1/clusters/4/members/22/remove",
       );
+    });
+  });
+
+  test("a member goes into maintenance and returns, and the cluster updates, from the cluster's page", async () => {
+    const member = (name: string, machine: number) => ({
+      name,
+      address: `192.168.150.${String(machine + 20)}`,
+      online: true,
+      cpus: 2,
+      cpuUsed: 0.1,
+      memory: 4 * 2 ** 30,
+      memoryUsed: 2 ** 30,
+      disk: 20 * 2 ** 30,
+      diskUsed: 2 ** 30,
+      machine,
+    });
+    const office = {
+      id: 4,
+      platformId: "mhnvtcwukmwyjjsbshvv",
+      name: "lab",
+      connectedAt: "2026-12-02T10:00:00Z",
+      readAt: "2026-12-02T10:05:00Z",
+      reachable: true,
+      missedReads: 0,
+      readError: "",
+      status: {
+        standalone: false,
+        majority: true,
+        version: "9.3.1",
+        members: [
+          member("lab-m2", 22),
+          {
+            ...member("lab-m3", 23),
+            maintenance: {
+              since: "2026-12-03T09:00:00Z",
+              guests: [
+                {
+                  machine: 30,
+                  name: "app",
+                  movedTo: "lab-m2",
+                  shutDown: false,
+                  node: "lab-m2",
+                },
+                { machine: 31, name: "db", shutDown: true, node: "lab-m3" },
+              ],
+            },
+          },
+        ],
+        storage: [],
+      },
+    };
+    const page = (path: string, change: number) => [
+      session,
+      { method: "GET", path: "/clusters/4", status: 200, body: office },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      {
+        method: "POST",
+        path,
+        status: 201,
+        body: { ...report, change },
+      },
+      {
+        method: "GET",
+        path: `/changes/${String(change)}`,
+        status: 200,
+        body: report,
+      },
+    ];
+    const sent = renderApp(
+      "/clusters/4",
+      page("/clusters/4/members/22/maintenance", 34),
+    );
+    const marked = within(await screen.findByTestId("maintenance-lab-m3"));
+    expect(marked.getByText(/In maintenance since/)).toBeTruthy();
+    expect(marked.getByText("app went to lab-m2, still there")).toBeTruthy();
+    expect(
+      marked.getByText("db stayed, shut down by the maintenance"),
+    ).toBeTruthy();
+    const free = within(screen.getByTestId("maintenance-lab-m2"));
+    fireEvent.click(
+      free.getByLabelText("Shut down the guests that cannot move"),
+    );
+    fireEvent.click(
+      free.getByRole("button", { name: "Preview maintenance of lab-m2" }),
+    );
+    await waitFor(() => {
+      expect(
+        sent.find((r) => r.path === "/api/v1/clusters/4/members/22/maintenance")
+          ?.body,
+      ).toEqual({ shutDown: true });
+    });
+    cleanup();
+    const returned = renderApp(
+      "/clusters/4",
+      page("/clusters/4/members/23/return", 35),
+    );
+    const back = within(await screen.findByTestId("maintenance-lab-m3"));
+    fireEvent.click(back.getByLabelText("Move the guests back"));
+    fireEvent.click(
+      back.getByRole("button", { name: "Preview returning lab-m3" }),
+    );
+    await waitFor(() => {
+      expect(
+        returned.find((r) => r.path === "/api/v1/clusters/4/members/23/return")
+          ?.body,
+      ).toEqual({ moveBack: true });
+    });
+    cleanup();
+    const updated = renderApp("/clusters/4", page("/clusters/4/update", 36));
+    const update = within(await screen.findByTestId("update-cluster"));
+    fireEvent.click(
+      update.getByLabelText("Shut down the guests that cannot move"),
+    );
+    fireEvent.click(
+      update.getByRole("button", { name: "Preview updating the cluster" }),
+    );
+    await waitFor(() => {
+      expect(
+        updated.find((r) => r.path === "/api/v1/clusters/4/update")?.body,
+      ).toEqual({ shutDown: true });
     });
   });
 });

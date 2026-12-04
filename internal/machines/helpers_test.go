@@ -58,8 +58,9 @@ type pretendMachine struct {
 	versions     map[string]string // Installed versions of the packages pending.
 	dpkgLog      []string          // Upgrades, as the read script prints them.
 	dpkgAt       int64
-	restartLater bool // A kernel was installed and awaits a restart.
-	silentAfter  bool // The machine does not answer after a restart.
+	restartLater bool   // A kernel was installed and awaits a restart.
+	silentAfter  bool   // The machine does not answer after a restart.
+	failApply    string // What apt says as applying updates fails; empty when it works.
 	pendingRuns  int
 	network      pretendNetwork
 	netconf      pretendNetconf
@@ -274,6 +275,9 @@ func (p *pretendMachine) updatesRun(args []string) ([]byte, error) {
 			}
 		}
 	case "apply":
+		if p.failApply != "" {
+			return nil, errors.New("exit status 100: " + p.failApply)
+		}
 		for _, arg := range args[1:] {
 			name, version, _ := strings.Cut(arg, "=")
 			p.dpkgLog = append(p.dpkgLog, fmt.Sprintf("2026-11-27 10:%02d:00|%s:amd64|%s|%s", len(p.dpkgLog), name, p.versions[name], version))

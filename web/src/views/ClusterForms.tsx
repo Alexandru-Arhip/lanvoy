@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 
 import { $api, message, type Schemas } from "../api/client";
+import { when } from "../format";
 
 type Machine = Schemas["Machine"];
 type Subnet = Schemas["PlanSubnet"];
@@ -367,6 +368,135 @@ export function AddMember({ cluster }: { cluster: Schemas["Cluster"] }) {
         </button>
       </form>
       {add.isError && <p role="alert">{message(add.error)}</p>}
+    </>
+  );
+}
+
+/** What a member's maintenance did with a guest, and where the guest is now. */
+function maintenanceGuestText(g: Schemas["MaintenanceGuest"]): string {
+  if (!g.movedTo) {
+    return `${g.name} stayed, ${g.shutDown ? "shut down by the maintenance" : "stopped already"}`;
+  }
+  if (!g.node) {
+    return `${g.name} went to ${g.movedTo}, deleted since`;
+  }
+  return `${g.name} went to ${g.movedTo}, ${g.node === g.movedTo ? "still there" : `on ${g.node} now`}`;
+}
+
+/** A member's maintenance: putting it into maintenance, or returning it, each previewed as a change. */
+export function MemberMaintenance({
+  cluster,
+  member,
+}: {
+  cluster: Schemas["Cluster"];
+  member: Schemas["ClusterMember"];
+}) {
+  const navigate = useNavigate();
+  const toChange = (p: { change: number }) =>
+    navigate({ to: "/changes/$change", params: { change: p.change } });
+  const maintain = $api.useMutation(
+    "post",
+    "/clusters/{cluster}/members/{machine}/maintenance",
+    { onSuccess: toChange },
+  );
+  const giveBack = $api.useMutation(
+    "post",
+    "/clusters/{cluster}/members/{machine}/return",
+    { onSuccess: toChange },
+  );
+  const [chosen, setChosen] = useState(false);
+  const machine = member.machine;
+  if (machine === undefined) {
+    return null;
+  }
+  const marked = member.maintenance;
+  const submit = (event: SubmitEvent) => {
+    event.preventDefault();
+    const params = { path: { cluster: cluster.id, machine } };
+    if (marked) {
+      giveBack.mutate({ params, body: { moveBack: chosen } });
+    } else {
+      maintain.mutate({ params, body: { shutDown: chosen } });
+    }
+  };
+  const sent = marked ? giveBack : maintain;
+  return (
+    <form onSubmit={submit} data-testid={`maintenance-${member.name}`}>
+      {marked && (
+        <>
+          <p>
+            In maintenance since {when(marked.since)}: it takes no new guests.
+          </p>
+          {marked.guests.length > 0 && (
+            <ul>
+              {marked.guests.map((g) => (
+                <li key={g.machine}>{maintenanceGuestText(g)}</li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      <label>
+        <input
+          type="checkbox"
+          checked={chosen}
+          onChange={(e) => {
+            setChosen(e.target.checked);
+          }}
+        />{" "}
+        {marked
+          ? "Move the guests back"
+          : "Shut down the guests that cannot move"}
+      </label>{" "}
+      <button type="submit" disabled={maintain.isPending || giveBack.isPending}>
+        {marked
+          ? `Preview returning ${member.name}`
+          : `Preview maintenance of ${member.name}`}
+      </button>
+      {sent.isError && <p role="alert">{message(sent.error)}</p>}
+    </form>
+  );
+}
+
+/** Updating a cluster one member at a time, previewed as a change. */
+export function UpdateCluster({ cluster }: { cluster: Schemas["Cluster"] }) {
+  const navigate = useNavigate();
+  const update = $api.useMutation("post", "/clusters/{cluster}/update", {
+    onSuccess: (p) =>
+      navigate({ to: "/changes/$change", params: { change: p.change } }),
+  });
+  const [shutDown, setShutDown] = useState(false);
+  const submit = (event: SubmitEvent) => {
+    event.preventDefault();
+    update.mutate({
+      params: { path: { cluster: cluster.id } },
+      body: { shutDown },
+    });
+  };
+  return (
+    <>
+      <h2>Update the cluster</h2>
+      <p>
+        Each member with updates waiting goes in turn, by name, through
+        maintenance, its updates, a restart if needed and its return, its guests
+        moving back; the change stops at the first failure.
+      </p>
+      <form onSubmit={submit} data-testid="update-cluster">
+        <label>
+          <input
+            type="checkbox"
+            checked={shutDown}
+            onChange={(e) => {
+              setShutDown(e.target.checked);
+            }}
+          />{" "}
+          Shut down the guests that cannot move
+        </label>{" "}
+        <button type="submit" disabled={update.isPending}>
+          Preview updating the cluster
+        </button>
+      </form>
+      {update.isError && <p role="alert">{message(update.error)}</p>}
     </>
   );
 }

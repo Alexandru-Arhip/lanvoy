@@ -427,6 +427,94 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/members/{machine}/maintenance:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewMaintainMember
+      summary: Preview putting a member into maintenance
+      description: |
+        Moves every guest away, each to the member with the most free memory
+        once the guests before it are counted, then marks the member, which
+        takes no new guests. Virtual machines move while they run; running
+        containers stop briefly. Refused when the other members cannot hold
+        every guest, and while running guests cannot move, unless the
+        engineer chooses to shut them down.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MaintenanceRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/members/{machine}/return:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewReturnMember
+      summary: Preview returning a member from maintenance
+      description: |
+        Unmarks the member and starts the guests its maintenance shut down.
+        When chosen, the guests that left move back, each that is still where
+        its maintenance sent it and that the member has the room for.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReturnMemberRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/update:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+    post:
+      operationId: previewUpdateCluster
+      summary: Preview updating a cluster one member at a time
+      description: |
+        Takes each member with updates waiting or a restart needed, by name,
+        through maintenance, its official updates at the versions the preview
+        shows, a restart if needed and its return, its guests moving back. It
+        stops at the first failure. Refused while a member is offline,
+        unreached or in maintenance.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateClusterRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /machines/{machine}:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -3504,6 +3592,27 @@ components:
         member:
           description: The member it moves to; absent for the one Lanvoy suggests.
           type: string
+    MaintenanceRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        shutDown:
+          description: Shut down the running guests that cannot move, which otherwise refuse the maintenance.
+          type: boolean
+    ReturnMemberRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        moveBack:
+          description: Move back the guests that left; they stay where they went otherwise.
+          type: boolean
+    UpdateClusterRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        shutDown:
+          description: Shut down, during each member's maintenance, the running guests that cannot move, which otherwise refuse the update.
+          type: boolean
     AddMemberRequest:
       type: object
       required: [machine, disk, name, subnet, repository]
@@ -4368,6 +4477,10 @@ components:
         member:
           description: The name the cluster knows a member by; absent for a guest.
           type: string
+        maintenance:
+          description: When a member went into maintenance; absent when it is not in maintenance.
+          type: string
+          format: date-time
         guest:
           $ref: "#/components/schemas/Guest"
         host:
@@ -4572,6 +4685,40 @@ components:
           description: The machine Lanvoy knows it as; absent when Lanvoy does not reach it.
           type: integer
           format: int64
+        maintenance:
+          $ref: "#/components/schemas/MemberMaintenance"
+    MemberMaintenance:
+      type: object
+      description: A member's maintenance, absent when it is not in maintenance.
+      required: [since, guests]
+      properties:
+        since:
+          type: string
+          format: date-time
+        guests:
+          type: array
+          items:
+            $ref: "#/components/schemas/MaintenanceGuest"
+    MaintenanceGuest:
+      type: object
+      description: |
+        A guest the maintenance dealt with: moved to another member, or left
+        on the member, shut down by the maintenance or stopped already.
+      required: [machine, name, shutDown]
+      properties:
+        machine:
+          type: integer
+          format: int64
+        name:
+          type: string
+        movedTo:
+          description: The member it moved to; absent when it stayed.
+          type: string
+        shutDown:
+          type: boolean
+        node:
+          description: The member that holds it now; absent once it is gone.
+          type: string
     ClusterStorage:
       type: object
       required: [name, node, type, shared, size, used, content]

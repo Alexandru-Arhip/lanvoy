@@ -353,6 +353,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/clusters/{cluster}/members/{machine}/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview putting a member into maintenance
+         * @description Moves every guest away, each to the member with the most free memory
+         *     once the guests before it are counted, then marks the member, which
+         *     takes no new guests. Virtual machines move while they run; running
+         *     containers stop briefly. Refused when the other members cannot hold
+         *     every guest, and while running guests cannot move, unless the
+         *     engineer chooses to shut them down.
+         */
+        post: operations["previewMaintainMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/members/{machine}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview returning a member from maintenance
+         * @description Unmarks the member and starts the guests its maintenance shut down.
+         *     When chosen, the guests that left move back, each that is still where
+         *     its maintenance sent it and that the member has the room for.
+         */
+        post: operations["previewReturnMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview updating a cluster one member at a time
+         * @description Takes each member with updates waiting or a restart needed, by name,
+         *     through maintenance, its official updates at the versions the preview
+         *     shows, a restart if needed and its return, its guests moving back. It
+         *     stops at the first failure. Refused while a member is offline,
+         *     unreached or in maintenance.
+         */
+        post: operations["previewUpdateCluster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}": {
         parameters: {
             query?: never;
@@ -2737,6 +2816,18 @@ export interface components {
             /** @description The member it moves to; absent for the one Lanvoy suggests. */
             member?: string;
         };
+        MaintenanceRequest: {
+            /** @description Shut down the running guests that cannot move, which otherwise refuse the maintenance. */
+            shutDown?: boolean;
+        };
+        ReturnMemberRequest: {
+            /** @description Move back the guests that left; they stay where they went otherwise. */
+            moveBack?: boolean;
+        };
+        UpdateClusterRequest: {
+            /** @description Shut down, during each member's maintenance, the running guests that cannot move, which otherwise refuse the update. */
+            shutDown?: boolean;
+        };
         AddMemberRequest: {
             /** Format: int64 */
             machine: number;
@@ -3224,6 +3315,11 @@ export interface components {
             name: string;
             /** @description The name the cluster knows a member by; absent for a guest. */
             member?: string;
+            /**
+             * Format: date-time
+             * @description When a member went into maintenance; absent when it is not in maintenance.
+             */
+            maintenance?: string;
             guest?: components["schemas"]["Guest"];
             /**
              * Format: int64
@@ -3356,6 +3452,27 @@ export interface components {
              * @description The machine Lanvoy knows it as; absent when Lanvoy does not reach it.
              */
             machine?: number;
+            maintenance?: components["schemas"]["MemberMaintenance"];
+        };
+        /** @description A member's maintenance, absent when it is not in maintenance. */
+        MemberMaintenance: {
+            /** Format: date-time */
+            since: string;
+            guests: components["schemas"]["MaintenanceGuest"][];
+        };
+        /**
+         * @description A guest the maintenance dealt with: moved to another member, or left
+         *     on the member, shut down by the maintenance or stopped already.
+         */
+        MaintenanceGuest: {
+            /** Format: int64 */
+            machine: number;
+            name: string;
+            /** @description The member it moved to; absent when it stayed. */
+            movedTo?: string;
+            shutDown: boolean;
+            /** @description The member that holds it now; absent once it is gone. */
+            node?: string;
         };
         ClusterStorage: {
             /** @description The kinds of content it holds, as Proxmox VE names them: images, rootdir, iso, vztmpl, import. */
@@ -4294,6 +4411,74 @@ export interface operations {
         requestBody?: never;
         responses: {
             201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewMaintainMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewReturnMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReturnMemberRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewUpdateCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateClusterRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];

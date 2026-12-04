@@ -61,6 +61,27 @@ type MemberStatus struct {
 	Disk       int64   `json:"disk"`
 	DiskUsed   int64   `json:"diskUsed"`
 	Machine    int64   `json:"-"`
+	// Maintenance is the member's maintenance, from the record; nil when it
+	// is not in maintenance.
+	Maintenance *Maintenance `json:"-"`
+}
+
+// Maintenance is a member's maintenance: since when, and what it did with
+// each guest.
+type Maintenance struct {
+	Since  time.Time
+	Guests []MaintenanceGuest
+}
+
+// MaintenanceGuest is a guest a member's maintenance dealt with: moved to
+// the member MovedTo, or left on the member, shut down by it or stopped
+// already. Node is where the guest is now; empty once it is gone.
+type MaintenanceGuest struct {
+	Machine  int64
+	Name     string
+	MovedTo  string
+	ShutDown bool
+	Node     string
 }
 
 // Guest is what a cluster reads of one guest: its kind, "qemu" for a
@@ -111,14 +132,16 @@ func (g Guest) MACs() []string {
 // name the cluster knows it by, or as a guest, with what the cluster reads of
 // it and the machine of the member that hosts it now, zero when Lanvoy does
 // not reach that member. Majority is whether the cluster held one when last
-// read.
+// read. Maintenance is when a member went into maintenance; zero when it is
+// not in maintenance.
 type ClusterPart struct {
-	ID       int64
-	Name     string
-	Member   string
-	Guest    *Guest
-	Host     int64
-	Majority bool
+	ID          int64
+	Name        string
+	Member      string
+	Guest       *Guest
+	Host        int64
+	Majority    bool
+	Maintenance time.Time
 }
 
 // Clusters returns every connected cluster.
@@ -167,9 +190,44 @@ func (s *Service) Cluster(ctx context.Context, id int64) (Cluster, error) {
 		}
 		for i, m := range c.Status.Members {
 			c.Status.Members[i].Machine = members[m.Name]
+			if c.Status.Members[i].Maintenance, err = s.maintenance(ctx, members[m.Name]); err != nil {
+				return Cluster{}, err
+			}
 		}
 	}
 	return c, nil
+}
+
+// maintenance reads a member's maintenance; nil when it is not in
+// maintenance.
+func (s *Service) maintenance(ctx context.Context, member int64) (*Maintenance, error) {
+	if member == 0 {
+		return nil, nil
+	}
+	var since *time.Time
+	if err := s.db.QueryRow(ctx, "SELECT maintenance_since FROM live.machines WHERE id = $1", member).Scan(&since); err != nil {
+		return nil, fmt.Errorf("read the member's maintenance: %w", err)
+	}
+	if since == nil {
+		return nil, nil
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT g.machine_id, m.host_name, coalesce(g.moved_to, ''), g.shut_down,
+		       CASE WHEN m.gone_at IS NULL THEN coalesce(m.guest->>'node', '') ELSE '' END
+		FROM live.maintenance_guests g JOIN live.machines m ON m.id = g.machine_id
+		WHERE g.member_id = $1 ORDER BY m.host_name, g.machine_id`, member)
+	if err != nil {
+		return nil, fmt.Errorf("read the member's maintenance: %w", err)
+	}
+	guests, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (MaintenanceGuest, error) {
+		var g MaintenanceGuest
+		err := row.Scan(&g.Machine, &g.Name, &g.MovedTo, &g.ShutDown, &g.Node)
+		return g, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the member's maintenance: %w", err)
+	}
+	return &Maintenance{Since: *since, Guests: guests}, nil
 }
 
 // lister is what lists rows from the record: the pool, or a transaction.
@@ -204,10 +262,11 @@ func (s *Service) clusterPart(ctx context.Context, id int64) (*ClusterPart, erro
 	var member *string
 	var host *int64
 	var majority *bool
+	var maintenance *time.Time
 	err := s.db.QueryRow(ctx, `
-		SELECT c.id, c.name, m.member_name, m.guest, m.host_id, (c.status->>'majority')::boolean
+		SELECT c.id, c.name, m.member_name, m.guest, m.host_id, (c.status->>'majority')::boolean, m.maintenance_since
 		FROM live.machines m JOIN live.clusters c ON c.id = m.cluster_id
-		WHERE m.id = $1`, id).Scan(&p.ID, &p.Name, &member, &p.Guest, &host, &majority)
+		WHERE m.id = $1`, id).Scan(&p.ID, &p.Name, &member, &p.Guest, &host, &majority, &maintenance)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -219,6 +278,9 @@ func (s *Service) clusterPart(ctx context.Context, id int64) (*ClusterPart, erro
 	}
 	if host != nil {
 		p.Host = *host
+	}
+	if maintenance != nil {
+		p.Maintenance = *maintenance
 	}
 	// A cluster not read yet has not lost its majority.
 	p.Majority = majority == nil || *majority

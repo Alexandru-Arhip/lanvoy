@@ -381,9 +381,13 @@ func (s *Service) linkMembers(ctx context.Context, tx pgx.Tx, id int64, status p
 			return nil, err
 		}
 	}
+	// A machine that is no member any more is in no maintenance either.
 	_, err := tx.Exec(ctx, `
-		UPDATE live.machines SET cluster_id = NULL, member_name = NULL
-		WHERE cluster_id = $1 AND member_name IS NOT NULL AND NOT (id = ANY($2))`, id, keep)
+		WITH gone AS (
+			UPDATE live.machines SET cluster_id = NULL, member_name = NULL, maintenance_since = NULL, maintenance_change = NULL
+			WHERE cluster_id = $1 AND member_name IS NOT NULL AND NOT (id = ANY($2))
+			RETURNING id)
+		DELETE FROM live.maintenance_guests WHERE member_id IN (SELECT id FROM gone)`, id, keep)
 	return members, err
 }
 
@@ -662,5 +666,12 @@ func (s *Service) flagCluster(ctx context.Context, id int64) {
 			"The cluster %s has two members, so it stops when either goes down: neither holds a majority alone.", c.Name))
 	} else {
 		_ = s.flags.Clear(ctx, twoMembersFlag(id))
+	}
+	held, err := s.heldGuests(ctx, id)
+	if err != nil {
+		return
+	}
+	for _, m := range c.Status.Members {
+		s.flagMaintenance(ctx, m, held)
 	}
 }

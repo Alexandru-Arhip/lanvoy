@@ -176,6 +176,69 @@ func TestGuestsAreCreatedChangedAndDeletedThroughTheAPI(t *testing.T) {
 	}
 }
 
+func TestMembersGoIntoMaintenanceReturnAndUpdateThroughTheAPI(t *testing.T) {
+	t.Parallel()
+	f := signedIn(t)
+	cluster, member, guest := f.addCluster(t)
+	maintenance := fmt.Sprintf("/clusters/%d/members/%d/maintenance", cluster, member)
+	back := fmt.Sprintf("/clusters/%d/members/%d/return", cluster, member)
+	update := fmt.Sprintf("/clusters/%d/update", cluster)
+	type call struct {
+		method, path, body string
+		status             int
+		want               string
+	}
+	check := func(calls []call) {
+		t.Helper()
+		for _, c := range calls {
+			resp, body := f.do(t, c.method, c.path, c.body)
+			if resp.StatusCode != c.status || !strings.Contains(string(body), c.want) {
+				t.Errorf("%s %s %s: %d %s, want %d %q", c.method, c.path, c.body, resp.StatusCode, body, c.status, c.want)
+			}
+		}
+	}
+	// In a cluster of one, db has nowhere to go.
+	check([]call{
+		{http.MethodPost, maintenance, `{}`, http.StatusUnprocessableEntity,
+			"lab-pve holds guests that cannot move: db (the cluster has no other member); choose to shut them down, or cancel"},
+		{http.MethodPost, maintenance, `{"shutDown": true}`, http.StatusCreated,
+			"Shut down the virtual machine db through its cluster, since it cannot move off lab-pve (the cluster has no other member)"},
+		{http.MethodPost, fmt.Sprintf("/clusters/%d/members/%d/maintenance", cluster, guest), `{}`, http.StatusUnprocessableEntity,
+			"db is no member of the cluster lab-pve that Lanvoy reaches"},
+		{http.MethodPost, fmt.Sprintf("/clusters/%d/members/%d/maintenance", cluster+100, member), `{}`, http.StatusNotFound, ""},
+		{http.MethodPost, back, `{}`, http.StatusUnprocessableEntity, "lab-pve is not in maintenance"},
+		{http.MethodPost, fmt.Sprintf("/clusters/%d/update", cluster+100), `{}`, http.StatusNotFound, ""},
+	})
+	// lab-pve in maintenance, which shut db down.
+	for _, s := range []struct {
+		sql string
+		id  int64
+	}{
+		{"UPDATE live.machines SET maintenance_since = now() WHERE id = $1", member},
+		{`UPDATE live.machines SET guest = jsonb_set(guest, '{state}', '"stopped"') WHERE id = $1`, guest},
+	} {
+		if _, err := f.db.Superuser.Exec(t.Context(), s.sql, s.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.db.Superuser.Exec(t.Context(),
+		"INSERT INTO live.maintenance_guests (member_id, machine_id, shut_down) VALUES ($1, $2, true)", member, guest); err != nil {
+		t.Fatal(err)
+	}
+	check([]call{
+		{http.MethodGet, fmt.Sprintf("/clusters/%d", cluster), "", http.StatusOK, `"shutDown":true`},
+		{http.MethodGet, fmt.Sprintf("/machines/%d", member), "", http.StatusOK, `"maintenance":"`},
+		{http.MethodPost, maintenance, `{"shutDown": true}`, http.StatusUnprocessableEntity, "lab-pve is in maintenance already"},
+		{http.MethodPost, back, `{}`, http.StatusCreated,
+			"Return lab-pve from maintenance, so it takes new guests again; the guests that left stay where they went"},
+		{http.MethodPost, back, `{}`, http.StatusCreated,
+			"Start the virtual machine db through its cluster, as lab-pve's maintenance shut it down"},
+		{http.MethodPost, back, `{"moveBack": true}`, http.StatusCreated, `so it takes new guests again"`},
+		{http.MethodPost, update, `{}`, http.StatusUnprocessableEntity,
+			"lab-pve is in maintenance; return it before updating the cluster, so at most one member is out at a time"},
+	})
+}
+
 func TestGuestsAreCopiedSnapshottedAndMovedThroughTheAPI(t *testing.T) {
 	t.Parallel()
 	f := signedIn(t)

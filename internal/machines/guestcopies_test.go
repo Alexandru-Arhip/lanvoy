@@ -533,16 +533,6 @@ func TestARunningVirtualMachineMovesWithoutRestarting(t *testing.T) {
 	}
 }
 
-// lab1Machine returns the machine lab-1's member runs on.
-func (g *guestFixture) lab1Machine(t *testing.T) int64 {
-	t.Helper()
-	var id int64
-	if err := g.db.Superuser.QueryRow(t.Context(), "SELECT id FROM live.machines WHERE member_name = 'lab-1' AND gone_at IS NULL").Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
-
 func TestARunningContainerMovesWithABriefStop(t *testing.T) {
 	t.Parallel()
 	g := newGuestFixture(t)

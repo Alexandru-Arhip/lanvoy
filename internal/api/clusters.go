@@ -84,6 +84,7 @@ func cluster(c machines.Cluster) Cluster {
 			status.Members[i] = ClusterMember{
 				Name: m.Name, Address: m.Address, Online: m.Online, Cpus: m.CPUs, CpuUsed: float32(m.CPUUsed),
 				Memory: m.Memory, MemoryUsed: m.MemoryUsed, Disk: m.Disk, DiskUsed: m.DiskUsed, Machine: optionalID(m.Machine),
+				Maintenance: memberMaintenance(m.Maintenance),
 			}
 		}
 		for i, sto := range st.Storage {
@@ -95,13 +96,85 @@ func cluster(c machines.Cluster) Cluster {
 	return out
 }
 
+func memberMaintenance(m *machines.Maintenance) *MemberMaintenance {
+	if m == nil {
+		return nil
+	}
+	out := &MemberMaintenance{Since: m.Since, Guests: make([]MaintenanceGuest, len(m.Guests))}
+	for i, g := range m.Guests {
+		out.Guests[i] = MaintenanceGuest{Machine: g.Machine, Name: g.Name, MovedTo: optionalText(g.MovedTo), ShutDown: g.ShutDown, Node: optionalText(g.Node)}
+	}
+	return out
+}
+
 func machineCluster(p *machines.ClusterPart) *MachineCluster {
 	if p == nil {
 		return nil
 	}
 	return &MachineCluster{
 		Id: p.ID, Name: p.Name, Member: optionalText(p.Member), Guest: guest(p.Guest), Host: optionalID(p.Host), Majority: p.Majority,
+		Maintenance: optionalTime(p.Maintenance),
 	}
+}
+
+// PreviewMaintainMember previews putting a member into maintenance.
+func (s *Server) PreviewMaintainMember(ctx context.Context, req PreviewMaintainMemberRequestObject) (PreviewMaintainMemberResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send whether the guests that cannot move shut down"))
+	}
+	if _, err := s.Machines.Cluster(ctx, req.Cluster); errors.Is(err, machines.ErrNoCluster) {
+		return nil, fail(http.StatusNotFound, err)
+	}
+	params, err := s.Machines.MaintenanceParametersFor(ctx, req.Cluster, req.Machine, value(req.Body.ShutDown))
+	if err != nil {
+		return nil, previewError(err)
+	}
+	params.RequestedBy = session(ctx).PersonID
+	p, err := s.preview(ctx, machines.MaintainMemberKind, params)
+	if err != nil {
+		return nil, err
+	}
+	return PreviewMaintainMember201JSONResponse{p}, nil
+}
+
+// PreviewReturnMember previews returning a member from maintenance.
+func (s *Server) PreviewReturnMember(ctx context.Context, req PreviewReturnMemberRequestObject) (PreviewReturnMemberResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send whether the guests that left move back"))
+	}
+	if _, err := s.Machines.Cluster(ctx, req.Cluster); errors.Is(err, machines.ErrNoCluster) {
+		return nil, fail(http.StatusNotFound, err)
+	}
+	params, err := s.Machines.ReturnMemberParametersFor(ctx, req.Cluster, req.Machine, value(req.Body.MoveBack))
+	if err != nil {
+		return nil, previewError(err)
+	}
+	params.RequestedBy = session(ctx).PersonID
+	p, err := s.preview(ctx, machines.ReturnMemberKind, params)
+	if err != nil {
+		return nil, err
+	}
+	return PreviewReturnMember201JSONResponse{p}, nil
+}
+
+// PreviewUpdateCluster previews updating a cluster one member at a time.
+func (s *Server) PreviewUpdateCluster(ctx context.Context, req PreviewUpdateClusterRequestObject) (PreviewUpdateClusterResponseObject, error) {
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send whether the guests that cannot move shut down"))
+	}
+	if _, err := s.Machines.Cluster(ctx, req.Cluster); errors.Is(err, machines.ErrNoCluster) {
+		return nil, fail(http.StatusNotFound, err)
+	}
+	params, err := s.Machines.UpdateClusterParametersFor(ctx, req.Cluster, value(req.Body.ShutDown))
+	if err != nil {
+		return nil, previewError(err)
+	}
+	params.RequestedBy = session(ctx).PersonID
+	p, err := s.preview(ctx, machines.UpdateClusterKind, params)
+	if err != nil {
+		return nil, err
+	}
+	return PreviewUpdateCluster201JSONResponse{p}, nil
 }
 
 func guest(g *machines.Guest) *Guest {
