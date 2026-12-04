@@ -353,6 +353,7 @@ func labGuests(t *testing.T, svc *Service, engine *changes.Engine, grace int64, 
 	// Snapshots, copies and moves, while the disks hold what the members'
 	// thin storage has room for twice over.
 	labCopies(t, svc, engine, grace, db, c, signIn)
+	labMaintenance(t, svc, engine, grace, c)
 
 	// The virtual machine's memory grows with a restart; its disk, while it
 	// runs.
@@ -630,6 +631,195 @@ func labCopies(t *testing.T, svc *Service, engine *changes.Engine, grace int64, 
 		case name == "lab-ct" && after == before:
 			t.Errorf("lab-ct did not start anew on %s", m.Cluster.Guest.Node)
 		}
+	}
+}
+
+// labMaintenance puts the member holding lab-vm and lab-ct into
+// maintenance: lab-vm leaves it running, lab-ct starts anew on another
+// member, and the member takes no new guest. It returns without its guests.
+// The two other members then go into maintenance, which leaves the first
+// one's refused, and return, taking their guests back. Last, the cluster
+// updates member by member, lab-m2 asking for a restart.
+func labMaintenance(t *testing.T, svc *Service, engine *changes.Engine, grace int64, c Cluster) {
+	ctx := t.Context()
+	guest := func(name string) Machine {
+		t.Helper()
+		if err := svc.observeCluster(ctx, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		id, err := svc.guestNamed(ctx, c.ID, name)
+		if err != nil || id == 0 {
+			t.Fatalf("%s is not recorded: %v", name, err)
+		}
+		m, err := svc.Machine(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	bootID := func(m Machine) string {
+		t.Helper()
+		facts, err := svc.readNow(ctx, m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m.HostName, err)
+		}
+		return facts.BootID
+	}
+	member := func(name string) Machine {
+		t.Helper()
+		now, err := svc.Cluster(ctx, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range now.Status.Members {
+			if m.Name == name {
+				machine, err := svc.Machine(ctx, m.Machine)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return machine
+			}
+		}
+		t.Fatalf("the cluster has no member %s", name)
+		return Machine{}
+	}
+	step := func(kind string, p any, what string) {
+		t.Helper()
+		if _, report := labStep(t, svc, engine, grace, kind, p); report.State != changes.Succeeded {
+			t.Fatalf("%s: %+v", what, report.Steps)
+		}
+	}
+	maintain := func(name string) {
+		t.Helper()
+		p, err := svc.MaintenanceParametersFor(ctx, c.ID, member(name).ID, false)
+		if err != nil {
+			t.Fatalf("%s's maintenance: %v", name, err)
+		}
+		step(MaintainMemberKind, p, name+"'s maintenance")
+	}
+	giveBack := func(name string, moveBack bool) {
+		t.Helper()
+		p, err := svc.ReturnMemberParametersFor(ctx, c.ID, member(name).ID, moveBack)
+		if err != nil {
+			t.Fatalf("%s's return: %v", name, err)
+		}
+		step(ReturnMemberKind, p, name+"'s return")
+	}
+	nodes := func() (string, string) {
+		t.Helper()
+		return guest("lab-vm").Cluster.Guest.Node, guest("lab-ct").Cluster.Guest.Node
+	}
+
+	// lab-ct joins lab-vm, whose member then goes into maintenance.
+	first, ctNode := nodes()
+	if ctNode != first {
+		p, err := svc.MigrateGuestParametersFor(ctx, guest("lab-ct").ID, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		step(MigrateGuestKind, p, "moving lab-ct to "+first)
+	}
+	vmBoot, ctBoot := bootID(guest("lab-vm")), bootID(guest("lab-ct"))
+	maintain(first)
+	vmNode, ctNode := nodes()
+	t.Logf("%s's maintenance sent lab-vm to %s and lab-ct to %s", first, vmNode, ctNode)
+	switch {
+	case vmNode == first || ctNode == first:
+		t.Errorf("lab-vm is on %s and lab-ct on %s, after %s's maintenance", vmNode, ctNode, first)
+	case bootID(guest("lab-vm")) != vmBoot:
+		t.Errorf("lab-vm restarted as it left %s", first)
+	case bootID(guest("lab-ct")) == ctBoot:
+		t.Errorf("lab-ct did not start anew on %s", ctNode)
+	}
+	disk := guest("lab-vm").Cluster.Guest.Disks[0].Storage
+	rooms, suggested, _, err := svc.Room(ctx, c.ID, GuestNeeds{Kind: proxmox.VirtualMachine, Memory: 512 << 20, Disk: 4 << 30, Storage: disk, Bridge: "vmbr0"})
+	i := slices.IndexFunc(rooms, func(r MemberRoom) bool { return r.Member == first })
+	if err != nil || i < 0 || rooms[i].Why != "it is in maintenance" || suggested == first {
+		t.Errorf("a new guest's room: %+v, %q, %v", rooms, suggested, err)
+	}
+
+	// It returns without its guests, which stay where they went.
+	giveBack(first, false)
+	if vm, ct := nodes(); vm != vmNode || ct != ctNode {
+		t.Errorf("lab-vm is on %s and lab-ct on %s after %s returned without them", vm, ct, first)
+	}
+
+	// The two others go into maintenance, so the first holds both guests and
+	// cannot go: no member is left for them.
+	var others []string
+	for _, m := range c.Status.Members {
+		if m.Name != first {
+			others = append(others, m.Name)
+		}
+	}
+	slices.Sort(others)
+	maintain(others[0])
+	maintain(others[1])
+	if vm, ct := nodes(); vm != first || ct != first {
+		t.Errorf("lab-vm is on %s and lab-ct on %s, with %s and %s in maintenance", vm, ct, others[0], others[1])
+	}
+	_, err = svc.MaintenanceParametersFor(ctx, c.ID, member(first).ID, false)
+	t.Logf("%s's maintenance: %v", first, err)
+	if err == nil || !strings.HasPrefix(err.Error(), "the other members cannot hold every guest of "+first+": ") ||
+		!strings.Contains(err.Error(), others[0]+": it is in maintenance; "+others[1]+": it is in maintenance") {
+		t.Errorf("%s's maintenance, with the others in maintenance: %v", first, err)
+	}
+
+	// Each returns, taking its guests back.
+	giveBack(others[1], true)
+	giveBack(others[0], true)
+	if vm, ct := nodes(); vm != vmNode || ct != ctNode {
+		t.Errorf("lab-vm is on %s and lab-ct on %s, not back on %s and %s", vm, ct, vmNode, ctNode)
+	}
+	if bootID(guest("lab-vm")) != vmBoot {
+		t.Errorf("lab-vm restarted as it moved back")
+	}
+
+	// The cluster updates member by member; lab-m2 asks for a restart.
+	if _, err := svc.runAsLanvoy(ctx, member("lab-m2"), "sudo -n touch /var/run/reboot-required", nil); err != nil {
+		t.Fatal(err)
+	}
+	boots := map[string]string{}
+	for _, name := range []string{"lab-m1", "lab-m2", "lab-m3"} {
+		boots[name] = bootID(member(name))
+	}
+	p, err := svc.UpdateClusterParametersFor(ctx, c.ID, false)
+	if err != nil {
+		t.Fatalf("the cluster's update: %v", err)
+	}
+	for _, mp := range p.Members {
+		t.Logf("%s: %d updates, a kernel among them: %t; %d guests leave", mp.Member, len(mp.Updates.Install), mp.Updates.Kernel, len(mp.Guests))
+	}
+	if !slices.ContainsFunc(p.Members, func(mp MemberUpdatePlan) bool { return mp.Member == "lab-m2" }) {
+		t.Errorf("lab-m2, which needs a restart, is left out of the update")
+	}
+	step(UpdateClusterKind, p, "the cluster's update")
+	for _, name := range []string{"lab-m1", "lab-m2", "lab-m3"} {
+		m := member(name)
+		var pending []string
+		if m.Updates != nil {
+			for _, u := range m.Updates.Pending {
+				if u.Official {
+					pending = append(pending, u.Name)
+				}
+			}
+		}
+		restarted := bootID(m) != boots[name]
+		t.Logf("%s: restarted %t, %d official updates pending", name, restarted, len(pending))
+		switch {
+		case len(pending) > 0:
+			t.Errorf("%s still has updates pending: %q", name, pending)
+		case !m.Cluster.Maintenance.IsZero():
+			t.Errorf("%s stays in maintenance", name)
+		case name == "lab-m2" && !restarted:
+			t.Errorf("lab-m2 did not restart")
+		}
+	}
+	if vm, ct := nodes(); vm != vmNode || ct != ctNode {
+		t.Errorf("lab-vm is on %s and lab-ct on %s after the update, not back on %s and %s", vm, ct, vmNode, ctNode)
+	}
+	if bootID(guest("lab-vm")) != vmBoot {
+		t.Errorf("lab-vm restarted during the update")
 	}
 }
 

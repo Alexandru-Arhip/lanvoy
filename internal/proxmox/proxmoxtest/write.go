@@ -157,6 +157,10 @@ func (c *Cluster) serveRead(w http.ResponseWriter, r *http.Request, path string)
 		node := bridgesPath.FindStringSubmatch(path)[1]
 		var out []map[string]any
 		for _, m := range c.state.Members {
+			if m.Name == node && m.Starting {
+				refuse(w, 595, "Connection refused")
+				return true
+			}
 			if m.Name == node {
 				for _, b := range m.Bridges {
 					out = append(out, map[string]any{"iface": b, "type": "bridge"})

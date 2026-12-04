@@ -68,13 +68,17 @@ Forms Proxmox VE clusters and runs their virtual machines and LXC containers.
 
 ## Maintenance
 
-- Putting a member into maintenance moves every guest away. Virtual machines move while running. LXC containers restart on another member, since Proxmox VE cannot move them while they run, so they stop briefly.
-- Guests that cannot move, such as one using a device plugged into that member, are listed in the preview; the engineer chooses to stop them or to cancel.
-- Each guest goes to the member with the most room. If the other members cannot hold everything, the action is refused, and the preview says why.
-- A member in maintenance receives no new guests.
-- Returning from maintenance asks whether to move back the guests that left. Nothing moves on its own.
+- Putting a member into maintenance moves every guest away, stopped ones included: left behind, they could not start while it is down. Virtual machines move while running. LXC containers restart on another member, since Proxmox VE cannot move them while they run, so they stop briefly. A stopped guest moves as it is.
+- Each guest goes to the member with the most room. Running guests go before stopped ones, the largest memory first, each counted against those placed earlier. A running guest needs its whole memory free there, where a single move may overcommit: maintenance that did so could leave members swapping. The member also needs the guest's storage, room on it and its bridge, and for a virtual machine, Proxmox VE's check. If the other members cannot hold everything, the action is refused, and the preview names each guest without a member, with why. Each move checks that its member still has the room before it runs.
+- A guest cannot move when no other member could take it, however empty: it uses a device plugged into its own, Proxmox VE refuses them all, or its storage or bridge exists nowhere else. Guests that cannot move are listed in the preview; the engineer chooses to shut the running ones down, through their systems, or to cancel. Shutdowns come after every move, so a failed one stops no guest needlessly.
+- A member in maintenance receives no new guests: Lanvoy's room for creating, copying or moving a guest leaves it out. Lanvoy keeps the mark in its record, beside what was done to each guest. Proxmox VE's own maintenance mode belongs to high availability, and moves only what that manages. A guest put on a marked member through Proxmox VE's interface is an outside change, which Lanvoy flags.
+- Returning from maintenance asks whether to move back the guests that left. Nothing moves on its own. It unmarks the member, starts what maintenance shut down, then, as chosen, moves back each guest still where it was sent, if there is room. A guest moved elsewhere since, deleted, or grown beyond the room stays, which the preview says.
 - Updating the cluster takes each member in turn through maintenance, updates, a restart if needed and its return. It stops at the first failure, so at most one member is out at a time.
-- In a cluster of one, maintenance has nowhere to move the guests, and the preview shows them all stopping.
+  - Members go by name, each taking its guests back at its return, so every plan starts from the layout the engineer made, which the preview shows in full.
+  - Each installs the official updates its lists offer, at the versions previewed, as applying them does. The restart is decided after them, from the member itself: a newer kernel, or its system asking. A member with neither updates nor a needed restart is left out.
+  - The update is refused while a member is offline, unreached or in maintenance, and the cluster stays locked throughout.
+  - In a cluster of two, the preview says that the member left alone holds no majority while the other restarts: its guests keep running, but the cluster changes nothing until both answer.
+- In a cluster of one, maintenance has nowhere to move the guests, and the preview shows them all stopping; returning starts them again.
 
 ## Actions
 
@@ -96,7 +100,7 @@ A guest is a virtual machine or an LXC container.
 | Migrate                   | Move the guest to another member                                                                     | A virtual machine keeps running; an LXC container stops briefly                    |
 | Delete a guest            | Stop it, remove it and its disks                                                                     | Destroys its data; cannot be undone                                                |
 | Maintenance               | Move every guest away, mark the member                                                               | LXC containers stop briefly; guests that cannot move stop if the engineer chooses  |
-| Return from maintenance   | Unmark the member, move guests back if the engineer chose to                                         | LXC containers moved back stop briefly                                             |
+| Return from maintenance   | Unmark the member, start those it shut down, move guests back if the engineer chose to               | LXC containers moved back stop briefly                                             |
 | Update the cluster        | For each member in turn: maintenance, updates, restart if needed, return                             | As for maintenance, one member at a time                                           |
 
 ## What Lanvoy reads
@@ -115,6 +119,7 @@ A guest is a virtual machine or an LXC container.
 - A member that fails to join stops the change. It stays installed but outside the cluster, and retrying joins it: a member that runs Proxmox VE under its name and address is not installed again.
 - A move that fails leaves the guest running where it was: Proxmox VE keeps a virtual machine going, and Lanvoy starts a container there again. A container that moved but does not start on its new member stays there, stopped, and the report says so.
 - A guest that fails to move during maintenance stops the change. The report lists the guests that moved, and the member is not marked.
+- A cluster's update that fails stops at that member, which stays in maintenance with its guests away; those after it are untouched, and retrying continues.
 - A cluster without a majority refuses every change on its members' and guests' systems, and is flagged. Switching a member's power through its management interface stays possible, since starting members is how a cluster regains its majority, and people's accounts follow access changes at once, so a disabled person is locked out.
 - A guest that does not finish its first boot within 10 minutes, or that Lanvoy cannot sign in to, fails the step, with its console's last output in the report: a virtual machine's, or else what its setup printed. The guest stays, and retrying starts it anew, with new keys.
 

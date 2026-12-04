@@ -1077,6 +1077,10 @@ type migrateStep struct {
 	room    MemberRoom
 	reason  string
 	running bool
+	// strict: the member it moves to must still have the room for it when
+	// it moves, its memory free for a guest that runs there, as for a move
+	// planned well before it runs.
+	strict bool
 }
 
 func (st *migrateStep) Name() string {
@@ -1122,6 +1126,18 @@ func (st *migrateStep) Do(ctx context.Context) error {
 		return err
 	}
 	if res.Node != st.room.Member {
+		if st.strict {
+			if err := st.s.stillHolds(ctx, st.cluster, st.m, st.guest, st.room.Member, st.running); err != nil {
+				return st.failed(ctx, client, err)
+			}
+		}
+		// A container moves stopped. One that runs here was started again
+		// after a move that failed, and a retry resumes at the move.
+		if st.guest.Kind == proxmox.Container && res.State == "running" {
+			if err := (&guestPowerStep{s: st.s, m: st.m, guest: st.guest, cluster: st.cluster, action: proxmox.Shutdown}).Do(ctx); err != nil {
+				return err
+			}
+		}
 		online := st.guest.Kind == proxmox.VirtualMachine && res.State == "running"
 		if err := client.Migrate(ctx, res.Node, res.Kind, res.ID, st.room.Member, online); err != nil {
 			return st.failed(ctx, client, err)

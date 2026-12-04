@@ -121,13 +121,15 @@ func suggestion(rooms []MemberRoom) string {
 	return fmt.Sprintf("most free memory: %s, against %s on %s", free, sizeText(rooms[1].Free), rooms[1].Member)
 }
 
-// cannotHold says why a member cannot hold a guest: it is offline, Lanvoy
-// does not reach it, it lacks the storage or room on it, or the bridge;
-// empty when it can.
+// cannotHold says why a member cannot hold a guest: it is offline or in
+// maintenance, Lanvoy does not reach it, it lacks the storage or room on it,
+// or the bridge; empty when it can.
 func (s *Service) cannotHold(ctx context.Context, client *proxmox.Client, c Cluster, m MemberStatus, needs GuestNeeds) string {
 	switch {
 	case !m.Online:
 		return "it is offline"
+	case m.Maintenance != nil:
+		return "it is in maintenance"
 	case m.Machine == 0:
 		return "Lanvoy does not reach its system, which creating a guest needs"
 	}

@@ -76,6 +76,9 @@ type Member struct {
 	Used    int64 // Memory in use.
 	Disk    int64
 	Bridges []string
+	// Starting: the member's own API does not answer yet, as for a few
+	// seconds after it starts, so a call through another member gets 595.
+	Starting bool
 }
 
 // Guest is one guest of the pretend cluster.

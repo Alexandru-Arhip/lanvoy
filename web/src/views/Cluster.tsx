@@ -3,7 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { $api, message } from "../api/client";
 import { addressesText, binary, guestKind, when } from "../format";
 import { clusterRoute } from "../router";
-import { AddMember } from "./ClusterForms";
+import { AddMember, MemberMaintenance, UpdateCluster } from "./ClusterForms";
 import { CreateGuest } from "./GuestForms";
 
 export function Cluster() {
@@ -89,6 +89,7 @@ export function Cluster() {
                 <th>Processors</th>
                 <th>Memory</th>
                 <th>Local disk</th>
+                <th>Maintenance</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -118,6 +119,15 @@ export function Cluster() {
                   </td>
                   <td>
                     {binary(m.diskUsed)} of {binary(m.disk)}
+                  </td>
+                  <td>
+                    {c.reachable && c.status?.majority ? (
+                      <MemberMaintenance cluster={c} member={m} />
+                    ) : m.maintenance ? (
+                      `since ${when(m.maintenance.since)}`
+                    ) : (
+                      "no"
+                    )}
                   </td>
                   <td>
                     {m.machine !== undefined && (
@@ -216,6 +226,7 @@ export function Cluster() {
         </table>
       )}
       {c.reachable && c.status?.majority && <CreateGuest cluster={c} />}
+      {c.reachable && c.status?.majority && <UpdateCluster cluster={c} />}
       <AddMember cluster={c} />
     </>
   );

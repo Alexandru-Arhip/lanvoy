@@ -266,6 +266,31 @@ func TestLabLabPveIsAClusterOfOne(t *testing.T) {
 		t.Errorf("%d machines, want lab-pve and its two guests", n)
 	}
 
+	// A cluster of one has nowhere to move its guests: its maintenance waits
+	// for the choice to shut them down, and shows them all stopping.
+	_, err = svc.MaintenanceParametersFor(ctx, c.ID, pve.ID, false)
+	t.Logf("lab-pve's maintenance: %v", err)
+	if err == nil || err.Error() != "lab-pve holds guests that cannot move: lab-vm (the cluster has no other member); lab-ct (the cluster has no other member); choose to shut them down, or cancel" {
+		t.Errorf("lab-pve's maintenance without the choice: %v", err)
+	}
+	maintenance, err := svc.MaintenanceParametersFor(ctx, c.ID, pve.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := engine.Preview(ctx, grace, MaintainMemberKind, maintenance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range preview.Steps {
+		t.Logf("%s: %s", MaintainMemberKind, s.Name)
+	}
+	if names := stepNames(preview.Steps); len(names) != 3 ||
+		!strings.HasPrefix(names[0], "Shut down the virtual machine lab-vm through its cluster, since it cannot move off lab-pve") ||
+		!strings.HasPrefix(names[1], "Shut down the container lab-ct through its cluster, since it cannot move off lab-pve") ||
+		names[2] != "Mark lab-pve as in maintenance, so it takes no new guests; lab-vm stays on it, shut down; lab-ct stays on it, shut down" {
+		t.Errorf("lab-pve's maintenance: %q", names)
+	}
+
 	// The virtual machine stopped by hand shows at the next read, as an
 	// outside change.
 	labRoot(t, given, "export LC_ALL=C.UTF-8; qm stop 9100 >/dev/null")

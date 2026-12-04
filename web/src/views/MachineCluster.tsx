@@ -20,6 +20,8 @@ export function MachineCluster({ m }: { m: Schemas["Machine"] }) {
     return (
       <p data-testid="machine-cluster">
         A member of the cluster {cluster}, which knows it as {c.member}.
+        {c.maintenance &&
+          ` In maintenance since ${when(c.maintenance)}: it takes no new guests.`}
         {!c.majority &&
           " The cluster has lost its majority, so it refuses every change."}
       </p>

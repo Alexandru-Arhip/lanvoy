@@ -997,9 +997,10 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // Debian 13's template, downloaded on the Catalog page, then a container
   // on lab-pve: Lanvoy suggests lab-pve, its only member, creates it from
   // that template, and signs in to it. lab-pve's storage, a folder, takes no
-  // container snapshots, so a snapshot is refused with why; a copy of the
-  // container, shut down, is previewed; then the container is deleted. make
-  // lab-cluster runs every action on storage that takes snapshots.
+  // container snapshots, so a snapshot is refused with why; lab-pve's
+  // maintenance is previewed; a copy of the container, shut down, is
+  // previewed; then the container is deleted. make lab-cluster runs every
+  // action on storage that takes snapshots, and maintenance on three members.
   await page.getByRole("link", { name: "Catalog", exact: true }).click();
   const debianTemplate = page.getByTestId("image-debian-13-template");
   if (!(await debianTemplate.textContent())?.includes("checked")) {
@@ -1045,6 +1046,33 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
       "web-ct's disk is on local, which takes no snapshots, as Proxmox VE reports",
     ),
   ).toBeVisible({ timeout: 30_000 });
+  // lab-pve, a cluster of one, has nowhere to move web-ct: its maintenance
+  // waits for the choice to shut it down, then shows it stopping.
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  const maintenance = page.getByTestId("maintenance-lab-pve");
+  await maintenance
+    .getByRole("button", { name: "Preview maintenance of lab-pve" })
+    .click();
+  await expect(maintenance.getByRole("alert")).toHaveText(
+    "lab-pve holds guests that cannot move: web-ct (the cluster has no other member); choose to shut them down, or cancel",
+    { timeout: 30_000 },
+  );
+  await maintenance.getByLabel("Shut down the guests that cannot move").check();
+  await maintenance
+    .getByRole("button", { name: "Preview maintenance of lab-pve" })
+    .click();
+  await expect(
+    page.getByText(
+      /Shut down the container web-ct through its cluster, since it cannot move off lab-pve \(the cluster has no other member\)/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByText(
+      "Mark lab-pve as in maintenance, so it takes no new guests; web-ct stays on it, shut down",
+    ),
+  ).toBeVisible();
+  await webCT();
   await page.getByRole("button", { name: "Preview shutting down" }).click();
   await approveOwn(page);
   await startAndSucceed(page, 180_000);

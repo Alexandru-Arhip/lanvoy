@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/catalog"
@@ -1213,7 +1214,16 @@ func (st *leftStep) Done(ctx context.Context) (bool, error) {
 }
 
 func (st *leftStep) Do(ctx context.Context) error {
-	if _, err := st.s.db.Exec(ctx, "UPDATE live.machines SET cluster_id = NULL, member_name = NULL WHERE id = $1", st.m.ID); err != nil {
+	err := pgx.BeginFunc(ctx, st.s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE live.machines SET cluster_id = NULL, member_name = NULL, maintenance_since = NULL, maintenance_change = NULL
+			WHERE id = $1`, st.m.ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM live.maintenance_guests WHERE member_id = $1", st.m.ID)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	if st.s.flags != nil {
