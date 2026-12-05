@@ -4635,7 +4635,7 @@ components:
     ClusterStatus:
       type: object
       description: What the cluster said of itself when last read.
-      required: [standalone, majority, version, members, storage]
+      required: [standalone, majority, version, members, storage, pools, volumeGroups, thinPools, storageReads]
       properties:
         standalone:
           description: A lone member, a cluster of one.
@@ -4654,6 +4654,25 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ClusterStorage"
+        pools:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClusterPool"
+        volumeGroups:
+          type: array
+          items:
+            $ref: "#/components/schemas/VolumeGroup"
+        thinPools:
+          type: array
+          items:
+            $ref: "#/components/schemas/ThinPool"
+        storageReads:
+          description: When each member's storage was last read, and why a read after it failed.
+          type: array
+          items:
+            $ref: "#/components/schemas/StorageRead"
+        ceph:
+          $ref: "#/components/schemas/CephHealth"
     ClusterMember:
       type: object
       required: [name, address, online, cpus, cpuUsed, memory, memoryUsed, disk, diskUsed]
@@ -4721,27 +4740,237 @@ components:
           type: string
     ClusterStorage:
       type: object
-      required: [name, node, type, shared, size, used, content]
+      description: A storage the cluster defines, with its state and space on each member that may use it, and the guests with a disk on it.
+      required: [name, type, backing, shared, disabled, content, members, guests]
       properties:
+        name:
+          type: string
+        type:
+          description: Its type, as Proxmox VE names it, such as dir, zfspool, lvmthin, nfs or rbd.
+          type: string
+        backing:
+          description: What backs it, such as a folder, a ZFS pool or an NFS export; empty when its type names none.
+          type: string
+        shared:
+          description: Every member reaches the same storage.
+          type: boolean
+        disabled:
+          description: It is switched off for the whole cluster.
+          type: boolean
         content:
           description: "The kinds of content it holds, as Proxmox VE names them: images, rootdir, iso, vztmpl, import."
           type: array
           items:
             type: string
-        name:
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/StorageOnMember"
+        guests:
+          type: array
+          items:
+            $ref: "#/components/schemas/StorageGuest"
+    StorageOnMember:
+      type: object
+      description: A storage's state on one member, and its space there, as the member's storage was last read.
+      required: [member, state, size, used]
+      properties:
+        member:
           type: string
-        node:
+        state:
+          description: Unknown when the member's storage was never read.
           type: string
-        type:
-          type: string
-        shared:
-          type: boolean
+          enum: [available, unavailable, disabled, unknown]
+          x-enum-varnames: [StorageAvailable, StorageUnavailable, StorageDisabled, StorageUnknown]
         size:
           type: integer
           format: int64
         used:
           type: integer
           format: int64
+    StorageGuest:
+      type: object
+      description: A guest with a disk on a storage or pool.
+      required: [machine, name, node]
+      properties:
+        machine:
+          type: integer
+          format: int64
+        name:
+          type: string
+        node:
+          description: The member that holds it.
+          type: string
+    ClusterPool:
+      type: object
+      description: A ZFS pool of a member, as its member's storage was last read.
+      required: [member, name, health, size, used, free, errors, disks, storage, guests, readAt]
+      properties:
+        member:
+          type: string
+        name:
+          type: string
+        health:
+          description: ONLINE when nothing is wrong; otherwise DEGRADED, FAULTED, SUSPENDED, UNAVAIL, OFFLINE or REMOVED.
+          type: string
+        size:
+          type: integer
+          format: int64
+        used:
+          type: integer
+          format: int64
+        free:
+          type: integer
+          format: int64
+        status:
+          description: What ZFS says is wrong; absent when nothing is.
+          type: string
+        action:
+          description: What ZFS advises doing about it; absent when nothing is wrong.
+          type: string
+        errors:
+          description: What data it lost, as ZFS says; "No known data errors" when it lost none.
+          type: string
+        scan:
+          description: Its last scrub or resilver, as ZFS writes it; absent when none ran.
+          type: string
+        lastCheck:
+          $ref: "#/components/schemas/PoolCheck"
+        disks:
+          type: array
+          items:
+            $ref: "#/components/schemas/PoolDisk"
+        storage:
+          description: The storage defined on it.
+          type: array
+          items:
+            type: string
+        guests:
+          type: array
+          items:
+            $ref: "#/components/schemas/StorageGuest"
+        readAt:
+          type: string
+          format: date-time
+        readError:
+          description: Why the member's storage could not be read since readAt; absent when the last read succeeded.
+          type: string
+    PoolDisk:
+      type: object
+      description: A disk of a pool, with the errors it met.
+      required: [name, state, read, write, checksum]
+      properties:
+        name:
+          type: string
+        group:
+          description: The group it belongs to, such as mirror-0 or logs; absent for a disk of its own.
+          type: string
+        state:
+          type: string
+        read:
+          type: integer
+          format: int64
+        write:
+          type: integer
+          format: int64
+        checksum:
+          type: integer
+          format: int64
+        message:
+          description: What ZFS adds, such as where a missing disk was.
+          type: string
+    PoolCheck:
+      type: object
+      description: A pool's last scrub or resilver; absent when none ran, or what ZFS wrote of it could not be read.
+      required: [kind, inProgress, canceled, repaired, errors]
+      properties:
+        kind:
+          type: string
+          enum: [scrub, resilver]
+        inProgress:
+          type: boolean
+        canceled:
+          type: boolean
+        at:
+          description: When it ended, or started while it runs.
+          type: string
+          format: date-time
+        repaired:
+          description: What it repaired, as ZFS writes sizes, such as 12.7M.
+          type: string
+        errors:
+          description: The errors it could not repair.
+          type: integer
+    VolumeGroup:
+      type: object
+      description: An LVM volume group of a member.
+      required: [member, name, size, free]
+      properties:
+        member:
+          type: string
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+        free:
+          type: integer
+          format: int64
+    ThinPool:
+      type: object
+      description: An LVM thin pool of a member, with its data and the metadata that maps it.
+      required: [member, name, volumeGroup, size, used, metadataSize, metadataUsed]
+      properties:
+        member:
+          type: string
+        name:
+          type: string
+        volumeGroup:
+          type: string
+        size:
+          type: integer
+          format: int64
+        used:
+          type: integer
+          format: int64
+        metadataSize:
+          type: integer
+          format: int64
+        metadataUsed:
+          type: integer
+          format: int64
+    StorageRead:
+      type: object
+      description: When a member's storage was last read; and why the read after it failed, if it did.
+      required: [member]
+      properties:
+        member:
+          type: string
+        readAt:
+          description: Absent when no read of it succeeded.
+          type: string
+          format: date-time
+        error:
+          type: string
+    CephHealth:
+      type: object
+      description: The health of the cluster's own Ceph, as last read; absent when no storage uses it.
+      required: [health, checks]
+      properties:
+        health:
+          description: HEALTH_OK, HEALTH_WARN or HEALTH_ERR; empty when it was never read.
+          type: string
+        checks:
+          description: What each of its checks says.
+          type: array
+          items:
+            type: string
+        readAt:
+          type: string
+          format: date-time
+        error:
+          description: Why its health could not be read since readAt.
+          type: string
     AnsweredIdentity:
       type: object
       description: |

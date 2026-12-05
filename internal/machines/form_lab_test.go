@@ -37,7 +37,7 @@ var labMembers = []struct{ name, iface string }{
 const labClusterSubnet = 4
 
 // labMemberBlank makes a member as make lab-up leaves it: off, defined as
-// before, with an empty disk and firmware variables of its own.
+// before, with empty disks and firmware variables of its own.
 func labMemberBlank(t *testing.T, name, definition string) {
 	t.Helper()
 	domainName := "lanvoy-" + name
@@ -47,6 +47,12 @@ func labMemberBlank(t *testing.T, name, definition string) {
 	virsh(t, "define", definition)
 	virsh(t, "vol-delete", "--pool", "lanvoy-lab", domainName+".qcow2")
 	virsh(t, "vol-create-as", "lanvoy-lab", domainName+".qcow2", "20G", "--format", "qcow2")
+	if name == labPoolMember {
+		for _, disk := range []string{"b", "c"} {
+			virsh(t, "vol-delete", "--pool", "lanvoy-lab", domainName+"-"+disk+".qcow2")
+			virsh(t, "vol-create-as", "lanvoy-lab", domainName+"-"+disk+".qcow2", "2G", "--format", "qcow2")
+		}
+	}
 	virsh(t, "start", "--paused", "--reset-nvram", domainName)
 	virsh(t, "destroy", domainName)
 }
@@ -225,7 +231,8 @@ const labLostSubnet = 5
 // labGuests creates a Debian virtual machine and a Debian container, each on
 // the member Lanvoy suggests, which Lanvoy and Ada, whose scope covers the
 // cluster, sign in to; switches their power; takes snapshots of both, rolls
-// them back, copies and moves them; grows the virtual machine's memory and
+// them back, copies and moves them; reads a ZFS pool made by hand on a
+// member, degraded and healed; grows the virtual machine's memory and
 // disk; refuses to remove the member holding a guest; deletes both; and
 // fails a virtual machine whose first boot Lanvoy never sees end.
 func labGuests(t *testing.T, svc *Service, engine *changes.Engine, grace int64, db *recordtest.DB, plan *fakeAddresses, c Cluster) {
@@ -353,6 +360,7 @@ func labGuests(t *testing.T, svc *Service, engine *changes.Engine, grace int64, 
 	// Snapshots, copies and moves, while the disks hold what the members'
 	// thin storage has room for twice over.
 	labCopies(t, svc, engine, grace, db, c, signIn)
+	labStorage(t, svc, engine, grace, c)
 	labMaintenance(t, svc, engine, grace, c)
 
 	// The virtual machine's memory grows with a restart; its disk, while it

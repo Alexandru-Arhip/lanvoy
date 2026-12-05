@@ -91,17 +91,23 @@ func (s *Service) clusterClient(ctx context.Context, id int64) (*proxmox.Client,
 
 // clusterRead is what one read of a cluster found.
 type clusterRead struct {
-	status    proxmox.Status
-	version   string
-	resources proxmox.Resources
-	guests    []Guest
-	uuids     map[int]string // Each virtual machine's system UUID, by ID.
+	status      proxmox.Status
+	version     string
+	resources   proxmox.Resources
+	definitions []proxmox.StorageDefinition
+	storage     []MemberStorage
+	ceph        *CephRead
+	guests      []Guest
+	uuids       map[int]string // Each virtual machine's system UUID, by ID.
 }
 
 // readCluster reads a cluster through its API: its status, then its
-// resources, then each guest's configuration, snapshots and addresses. held
-// is what the record holds of the guests, by ID, which a guest whose
-// configuration cannot be read keeps.
+// resources and storage configuration, then each guest's configuration,
+// snapshots and addresses, while each member's storage is read beside them.
+// held is what the record holds of the guests, by ID, which a guest whose
+// configuration cannot be read keeps. A member whose storage cannot be read
+// fails no read: its storage has three quarters of the read's time, so a
+// slow one fails alone.
 func (s *Service) readCluster(ctx context.Context, client *proxmox.Client, c Cluster, held map[int]Guest) (clusterRead, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.readTimeout)
 	defer cancel()
@@ -121,6 +127,17 @@ func (s *Service) readCluster(ctx context.Context, client *proxmox.Client, c Clu
 	if r.resources, err = client.Resources(ctx); err != nil {
 		return clusterRead{}, err
 	}
+	if r.definitions, err = client.StorageDefinitions(ctx); err != nil {
+		return clusterRead{}, err
+	}
+	storageRead := make(chan struct{})
+	go func() {
+		defer close(storageRead)
+		ctx, cancel := context.WithTimeout(ctx, s.readTimeout*3/4)
+		defer cancel()
+		r.storage = s.readStorage(ctx, client, r.status.Members)
+		r.ceph = s.readCeph(ctx, client, r.definitions)
+	}()
 	r.resources.Guests = settledGuests(ctx, client, r.resources.Guests, held)
 	r.guests = make([]Guest, len(r.resources.Guests))
 	r.uuids = map[int]string{}
@@ -186,6 +203,7 @@ func (s *Service) readCluster(ctx context.Context, client *proxmox.Client, c Clu
 		})
 	}
 	wg.Wait()
+	<-storageRead
 	return r, ctx.Err()
 }
 
@@ -310,7 +328,7 @@ func (s *Service) observeCluster(ctx context.Context, id int64) error {
 		if err != nil {
 			return err
 		}
-		status := clusterStatus(read)
+		status := clusterStatus(read, c.Status)
 		if _, err := tx.Exec(ctx, `
 			UPDATE live.clusters SET name = $2, status = $3, read_at = $4, reachable = true, missed_reads = 0, read_error = ''
 			WHERE id = $1`, id, clusterLabel(read.status), status, s.now()); err != nil {
@@ -339,9 +357,12 @@ func (s *Service) observeCluster(ctx context.Context, id int64) error {
 	return nil
 }
 
-// clusterStatus is what the record keeps of a cluster's read.
-func clusterStatus(r clusterRead) ClusterStatus {
-	st := ClusterStatus{Standalone: r.status.Standalone, Majority: r.status.Quorate, Version: r.version, Storage: r.resources.Storage}
+// clusterStatus is what the record keeps of a cluster's read, given what it
+// kept of the one before.
+func clusterStatus(r clusterRead, before *ClusterStatus) ClusterStatus {
+	st := ClusterStatus{Standalone: r.status.Standalone, Majority: r.status.Quorate, Version: r.version, Storage: r.resources.Storage,
+		Definitions: r.definitions}
+	st.MemberStorage, st.Ceph = keptStorage(r.storage, r.ceph, before)
 	for _, m := range r.status.Members {
 		ms := MemberStatus{Name: m.Name, Address: m.Address, Online: m.Online}
 		for _, res := range r.resources.Members {
@@ -674,4 +695,5 @@ func (s *Service) flagCluster(ctx context.Context, id int64) {
 	for _, m := range c.Status.Members {
 		s.flagMaintenance(ctx, m, held)
 	}
+	s.flagStorage(ctx, c, storageView(c, held))
 }

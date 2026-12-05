@@ -4,6 +4,7 @@ import { $api, message } from "../api/client";
 import { addressesText, binary, guestKind, when } from "../format";
 import { clusterRoute } from "../router";
 import { AddMember, MemberMaintenance, UpdateCluster } from "./ClusterForms";
+import { ClusterStorage } from "./ClusterStorage";
 import { CreateGuest } from "./GuestForms";
 
 export function Cluster() {
@@ -154,29 +155,7 @@ export function Cluster() {
             </tbody>
           </table>
           {remove.isError && <p role="alert">{message(remove.error)}</p>}
-          <h2>Storage</h2>
-          <table>
-            <thead>
-              <tr>
-                <th>Storage</th>
-                <th>Member</th>
-                <th>Type</th>
-                <th>Used</th>
-              </tr>
-            </thead>
-            <tbody>
-              {c.status.storage.map((s) => (
-                <tr key={`${s.node}/${s.name}`}>
-                  <td>{s.name}</td>
-                  <td>{s.shared ? "shared" : s.node}</td>
-                  <td>{s.type}</td>
-                  <td>
-                    {binary(s.used)} of {binary(s.size)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ClusterStorage status={c.status} />
         </>
       )}
       <h2>Guests</h2>

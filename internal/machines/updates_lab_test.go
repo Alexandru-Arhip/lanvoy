@@ -90,11 +90,16 @@ func TestLabUpdates(t *testing.T) {
 			t.Errorf("%s records %+v", name, u)
 		}
 	}
+	// lab-pve may have some too, from packages published after its disk was
+	// built.
+	securityFlagged := func(name string) func(flags.Flag) bool {
+		return func(f flags.Flag) bool {
+			return strings.HasPrefix(f.Message, name+" has ") && strings.Contains(f.Message, "security update")
+		}
+	}
 	list, _ := flags.New(svc.db).List(ctx)
 	for _, name := range []string{"lab-1", "lab-3"} {
-		if !slices.ContainsFunc(list, func(f flags.Flag) bool {
-			return strings.HasPrefix(f.Message, name+" has ") && strings.Contains(f.Message, "security update")
-		}) {
+		if !slices.ContainsFunc(list, securityFlagged(name)) {
 			t.Errorf("no flag for %s's security updates in %+v", name, list)
 		}
 	}
@@ -146,8 +151,10 @@ func TestLabUpdates(t *testing.T) {
 		t.Errorf("lab-3 runs %q, want its newest kernel", got)
 	}
 	list, _ = flags.New(svc.db).List(ctx)
-	if slices.ContainsFunc(list, func(f flags.Flag) bool { return strings.Contains(f.Message, "security update") }) {
-		t.Errorf("a security flag stays: %+v", list)
+	for _, name := range []string{"lab-1", "lab-3"} {
+		if slices.ContainsFunc(list, securityFlagged(name)) {
+			t.Errorf("%s's security flag stays: %+v", name, list)
+		}
 	}
 
 	// Every update on lab-pve, without a restart.
@@ -160,6 +167,9 @@ func TestLabUpdates(t *testing.T) {
 	}
 	if u := machine("lab-pve").Updates; slices.ContainsFunc(u.Pending, func(p Update) bool { return p.Official }) {
 		t.Errorf("after the updates lab-pve still has %+v", u.Pending)
+	}
+	if list, _ := flags.New(svc.db).List(ctx); slices.ContainsFunc(list, func(f flags.Flag) bool { return strings.Contains(f.Message, "security update") }) {
+		t.Errorf("a security flag stays: %+v", list)
 	}
 
 	// Lanvoy's own updates and restarts are no outside changes.

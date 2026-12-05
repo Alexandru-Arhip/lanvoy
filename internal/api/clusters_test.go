@@ -3,9 +3,11 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // addCluster records a cluster of one, lab-pve, holding a virtual machine,
@@ -21,7 +23,20 @@ func (f *fixture) addCluster(t *testing.T) (int64, int64, int64) {
 		        '{"standalone": true, "majority": true, "version": "9.3.1",
 		          "members": [{"name": "lab-pve", "address": "192.168.150.14", "online": true, "cpus": 2, "cpuUsed": 0.25,
 		                       "memory": 4294967296, "memoryUsed": 1073741824, "disk": 21474836480, "diskUsed": 6442450944}],
-		          "storage": [{"name": "local", "node": "lab-pve", "type": "dir", "shared": false, "size": 21474836480, "used": 6442450944}]}')
+		          "storage": [{"name": "local", "node": "lab-pve", "type": "dir", "shared": false, "size": 21474836480, "used": 6442450944}],
+		          "definitions": [{"Name": "local", "Type": "dir", "Path": "/var/lib/vz"},
+		                          {"Name": "tank", "Type": "zfspool", "Pool": "tank/guests"}],
+		          "memberStorage": [{"member": "lab-pve", "readAt": "2026-12-01T10:00:00Z",
+		             "states": [{"Name": "local", "Type": "dir", "Enabled": true, "Active": true, "Size": 21474836480, "Used": 6442450944},
+		                        {"Name": "tank", "Type": "zfspool", "Enabled": true, "Active": true, "Size": 2147483648, "Used": 0}],
+		             "pools": [{"Name": "tank", "Health": "DEGRADED", "Size": 2147483648, "Alloc": 1073741824, "Free": 1073741824,
+		                        "Errors": "No known data errors", "Scan": "scrub repaired 0B in 00:00:01 with 0 errors on Sat Dec  5 10:49:40 2026",
+		                        "Devices": [{"Name": "tank", "State": "DEGRADED", "Devices": [{"Name": "mirror-0", "State": "DEGRADED", "Devices": [
+		                          {"Name": "/dev/vdb", "State": "ONLINE", "Checksum": 3, "Disk": true},
+		                          {"Name": "/dev/vdc", "State": "REMOVED", "Disk": true}]}]}],
+		                        "lastScan": {"Kind": "scrub", "At": "2026-12-05T10:49:40Z", "Repaired": "0B"}}],
+		             "volumeGroups": [], "thinPools": []}],
+		          "ceph": {"Health": "HEALTH_WARN", "Checks": ["1 osds down"], "readAt": "2026-12-01T10:00:00Z"}}')
 		RETURNING id`).Scan(&cluster); err != nil {
 		t.Fatalf("add the cluster: %v", err)
 	}
@@ -55,8 +70,34 @@ func TestClustersAndTheirGuestsShowThroughTheAPI(t *testing.T) {
 	list := decode[[]Cluster](t, body)
 	if len(list) != 1 || list[0].Id != cluster || list[0].PlatformId != "mhnvtcwukmwyjjsbshvv" || list[0].Status == nil ||
 		!list[0].Status.Standalone || len(list[0].Status.Members) != 1 || value(list[0].Status.Members[0].Machine) != member ||
-		list[0].Status.Members[0].CpuUsed != 0.25 || len(list[0].Status.Storage) != 1 {
-		t.Errorf("the clusters: %s", body)
+		list[0].Status.Members[0].CpuUsed != 0.25 || len(list[0].Status.Storage) != 2 {
+		t.Fatalf("the clusters: %s", body)
+	}
+	// Its storage, with what backs each, its state, space and guests; its
+	// pools, with their disks and last scrub; and its Ceph.
+	st := list[0].Status
+	local := st.Storage[0]
+	if local.Name != "local" || local.Backing != "/var/lib/vz" || len(local.Members) != 1 ||
+		local.Members[0] != (StorageOnMember{Member: "lab-pve", State: StorageAvailable, Size: 20 << 30, Used: 6 << 30}) ||
+		len(local.Guests) != 1 || local.Guests[0] != (StorageGuest{Machine: guestID, Name: "db", Node: "lab-pve"}) {
+		t.Errorf("the storage local: %+v", local)
+	}
+	if len(st.Pools) != 1 {
+		t.Fatalf("the pools: %s", body)
+	}
+	p := st.Pools[0]
+	wantDisks := []PoolDisk{
+		{Name: "/dev/vdb", Group: optionalText("mirror-0"), State: "ONLINE", Checksum: 3},
+		{Name: "/dev/vdc", Group: optionalText("mirror-0"), State: "REMOVED"},
+	}
+	if p.Member != "lab-pve" || p.Health != "DEGRADED" || p.Used != 1<<30 || !reflect.DeepEqual(p.Disks, wantDisks) ||
+		!slices.Equal(p.Storage, []string{"tank"}) || len(p.Guests) != 0 || p.LastCheck == nil || p.LastCheck.Kind != Scrub ||
+		!value(p.LastCheck.At).Equal(time.Date(2026, 12, 5, 10, 49, 40, 0, time.UTC)) || p.ReadError != nil {
+		t.Errorf("the pool: %+v", p)
+	}
+	if len(st.StorageReads) != 1 || st.StorageReads[0].Error != nil || st.Ceph == nil || st.Ceph.Health != "HEALTH_WARN" ||
+		!slices.Equal(st.Ceph.Checks, []string{"1 osds down"}) {
+		t.Errorf("the reads and Ceph: %+v %+v", st.StorageReads, st.Ceph)
 	}
 	if resp, _ := f.do(t, http.MethodGet, fmt.Sprintf("/clusters/%d", cluster+1), ""); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a cluster that is not: %d", resp.StatusCode)

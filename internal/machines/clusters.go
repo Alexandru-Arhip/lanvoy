@@ -37,13 +37,18 @@ type Cluster struct {
 
 // ClusterStatus is what a cluster says of itself: whether it is a lone
 // member, whether it holds a majority, the Proxmox VE version its members
-// run, its members and its storage.
+// run, its members and its storage: each storage as each member lists it,
+// the storage configuration, what each member's storage held when last read,
+// and the health of its own Ceph, nil when it uses none.
 type ClusterStatus struct {
-	Standalone bool              `json:"standalone"`
-	Majority   bool              `json:"majority"`
-	Version    string            `json:"version"`
-	Members    []MemberStatus    `json:"members"`
-	Storage    []proxmox.Storage `json:"storage"`
+	Standalone    bool                        `json:"standalone"`
+	Majority      bool                        `json:"majority"`
+	Version       string                      `json:"version"`
+	Members       []MemberStatus              `json:"members"`
+	Storage       []proxmox.Storage           `json:"storage"`
+	Definitions   []proxmox.StorageDefinition `json:"definitions"`
+	MemberStorage []MemberStorage             `json:"memberStorage"`
+	Ceph          *CephRead                   `json:"ceph,omitempty"`
 }
 
 // MemberStatus is one member as its cluster reports it: its name and

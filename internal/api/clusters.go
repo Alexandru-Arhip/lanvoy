@@ -18,7 +18,11 @@ func (s *Server) ListClusters(ctx context.Context, _ ListClustersRequestObject) 
 	}
 	out := make(ListClusters200JSONResponse, len(list))
 	for i, c := range list {
-		out[i] = cluster(c)
+		v, err := s.Machines.ClusterStorage(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = cluster(c, v)
 	}
 	return out, nil
 }
@@ -32,7 +36,11 @@ func (s *Server) GetCluster(ctx context.Context, req GetClusterRequestObject) (G
 	if err != nil {
 		return nil, err
 	}
-	return GetCluster200JSONResponse(cluster(c)), nil
+	v, err := s.Machines.ClusterStorage(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return GetCluster200JSONResponse(cluster(c, v)), nil
 }
 
 // PreviewConnectCluster previews connecting a Proxmox VE cluster through
@@ -70,7 +78,7 @@ func (s *Server) PreviewRemoveClusterScope(ctx context.Context, req PreviewRemov
 	return PreviewRemoveClusterScope201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
 }
 
-func cluster(c machines.Cluster) Cluster {
+func cluster(c machines.Cluster, v machines.StorageView) Cluster {
 	out := Cluster{
 		Id: c.ID, PlatformId: c.PlatformID, Name: c.Name, ConnectedAt: c.ConnectedAt, ReadAt: optionalTime(c.ReadAt),
 		Reachable: c.Reachable, MissedReads: c.MissedReads, ReadError: c.ReadError, ClusterSubnet: optionalID(c.ClusterSubnet),
@@ -78,7 +86,7 @@ func cluster(c machines.Cluster) Cluster {
 	if st := c.Status; st != nil {
 		status := ClusterStatus{
 			Standalone: st.Standalone, Majority: st.Majority, Version: st.Version,
-			Members: make([]ClusterMember, len(st.Members)), Storage: make([]ClusterStorage, len(st.Storage)),
+			Members: make([]ClusterMember, len(st.Members)),
 		}
 		for i, m := range st.Members {
 			status.Members[i] = ClusterMember{
@@ -87,10 +95,7 @@ func cluster(c machines.Cluster) Cluster {
 				Maintenance: memberMaintenance(m.Maintenance),
 			}
 		}
-		for i, sto := range st.Storage {
-			status.Storage[i] = ClusterStorage{Name: sto.Name, Node: sto.Node, Type: sto.Type, Shared: sto.Shared, Size: sto.Size, Used: sto.Used,
-				Content: append([]string{}, sto.Content...)}
-		}
+		withStorage(&status, v)
 		out.Status = &status
 	}
 	return out
