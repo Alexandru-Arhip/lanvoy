@@ -3448,14 +3448,107 @@ describe("clusters", () => {
       storage: [
         {
           name: "local-lvm",
-          node: "pve-1",
           type: "lvmthin",
+          backing: "pve/data",
           shared: false,
-          size: 100 * 2 ** 30,
-          used: 40 * 2 ** 30,
+          disabled: false,
           content: ["images", "rootdir"],
+          members: [
+            {
+              member: "pve-1",
+              state: "available",
+              size: 100 * 2 ** 30,
+              used: 40 * 2 ** 30,
+            },
+            { member: "pve-2", state: "unavailable", size: 0, used: 0 },
+          ],
+          guests: [{ machine: 9, name: "db", node: "pve-1" }],
+        },
+        {
+          name: "nas",
+          type: "nfs",
+          backing: "192.168.150.30:/srv/nas",
+          shared: true,
+          disabled: false,
+          content: ["images"],
+          members: [
+            {
+              member: "pve-1",
+              state: "available",
+              size: 200 * 2 ** 30,
+              used: 50 * 2 ** 30,
+            },
+            { member: "pve-2", state: "unknown", size: 0, used: 0 },
+          ],
+          guests: [],
         },
       ],
+      pools: [
+        {
+          member: "pve-1",
+          name: "tank",
+          health: "DEGRADED",
+          size: 2 * 2 ** 30,
+          used: 2 ** 30,
+          free: 2 ** 30,
+          status: "One or more devices has been removed by the administrator.",
+          action: "Online the device using zpool online.",
+          errors: "No known data errors",
+          scan: "scrub repaired 0B in 00:00:01 with 0 errors on Sat Dec  5 10:49:40 2026",
+          lastCheck: {
+            kind: "scrub",
+            inProgress: false,
+            canceled: false,
+            at: "2026-12-05T10:49:40Z",
+            repaired: "0B",
+            errors: 0,
+          },
+          disks: [
+            {
+              name: "/dev/vdb",
+              group: "mirror-0",
+              state: "ONLINE",
+              read: 0,
+              write: 0,
+              checksum: 3,
+            },
+            {
+              name: "/dev/vdc",
+              group: "mirror-0",
+              state: "REMOVED",
+              read: 0,
+              write: 0,
+              checksum: 0,
+            },
+          ],
+          storage: ["tank"],
+          guests: [{ machine: 9, name: "db", node: "pve-1" }],
+          readAt: "2026-12-05T10:50:00Z",
+        },
+      ],
+      volumeGroups: [
+        { member: "pve-1", name: "pve", size: 20 * 2 ** 30, free: 4 * 2 ** 30 },
+      ],
+      thinPools: [
+        {
+          member: "pve-1",
+          name: "data",
+          volumeGroup: "pve",
+          size: 8 * 2 ** 30,
+          used: 2 * 2 ** 30,
+          metadataSize: 2 ** 20,
+          metadataUsed: 2 ** 18,
+        },
+      ],
+      storageReads: [
+        { member: "pve-1", readAt: "2026-12-05T10:50:00Z" },
+        { member: "pve-2", error: "it is offline" },
+      ],
+      ceph: {
+        health: "HEALTH_WARN",
+        checks: ["1 osds down"],
+        readAt: "2026-12-05T10:50:00Z",
+      },
     },
   };
   const guest: Schemas["Guest"] = {
@@ -3602,6 +3695,46 @@ describe("clusters", () => {
     const row = await screen.findByTestId("guest-100");
     expect(row.textContent).toContain("virtual machine");
     expect(row.textContent).toContain("192.168.20.5/24");
+    // Its storage: what backs each, where it stands, its space and guests.
+    const lvm = screen.getByTestId("storage-local-lvm");
+    expect(lvm.textContent).toContain("pve/data");
+    expect(lvm.textContent).toContain("pve-1: available, pve-2: unavailable");
+    expect(lvm.textContent).toContain("pve-1: 40 GiB of 100 GiB");
+    expect(
+      within(lvm).getByRole("link", { name: "db" }).getAttribute("href"),
+    ).toBe("/machines/9");
+    const nas = screen.getByTestId("storage-nas");
+    expect(nas.textContent).toContain("nfs, shared");
+    // A shared storage's space shows once.
+    expect(within(nas).getAllByRole("cell").at(4)?.textContent).toBe(
+      "50 GiB of 200 GiB",
+    );
+    expect(nas.textContent).toContain("none");
+    // Its pools, with their disks and last check.
+    const tank = screen.getByTestId("pool-pve-1-tank");
+    expect(tank.textContent).toContain(
+      "DEGRADED: One or more devices has been removed by the administrator. ZFS advises: Online the device using zpool online.",
+    );
+    expect(tank.textContent).toContain(
+      "mirror-0: /dev/vdb ONLINE, errors: 3 checksum",
+    );
+    expect(tank.textContent).toContain("mirror-0: /dev/vdc REMOVED");
+    expect(tank.textContent).toContain("repaired 0B, 0 errors left");
+    expect(tank.textContent).toContain("1 GiB of 2 GiB, 1 GiB free");
+    // Its LVM, its Ceph, and a member whose storage is not current.
+    expect(screen.getByTestId("vg-pve-1-pve").textContent).toContain(
+      "16 GiB of 20 GiB",
+    );
+    expect(screen.getByTestId("thin-pve-1-pve-data").textContent).toContain(
+      "data 2 GiB of 8 GiB, metadata 25% of 1 MiB",
+    );
+    expect(screen.getByTestId("ceph").textContent).toBe(
+      "Ceph: HEALTH_WARN: 1 osds down.",
+    );
+    expect(screen.getByTestId("storage-read-pve-2").textContent).toBe(
+      "The storage of pve-2 is not current: it is offline. It was never read.",
+    );
+    expect(screen.queryByTestId("storage-read-pve-1")).toBe(null);
   });
 
   test("a guest's page shows what its cluster reads of it, and how to connect its system", async () => {
@@ -3780,6 +3913,10 @@ describe("forming clusters", () => {
           },
         ],
         storage: [],
+        pools: [],
+        volumeGroups: [],
+        thinPools: [],
+        storageReads: [],
       },
     };
     const requests = renderApp("/clusters/4", [
@@ -3884,6 +4021,10 @@ describe("forming clusters", () => {
           },
         ],
         storage: [],
+        pools: [],
+        volumeGroups: [],
+        thinPools: [],
+        storageReads: [],
       },
     };
     const page = (path: string, change: number) => [
@@ -3986,26 +4127,42 @@ describe("guests", () => {
         diskUsed: 2 ** 30,
         machine: 21 + i,
       })),
-      storage: ["lab-m1", "lab-m2"].flatMap((node) => [
+      storage: [
         {
           name: "local",
-          node,
           type: "dir",
+          backing: "/var/lib/vz",
           shared: false,
-          size: 20 * 2 ** 30,
-          used: 6 * 2 ** 30,
+          disabled: false,
           content: ["iso", "vztmpl", "backup"],
+          members: ["lab-m1", "lab-m2"].map((member) => ({
+            member,
+            state: "available" as const,
+            size: 20 * 2 ** 30,
+            used: 6 * 2 ** 30,
+          })),
+          guests: [],
         },
         {
           name: "local-lvm",
-          node,
           type: "lvmthin",
+          backing: "pve/data",
           shared: false,
-          size: 100 * 2 ** 30,
-          used: 10 * 2 ** 30,
+          disabled: false,
           content: ["images", "rootdir"],
+          members: ["lab-m1", "lab-m2"].map((member) => ({
+            member,
+            state: "available" as const,
+            size: 100 * 2 ** 30,
+            used: 10 * 2 ** 30,
+          })),
+          guests: [],
         },
-      ]),
+      ],
+      pools: [],
+      volumeGroups: [],
+      thinPools: [],
+      storageReads: [],
     },
   };
   const image = (id: string) => ({

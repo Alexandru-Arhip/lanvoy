@@ -70,6 +70,11 @@ METAL_MACHINE=lab-metal
 # MEMBER_MACHINES start blank as lab-metal does, with a card on the data
 # network besides, for the cluster Lanvoy forms of them.
 MEMBER_MACHINES="lab-m1 lab-m2 lab-m3"
+# POOL_MACHINE has two empty disks besides, vdb and vdc, with the serial
+# numbers zfs-b and zfs-c, for the ZFS pool the cluster's test makes on it.
+POOL_MACHINE=lab-m1
+POOL_DISKS="b c"
+POOL_DISK_SIZE=2G
 BMC_MACHINES="lab-metal lab-1 $MEMBER_MACHINES"
 BMC_IMAGE=lanvoy-lab-sushy:30fd6a9
 BMC_USER="admin"
@@ -189,9 +194,9 @@ create_metal() {
 # create_blank creates a blank machine, with an empty disk, and leaves it
 # powered off, as a new server arrives. A member of the cluster gets a card
 # on the data network besides, its address after 52:54:00:4c:42 as the
-# other machines' data cards take theirs.
+# other machines' data cards take theirs; POOL_MACHINE, its empty disks.
 create_blank() {
-	local name mac address domain=lanvoy-$1 uuid
+	local name mac address domain=lanvoy-$1 uuid disk
 	read -r name mac address < <(hosts | grep -E "^$1 ")
 	uuid=$(cat /proc/sys/kernel/random/uuid)
 	virsh -q vol-create-as "$POOL" "$domain.qcow2" "$DISK_SIZE" --format qcow2 >/dev/null
@@ -202,6 +207,13 @@ create_blank() {
 	if [[ " $MEMBER_MACHINES " == *" $1 "* ]]; then
 		virsh -q attach-interface --domain "$domain" --type network --source "$DATA_NETWORK" \
 			--model virtio --mac "52:54:00:4c:42:${mac##*:}" --config >/dev/null
+	fi
+	if [[ $1 == "$POOL_MACHINE" ]]; then
+		for disk in $POOL_DISKS; do
+			virsh -q vol-create-as "$POOL" "$domain-$disk.qcow2" "$POOL_DISK_SIZE" --format qcow2 >/dev/null
+			virsh -q attach-disk "$domain" "$POOL_DIR/$domain-$disk.qcow2" "vd$disk" \
+				--subdriver qcow2 --targetbus virtio --serial "zfs-$disk" --config >/dev/null
+		done
 	fi
 	say "created $domain, blank and powered off"
 }
@@ -579,7 +591,7 @@ image_up() {
 # destroy stops a machine and removes it, its firmware variables, its TPM and
 # its disks.
 destroy() {
-	local domain=$1 volume
+	local domain=$1 volume disk volumes
 	if exists dominfo "$domain"; then
 		if [[ $(virsh domstate "$domain") == running ]]; then
 			virsh -q destroy "$domain" >/dev/null
@@ -587,7 +599,11 @@ destroy() {
 		virsh -q undefine --nvram --tpm "$domain" >/dev/null
 		say "destroyed $domain"
 	fi
-	for volume in "$domain.qcow2" "$domain-seed.iso"; do
+	volumes=("$domain.qcow2" "$domain-seed.iso")
+	for disk in $POOL_DISKS; do
+		volumes+=("$domain-$disk.qcow2")
+	done
+	for volume in "${volumes[@]}"; do
 		if exists vol-info --pool "$POOL" "$volume"; then
 			virsh -q vol-delete --pool "$POOL" "$volume" >/dev/null
 		fi

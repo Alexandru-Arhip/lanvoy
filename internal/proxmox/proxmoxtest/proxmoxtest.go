@@ -64,6 +64,14 @@ type State struct {
 	// Lags: the cluster's list of resources gives the guests as they were
 	// at the last Settle, as a real cluster's lags behind its members.
 	Lags bool
+	// Definitions is the storage configuration; nil for one entry for each
+	// storage in Storage, on every member.
+	Definitions []proxmox.StorageDefinition
+	// Ceph is the health of the cluster's own Ceph; nil when it has none.
+	Ceph *proxmox.Ceph
+	// Slow delays the answers to the paths it holds, below /api2/json, by
+	// the time it gives, as a member whose storage hangs answers.
+	Slow map[string]time.Duration
 }
 
 // Member is one member of the pretend cluster.
@@ -79,6 +87,15 @@ type Member struct {
 	// Starting: the member's own API does not answer yet, as for a few
 	// seconds after it starts, so a call through another member gets 595.
 	Starting bool
+	// Pools, VolumeGroups and ThinPools are its local storage.
+	Pools        []proxmox.Pool
+	VolumeGroups []proxmox.VolumeGroup
+	ThinPools    []proxmox.ThinPool
+	// Inactive lists the storage, by name, it cannot use, as an NFS share
+	// whose server does not answer.
+	Inactive []string
+	// TimeZone is its time zone; empty for UTC.
+	TimeZone string
 }
 
 // Guest is one guest of the pretend cluster.
@@ -265,6 +282,16 @@ var guestPath = regexp.MustCompile(`^/nodes/([^/]+)/(qemu|lxc)/(\d+)/(config|sna
 
 func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
+	delay := c.state.Slow[strings.TrimPrefix(r.URL.Path, "/api2/json")]
+	c.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state.Down {
 		if hj, ok := w.(http.Hijacker); ok {
@@ -298,7 +325,7 @@ func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 		c.serveWrite(w, r, path)
 		return
 	}
-	if c.serveRead(w, r, path) {
+	if c.serveRead(w, r, path) || c.serveStorage(w, path) {
 		return
 	}
 	switch path {

@@ -193,14 +193,15 @@ func TestLabPackages(t *testing.T) {
 	if _, err := svc.InstallPackagesParametersFor(ctx, []int64{ids["lab-pve"]}, []string{"htop"}); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Errorf("with the enterprise repository on: %v", err)
 	}
-	if list, _ := flags.New(svc.db).List(ctx); !slices.ContainsFunc(list, func(f flags.Flag) bool { return strings.Contains(f.Message, "lab-pve cannot fetch its package lists") }) {
+	refused := func(f flags.Flag) bool { return strings.Contains(f.Message, "lab-pve cannot fetch its package lists") }
+	if list, _ := flags.New(svc.db).List(ctx); !slices.ContainsFunc(list, refused) {
 		t.Errorf("the flags are %+v", list)
 	}
 	byHand(lab[2].address, `sudo sh -c 'printf "Enabled: no\n" >> /etc/apt/sources.list.d/pve-enterprise.sources'`)
 	if _, err := svc.InstallPackagesParametersFor(ctx, []int64{ids["lab-pve"]}, []string{"htop"}); err != nil {
 		t.Errorf("with the enterprise repository off: %v", err)
 	}
-	if list, _ := flags.New(svc.db).List(ctx); slices.ContainsFunc(list, func(f flags.Flag) bool { return strings.Contains(f.Message, "lab-pve") }) {
+	if list, _ := flags.New(svc.db).List(ctx); slices.ContainsFunc(list, refused) {
 		t.Errorf("lab-pve's flag stays: %+v", list)
 	}
 }

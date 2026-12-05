@@ -1046,10 +1046,18 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
       "web-ct's disk is on local, which takes no snapshots, as Proxmox VE reports",
     ),
   ).toBeVisible({ timeout: 30_000 });
-  // lab-pve, a cluster of one, has nowhere to move web-ct: its maintenance
-  // waits for the choice to shut it down, then shows it stopping.
+  // lab-pve's page shows its storage: local, the installer's folder,
+  // available, holding web-ct. lab-pve, a cluster of one, has nowhere to move
+  // web-ct: its maintenance waits for the choice to shut it down, then shows
+  // it stopping.
   await page.getByRole("link", { name: "Clusters" }).click();
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  const local = page.getByTestId("storage-local");
+  await expect(local).toContainText("/var/lib/vz");
+  await expect(local).toContainText("lab-pve: available");
+  await expect(local.getByRole("link", { name: "web-ct" })).toBeVisible({
+    timeout: 60_000,
+  });
   const maintenance = page.getByTestId("maintenance-lab-pve");
   await maintenance
     .getByRole("button", { name: "Preview maintenance of lab-pve" })

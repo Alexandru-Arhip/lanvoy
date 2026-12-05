@@ -266,6 +266,27 @@ func TestLabLabPveIsAClusterOfOne(t *testing.T) {
 		t.Errorf("%d machines, want lab-pve and its two guests", n)
 	}
 
+	// Its storage: local, the folder the installer made, available with
+	// its space and both guests, read from lab-pve itself.
+	now, err := svc.Cluster(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage, err := svc.ClusterStorage(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("lab-pve's storage: %+v; reads %+v", storage.Storage, storage.Reads)
+	if len(storage.Storage) != 1 || storage.Storage[0].Name != "local" || storage.Storage[0].Backing != "/var/lib/vz" ||
+		len(storage.Storage[0].Members) != 1 || storage.Storage[0].Members[0].State != StorageAvailable ||
+		storage.Storage[0].Members[0].Size <= 0 || storage.Storage[0].Members[0].Used <= 0 ||
+		!slices.Equal(guestNames(storage.Storage[0].Guests), []string{"lab-ct", "lab-vm"}) {
+		t.Errorf("lab-pve's storage: %+v", storage.Storage)
+	}
+	if len(storage.Reads) != 1 || storage.Reads[0].Error != "" || storage.Reads[0].ReadAt.IsZero() || len(storage.Pools) != 0 || storage.Ceph != nil {
+		t.Errorf("lab-pve's storage read: %+v, pools %+v, Ceph %+v", storage.Reads, storage.Pools, storage.Ceph)
+	}
+
 	// A cluster of one has nowhere to move its guests: its maintenance waits
 	// for the choice to shut them down, and shows them all stopping.
 	_, err = svc.MaintenanceParametersFor(ctx, c.ID, pve.ID, false)

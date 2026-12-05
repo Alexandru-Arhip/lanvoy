@@ -3431,6 +3431,12 @@ export interface components {
             version: string;
             members: components["schemas"]["ClusterMember"][];
             storage: components["schemas"]["ClusterStorage"][];
+            pools: components["schemas"]["ClusterPool"][];
+            volumeGroups: components["schemas"]["VolumeGroup"][];
+            thinPools: components["schemas"]["ThinPool"][];
+            /** @description When each member's storage was last read, and why a read after it failed. */
+            storageReads: components["schemas"]["StorageRead"][];
+            ceph?: components["schemas"]["CephHealth"];
         };
         ClusterMember: {
             name: string;
@@ -3474,17 +3480,147 @@ export interface components {
             /** @description The member that holds it now; absent once it is gone. */
             node?: string;
         };
+        /** @description A storage the cluster defines, with its state and space on each member that may use it, and the guests with a disk on it. */
         ClusterStorage: {
+            name: string;
+            /** @description Its type, as Proxmox VE names it, such as dir, zfspool, lvmthin, nfs or rbd. */
+            type: string;
+            /** @description What backs it, such as a folder, a ZFS pool or an NFS export; empty when its type names none. */
+            backing: string;
+            /** @description Every member reaches the same storage. */
+            shared: boolean;
+            /** @description It is switched off for the whole cluster. */
+            disabled: boolean;
             /** @description The kinds of content it holds, as Proxmox VE names them: images, rootdir, iso, vztmpl, import. */
             content: string[];
-            name: string;
-            node: string;
-            type: string;
-            shared: boolean;
+            members: components["schemas"]["StorageOnMember"][];
+            guests: components["schemas"]["StorageGuest"][];
+        };
+        /** @description A storage's state on one member, and its space there, as the member's storage was last read. */
+        StorageOnMember: {
+            member: string;
+            /**
+             * @description Unknown when the member's storage was never read.
+             * @enum {string}
+             */
+            state: "available" | "unavailable" | "disabled" | "unknown";
             /** Format: int64 */
             size: number;
             /** Format: int64 */
             used: number;
+        };
+        /** @description A guest with a disk on a storage or pool. */
+        StorageGuest: {
+            /** Format: int64 */
+            machine: number;
+            name: string;
+            /** @description The member that holds it. */
+            node: string;
+        };
+        /** @description A ZFS pool of a member, as its member's storage was last read. */
+        ClusterPool: {
+            member: string;
+            name: string;
+            /** @description ONLINE when nothing is wrong; otherwise DEGRADED, FAULTED, SUSPENDED, UNAVAIL, OFFLINE or REMOVED. */
+            health: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            used: number;
+            /** Format: int64 */
+            free: number;
+            /** @description What ZFS says is wrong; absent when nothing is. */
+            status?: string;
+            /** @description What ZFS advises doing about it; absent when nothing is wrong. */
+            action?: string;
+            /** @description What data it lost, as ZFS says; "No known data errors" when it lost none. */
+            errors: string;
+            /** @description Its last scrub or resilver, as ZFS writes it; absent when none ran. */
+            scan?: string;
+            lastCheck?: components["schemas"]["PoolCheck"];
+            disks: components["schemas"]["PoolDisk"][];
+            /** @description The storage defined on it. */
+            storage: string[];
+            guests: components["schemas"]["StorageGuest"][];
+            /** Format: date-time */
+            readAt: string;
+            /** @description Why the member's storage could not be read since readAt; absent when the last read succeeded. */
+            readError?: string;
+        };
+        /** @description A disk of a pool, with the errors it met. */
+        PoolDisk: {
+            name: string;
+            /** @description The group it belongs to, such as mirror-0 or logs; absent for a disk of its own. */
+            group?: string;
+            state: string;
+            /** Format: int64 */
+            read: number;
+            /** Format: int64 */
+            write: number;
+            /** Format: int64 */
+            checksum: number;
+            /** @description What ZFS adds, such as where a missing disk was. */
+            message?: string;
+        };
+        /** @description A pool's last scrub or resilver; absent when none ran, or what ZFS wrote of it could not be read. */
+        PoolCheck: {
+            /** @enum {string} */
+            kind: "scrub" | "resilver";
+            inProgress: boolean;
+            canceled: boolean;
+            /**
+             * Format: date-time
+             * @description When it ended, or started while it runs.
+             */
+            at?: string;
+            /** @description What it repaired, as ZFS writes sizes, such as 12.7M. */
+            repaired: string;
+            /** @description The errors it could not repair. */
+            errors: number;
+        };
+        /** @description An LVM volume group of a member. */
+        VolumeGroup: {
+            member: string;
+            name: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            free: number;
+        };
+        /** @description An LVM thin pool of a member, with its data and the metadata that maps it. */
+        ThinPool: {
+            member: string;
+            name: string;
+            volumeGroup: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            used: number;
+            /** Format: int64 */
+            metadataSize: number;
+            /** Format: int64 */
+            metadataUsed: number;
+        };
+        /** @description When a member's storage was last read; and why the read after it failed, if it did. */
+        StorageRead: {
+            member: string;
+            /**
+             * Format: date-time
+             * @description Absent when no read of it succeeded.
+             */
+            readAt?: string;
+            error?: string;
+        };
+        /** @description The health of the cluster's own Ceph, as last read; absent when no storage uses it. */
+        CephHealth: {
+            /** @description HEALTH_OK, HEALTH_WARN or HEALTH_ERR; empty when it was never read. */
+            health: string;
+            /** @description What each of its checks says. */
+            checks: string[];
+            /** Format: date-time */
+            readAt?: string;
+            /** @description Why its health could not be read since readAt. */
+            error?: string;
         };
         /**
          * @description Another identity a machine answers with through Lanvoy's own account,

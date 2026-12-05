@@ -8,16 +8,23 @@ Creates and watches the storage of clusters, and backs up their guests with Prox
 
 **Later:** Ceph operations, LVM operations, off-site copies of backups, restoring single files.
 
+## A cluster's storage
+
+- Each storage a cluster defines shows what backs it, its state and space on each member that may use it, and the guests with a disk on it. Its page shows them; nothing is changed.
+- A storage that an online member cannot use is flagged to act on now, naming the guests on that member.
+
 ## Local storage
 
 - Every pool Lanvoy creates is ZFS. Members Lanvoy installs get ZFS on their system disk as well, mirrored when two disks are chosen.
 - For pools that hold the disks of guests, Lanvoy suggests mirrors, which serve random access quickly and rebuild fast after a failure. RAIDZ stays available for backup and bulk storage. The reason is shown next to the suggestion.
-- Lanvoy reads each pool's health, disk errors, the result of its last integrity check and the space used. A degraded pool is flagged, and its flag lists the guests that use it.
-- Other local storage that already exists, such as LVM on adopted members, is observed and not operated.
+- Lanvoy reads each pool's health, its disks with the errors each met, the result of its last integrity check and the space used, with every read of its cluster.
+- A pool that is not healthy is flagged to act on now, naming its failing disks and the guests that use it; so is one that lost data it cannot repair. A healthy pool whose disks met errors, or whose last integrity check repaired data, is flagged for attention.
+- Other local storage that already exists, such as LVM on adopted members, is observed and not operated: volume groups and thin pools show their size and use.
 
 ## Shared storage
 
-NFS and Ceph are observed: their health, their space and the guests that use them.
+- NFS and Ceph are observed: their health, their space and the guests that use them.
+- Ceph's own health is flagged as Ceph reports it: an error to act on now, a warning for attention.
 
 ## Backups
 
@@ -51,7 +58,7 @@ NFS and Ceph are observed: their health, their space and the guests that use the
 ## What Lanvoy reads
 
 - Pools: health, disks, errors, the last integrity check, space, and the guests that use them.
-- Shared storage: health, space, and the guests that use it.
+- Storage: what backs each, its state and space on each member, and the guests that use it; LVM volume groups and thin pools; Ceph's health.
 - Backup servers: datastores, space, jobs, the result of every run and every verification, and the backups of each guest.
 - A guest whose last successful backup is older than its job's schedule allows is flagged. Guests in no job are shown.
 
@@ -62,6 +69,7 @@ NFS and Ceph are observed: their health, their space and the guests that use the
 
 ## Failures
 
+- A member whose storage cannot be read keeps what was last read of it, shown with when and why; its flags stay as they were.
 - A rebuild that fails leaves the pool degraded and flagged, and the step fails.
 - A failed backup run is flagged on the guest and the job. Lanvoy does not run it again on its own; the next scheduled run does.
 - A backup that fails verification is flagged.

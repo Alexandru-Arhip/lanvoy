@@ -564,6 +564,24 @@ func (e NoticeKind) Valid() bool {
 	}
 }
 
+// Defines values for PoolCheckKind.
+const (
+	Resilver PoolCheckKind = "resilver"
+	Scrub    PoolCheckKind = "scrub"
+)
+
+// Valid indicates whether the value is a known member of the PoolCheckKind enum.
+func (e PoolCheckKind) Valid() bool {
+	switch e {
+	case Resilver:
+		return true
+	case Scrub:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReportState.
 const (
 	ReportStateFailed      ReportState = "failed"
@@ -732,6 +750,30 @@ func (e StepReportResult) Valid() bool {
 	case StepReportResultRunning:
 		return true
 	case StepReportResultSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for StorageOnMemberState.
+const (
+	StorageAvailable   StorageOnMemberState = "available"
+	StorageDisabled    StorageOnMemberState = "disabled"
+	StorageUnavailable StorageOnMemberState = "unavailable"
+	StorageUnknown     StorageOnMemberState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the StorageOnMemberState enum.
+func (e StorageOnMemberState) Valid() bool {
+	switch e {
+	case StorageAvailable:
+		return true
+	case StorageDisabled:
+		return true
+	case StorageUnavailable:
+		return true
+	case StorageUnknown:
 		return true
 	default:
 		return false
@@ -1190,6 +1232,19 @@ type CatalogRelease struct {
 	Until openapi_types.Date `json:"until"`
 }
 
+// CephHealth The health of the cluster's own Ceph, as last read; absent when no storage uses it.
+type CephHealth struct {
+	// Checks What each of its checks says.
+	Checks []string `json:"checks"`
+
+	// Error Why its health could not be read since readAt.
+	Error *string `json:"error,omitempty"`
+
+	// Health HEALTH_OK, HEALTH_WARN or HEALTH_ERR; empty when it was never read.
+	Health string     `json:"health"`
+	ReadAt *time.Time `json:"readAt,omitempty"`
+}
+
 // Certificate defines model for Certificate.
 type Certificate struct {
 	// Fingerprint The SHA-256 fingerprint, as browsers show it.
@@ -1275,6 +1330,41 @@ type ClusterMember struct {
 	Online      bool               `json:"online"`
 }
 
+// ClusterPool A ZFS pool of a member, as its member's storage was last read.
+type ClusterPool struct {
+	// Action What ZFS advises doing about it; absent when nothing is wrong.
+	Action *string    `json:"action,omitempty"`
+	Disks  []PoolDisk `json:"disks"`
+
+	// Errors What data it lost, as ZFS says; "No known data errors" when it lost none.
+	Errors string         `json:"errors"`
+	Free   int64          `json:"free"`
+	Guests []StorageGuest `json:"guests"`
+
+	// Health ONLINE when nothing is wrong; otherwise DEGRADED, FAULTED, SUSPENDED, UNAVAIL, OFFLINE or REMOVED.
+	Health string `json:"health"`
+
+	// LastCheck A pool's last scrub or resilver; absent when none ran, or what ZFS wrote of it could not be read.
+	LastCheck *PoolCheck `json:"lastCheck,omitempty"`
+	Member    string     `json:"member"`
+	Name      string     `json:"name"`
+	ReadAt    time.Time  `json:"readAt"`
+
+	// ReadError Why the member's storage could not be read since readAt; absent when the last read succeeded.
+	ReadError *string `json:"readError,omitempty"`
+
+	// Scan Its last scrub or resilver, as ZFS writes it; absent when none ran.
+	Scan *string `json:"scan,omitempty"`
+	Size int64   `json:"size"`
+
+	// Status What ZFS says is wrong; absent when nothing is.
+	Status *string `json:"status,omitempty"`
+
+	// Storage The storage defined on it.
+	Storage []string `json:"storage"`
+	Used    int64    `json:"used"`
+}
+
 // ClusterRoom defines model for ClusterRoom.
 type ClusterRoom struct {
 	Members []MemberRoom `json:"members"`
@@ -1288,28 +1378,46 @@ type ClusterRoom struct {
 
 // ClusterStatus What the cluster said of itself when last read.
 type ClusterStatus struct {
+	// Ceph The health of the cluster's own Ceph, as last read; absent when no storage uses it.
+	Ceph *CephHealth `json:"ceph,omitempty"`
+
 	// Majority It holds a majority; without one it refuses every change.
 	Majority bool            `json:"majority"`
 	Members  []ClusterMember `json:"members"`
+	Pools    []ClusterPool   `json:"pools"`
 
 	// Standalone A lone member, a cluster of one.
 	Standalone bool             `json:"standalone"`
 	Storage    []ClusterStorage `json:"storage"`
 
+	// StorageReads When each member's storage was last read, and why a read after it failed.
+	StorageReads []StorageRead `json:"storageReads"`
+	ThinPools    []ThinPool    `json:"thinPools"`
+
 	// Version The Proxmox VE version its members run.
-	Version string `json:"version"`
+	Version      string        `json:"version"`
+	VolumeGroups []VolumeGroup `json:"volumeGroups"`
 }
 
-// ClusterStorage defines model for ClusterStorage.
+// ClusterStorage A storage the cluster defines, with its state and space on each member that may use it, and the guests with a disk on it.
 type ClusterStorage struct {
+	// Backing What backs it, such as a folder, a ZFS pool or an NFS export; empty when its type names none.
+	Backing string `json:"backing"`
+
 	// Content The kinds of content it holds, as Proxmox VE names them: images, rootdir, iso, vztmpl, import.
 	Content []string `json:"content"`
-	Name    string   `json:"name"`
-	Node    string   `json:"node"`
-	Shared  bool     `json:"shared"`
-	Size    int64    `json:"size"`
-	Type    string   `json:"type"`
-	Used    int64    `json:"used"`
+
+	// Disabled It is switched off for the whole cluster.
+	Disabled bool              `json:"disabled"`
+	Guests   []StorageGuest    `json:"guests"`
+	Members  []StorageOnMember `json:"members"`
+	Name     string            `json:"name"`
+
+	// Shared Every member reaches the same storage.
+	Shared bool `json:"shared"`
+
+	// Type Its type, as Proxmox VE names it, such as dir, zfspool, lvmthin, nfs or rbd.
+	Type string `json:"type"`
 }
 
 // ConnectClusterRequest defines model for ConnectClusterRequest.
@@ -2332,6 +2440,39 @@ type PlannedStep struct {
 	Undoable bool     `json:"undoable"`
 }
 
+// PoolCheck A pool's last scrub or resilver; absent when none ran, or what ZFS wrote of it could not be read.
+type PoolCheck struct {
+	// At When it ended, or started while it runs.
+	At       *time.Time `json:"at,omitempty"`
+	Canceled bool       `json:"canceled"`
+
+	// Errors The errors it could not repair.
+	Errors     int           `json:"errors"`
+	InProgress bool          `json:"inProgress"`
+	Kind       PoolCheckKind `json:"kind"`
+
+	// Repaired What it repaired, as ZFS writes sizes, such as 12.7M.
+	Repaired string `json:"repaired"`
+}
+
+// PoolCheckKind defines model for PoolCheck.Kind.
+type PoolCheckKind string
+
+// PoolDisk A disk of a pool, with the errors it met.
+type PoolDisk struct {
+	Checksum int64 `json:"checksum"`
+
+	// Group The group it belongs to, such as mirror-0 or logs; absent for a disk of its own.
+	Group *string `json:"group,omitempty"`
+
+	// Message What ZFS adds, such as where a missing disk was.
+	Message *string `json:"message,omitempty"`
+	Name    string  `json:"name"`
+	Read    int64   `json:"read"`
+	State   string  `json:"state"`
+	Write   int64   `json:"write"`
+}
+
 // Preview defines model for Preview.
 type Preview struct {
 	Access bool `json:"access"`
@@ -2608,6 +2749,37 @@ type StickRequest struct {
 	Subnet int64 `json:"subnet"`
 }
 
+// StorageGuest A guest with a disk on a storage or pool.
+type StorageGuest struct {
+	Machine int64  `json:"machine"`
+	Name    string `json:"name"`
+
+	// Node The member that holds it.
+	Node string `json:"node"`
+}
+
+// StorageOnMember A storage's state on one member, and its space there, as the member's storage was last read.
+type StorageOnMember struct {
+	Member string `json:"member"`
+	Size   int64  `json:"size"`
+
+	// State Unknown when the member's storage was never read.
+	State StorageOnMemberState `json:"state"`
+	Used  int64                `json:"used"`
+}
+
+// StorageOnMemberState Unknown when the member's storage was never read.
+type StorageOnMemberState string
+
+// StorageRead When a member's storage was last read; and why the read after it failed, if it did.
+type StorageRead struct {
+	Error  *string `json:"error,omitempty"`
+	Member string  `json:"member"`
+
+	// ReadAt Absent when no read of it succeeded.
+	ReadAt *time.Time `json:"readAt,omitempty"`
+}
+
 // SubnetFields defines model for SubnetFields.
 type SubnetFields struct {
 	DnsServers []string `json:"dnsServers"`
@@ -2636,6 +2808,17 @@ type TerminalCheck struct {
 
 // TerminalCheckState defines model for TerminalCheck.State.
 type TerminalCheckState string
+
+// ThinPool An LVM thin pool of a member, with its data and the metadata that maps it.
+type ThinPool struct {
+	Member       string `json:"member"`
+	MetadataSize int64  `json:"metadataSize"`
+	MetadataUsed int64  `json:"metadataUsed"`
+	Name         string `json:"name"`
+	Size         int64  `json:"size"`
+	Used         int64  `json:"used"`
+	VolumeGroup  string `json:"volumeGroup"`
+}
 
 // TimeServersRequest defines model for TimeServersRequest.
 type TimeServersRequest struct {
@@ -2734,6 +2917,14 @@ type Vlan struct {
 // VlanName defines model for VlanName.
 type VlanName struct {
 	Name string `json:"name"`
+}
+
+// VolumeGroup An LVM volume group of a member.
+type VolumeGroup struct {
+	Free   int64  `json:"free"`
+	Member string `json:"member"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
 }
 
 // WipeRequest defines model for WipeRequest.
