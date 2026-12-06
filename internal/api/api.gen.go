@@ -283,6 +283,7 @@ const (
 	EntryKindBackup                   EntryKind = "backup"
 	EntryKindChange                   EntryKind = "change"
 	EntryKindConsoleSession           EntryKind = "console session"
+	EntryKindEncryptionKeyShown       EntryKind = "encryption key shown"
 	EntryKindIdentityChange           EntryKind = "identity change"
 	EntryKindInventoryEdit            EntryKind = "inventory edit"
 	EntryKindMachineGone              EntryKind = "machine gone"
@@ -321,6 +322,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindChange:
 		return true
 	case EntryKindConsoleSession:
+		return true
+	case EntryKindEncryptionKeyShown:
 		return true
 	case EntryKindIdentityChange:
 		return true
@@ -1208,6 +1211,14 @@ type Assignment struct {
 	Note    string `json:"note"`
 }
 
+// AttachBackupServerRequest defines model for AttachBackupServerRequest.
+type AttachBackupServerRequest struct {
+	Cluster int64 `json:"cluster"`
+
+	// Pool The ZFS pool the datastore lives on; the one the server runs from when absent.
+	Pool *string `json:"pool,omitempty"`
+}
+
 // Backup defines model for Backup.
 type Backup struct {
 	At       time.Time `json:"at"`
@@ -1223,6 +1234,76 @@ type Backup struct {
 	// StartedBy Who asked for it; absent for the daily backup.
 	StartedBy *string `json:"startedBy,omitempty"`
 	Succeeded bool    `json:"succeeded"`
+}
+
+// BackupAttachment A backup server attached to a cluster.
+type BackupAttachment struct {
+	// Attached Attaching has finished; false while it has not, as after a failed attach.
+	Attached     bool      `json:"attached"`
+	Cluster      int64     `json:"cluster"`
+	ClusterName  string    `json:"clusterName"`
+	Datastore    string    `json:"datastore"`
+	KeyCreatedAt time.Time `json:"keyCreatedAt"`
+
+	// KeyFingerprint The fingerprint of the key that encrypts the cluster's backups.
+	KeyFingerprint string `json:"keyFingerprint"`
+
+	// KeyFor Who opens the key's printable copy, by name.
+	KeyFor *string `json:"keyFor,omitempty"`
+
+	// KeyShownAt When they opened it; absent until they do.
+	KeyShownAt *time.Time `json:"keyShownAt,omitempty"`
+
+	// KeyWaiting The key's printable copy waits to be opened.
+	KeyWaiting bool `json:"keyWaiting"`
+
+	// KeyYours The person asking may open the key's printable copy now.
+	KeyYours bool `json:"keyYours"`
+
+	// Storage The name the cluster knows the datastore by.
+	Storage string `json:"storage"`
+}
+
+// BackupKey The printable copy of the key that encrypts a cluster's backups, shown once.
+type BackupKey struct {
+	Cluster     string    `json:"cluster"`
+	CreatedAt   time.Time `json:"createdAt"`
+	Datastore   string    `json:"datastore"`
+	Fingerprint string    `json:"fingerprint"`
+
+	// Qr A QR code of the text, row by row, "1" for a dark module and "0" for a light one, without its quiet zone.
+	Qr      []string `json:"qr"`
+	Server  string   `json:"server"`
+	Storage string   `json:"storage"`
+
+	// Text The key file, as Proxmox Backup Server writes one, without a passphrase.
+	Text string `json:"text"`
+}
+
+// BackupServer A machine connected as a backup server.
+type BackupServer struct {
+	Attachments []BackupAttachment `json:"attachments"`
+	ConnectedAt time.Time          `json:"connectedAt"`
+	Datastores  []Datastore        `json:"datastores"`
+
+	// Fingerprint The SHA-256 fingerprint of the one certificate Lanvoy trusts there.
+	Fingerprint string `json:"fingerprint"`
+	Machine     int64  `json:"machine"`
+	MissedReads int    `json:"missedReads"`
+	Name        string `json:"name"`
+
+	// ReadAt When its datastores were last read; absent until they are.
+	ReadAt *time.Time `json:"readAt,omitempty"`
+
+	// ReadError Why the last read failed; absent when it did not.
+	ReadError *string `json:"readError,omitempty"`
+}
+
+// BackupServerPools defines model for BackupServerPools.
+type BackupServerPools struct {
+	// Default The pool the server runs from, which a datastore goes on unless another is chosen; absent when it does not run from one.
+	Default *string  `json:"default,omitempty"`
+	Pools   []string `json:"pools"`
 }
 
 // Backups defines model for Backups.
@@ -1591,6 +1672,21 @@ type Credentials struct {
 // CredentialsHandle defines model for CredentialsHandle.
 type CredentialsHandle struct {
 	Handle string `json:"handle"`
+}
+
+// Datastore A datastore of a backup server, as last read.
+type Datastore struct {
+	Available int64 `json:"available"`
+
+	// Cluster The cluster whose backups it holds, by name, when Lanvoy attached it to one.
+	Cluster *string `json:"cluster,omitempty"`
+
+	// Error Why its space could not be read; absent when it could.
+	Error *string `json:"error,omitempty"`
+	Name  string  `json:"name"`
+	Path  string  `json:"path"`
+	Total int64   `json:"total"`
+	Used  int64   `json:"used"`
 }
 
 // Destination defines model for Destination.
@@ -3234,6 +3330,9 @@ type PreviewConnectInterfaceJSONRequestBody = ConnectInterfaceRequest
 // PreviewApprovalForEveryChangeJSONRequestBody defines body for PreviewApprovalForEveryChange for application/json ContentType.
 type PreviewApprovalForEveryChangeJSONRequestBody = ApprovalMark
 
+// PreviewAttachBackupServerJSONRequestBody defines body for PreviewAttachBackupServer for application/json ContentType.
+type PreviewAttachBackupServerJSONRequestBody = AttachBackupServerRequest
+
 // PreviewCloneGuestJSONRequestBody defines body for PreviewCloneGuest for application/json ContentType.
 type PreviewCloneGuestJSONRequestBody = CloneGuestRequest
 
@@ -3530,6 +3629,21 @@ type ServerInterface interface {
 	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
 	// (POST /machines/{machine}/approval)
 	PreviewApprovalForEveryChange(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// GetBackupServer Get a machine connected as a backup server
+	// (GET /machines/{machine}/backup-server)
+	GetBackupServer(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewConnectBackupServer Preview connecting a machine running Proxmox Backup Server as a backup server
+	// (POST /machines/{machine}/backup-server)
+	PreviewConnectBackupServer(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewAttachBackupServer Preview attaching a backup server to a cluster
+	// (POST /machines/{machine}/backup-server/attachments)
+	PreviewAttachBackupServer(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// OpenBackupKey Open the printable copy of the key that encrypts a cluster's backups, once
+	// (POST /machines/{machine}/backup-server/attachments/{cluster}/key)
+	OpenBackupKey(w http.ResponseWriter, r *http.Request, machine MachineID, cluster ClusterID)
+	// GetBackupServerPools List the ZFS pools a backup server's datastore can live on
+	// (GET /machines/{machine}/backup-server/pools)
+	GetBackupServerPools(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// PreviewCloneGuest Preview copying a guest Lanvoy built, with its own name and address
 	// (POST /machines/{machine}/clone)
 	PreviewCloneGuest(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -5248,6 +5362,145 @@ func (siw *ServerInterfaceWrapper) PreviewApprovalForEveryChange(w http.Response
 	handler.ServeHTTP(w, r)
 }
 
+// GetBackupServer operation middleware
+func (siw *ServerInterfaceWrapper) GetBackupServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBackupServer(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewConnectBackupServer operation middleware
+func (siw *ServerInterfaceWrapper) PreviewConnectBackupServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewConnectBackupServer(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewAttachBackupServer operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAttachBackupServer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewAttachBackupServer(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// OpenBackupKey operation middleware
+func (siw *ServerInterfaceWrapper) OpenBackupKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OpenBackupKey(w, r, machine, cluster)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBackupServerPools operation middleware
+func (siw *ServerInterfaceWrapper) GetBackupServerPools(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBackupServerPools(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewCloneGuest operation middleware
 func (siw *ServerInterfaceWrapper) PreviewCloneGuest(w http.ResponseWriter, r *http.Request) {
 
@@ -6847,6 +7100,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/migrate", wrapper.PreviewMigrateGuest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/identity", wrapper.ConfirmIdentity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/adopt", wrapper.PreviewAdopt)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/backup-server", wrapper.GetBackupServer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/backup-server", wrapper.PreviewConnectBackupServer)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/backup-server/pools", wrapper.GetBackupServerPools)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/backup-server/attachments", wrapper.PreviewAttachBackupServer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/backup-server/attachments/{cluster}/key", wrapper.OpenBackupKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/approval", wrapper.PreviewApprovalForEveryChange)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/terminal/check", wrapper.CheckTerminal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/terminal/grant", wrapper.PreviewTerminalGrant)
@@ -10582,6 +10840,356 @@ func (response PreviewApprovalForEveryChange404JSONResponse) VisitPreviewApprova
 type PreviewApprovalForEveryChange422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewApprovalForEveryChange422JSONResponse) VisitPreviewApprovalForEveryChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupServerRequestObject struct {
+	Machine MachineID `json:"machine"`
+}
+
+type GetBackupServerResponseObject interface {
+	VisitGetBackupServerResponse(w http.ResponseWriter) error
+}
+
+type GetBackupServer200JSONResponse BackupServer
+
+func (response GetBackupServer200JSONResponse) VisitGetBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupServer401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetBackupServer401JSONResponse) VisitGetBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupServer404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetBackupServer404JSONResponse) VisitGetBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectBackupServerRequestObject struct {
+	Machine MachineID `json:"machine"`
+}
+
+type PreviewConnectBackupServerResponseObject interface {
+	VisitPreviewConnectBackupServerResponse(w http.ResponseWriter) error
+}
+
+type PreviewConnectBackupServer201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewConnectBackupServer201JSONResponse) VisitPreviewConnectBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectBackupServer401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewConnectBackupServer401JSONResponse) VisitPreviewConnectBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectBackupServer404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewConnectBackupServer404JSONResponse) VisitPreviewConnectBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectBackupServer422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewConnectBackupServer422JSONResponse) VisitPreviewConnectBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAttachBackupServerRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Body    *PreviewAttachBackupServerJSONRequestBody
+}
+
+type PreviewAttachBackupServerResponseObject interface {
+	VisitPreviewAttachBackupServerResponse(w http.ResponseWriter) error
+}
+
+type PreviewAttachBackupServer201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewAttachBackupServer201JSONResponse) VisitPreviewAttachBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAttachBackupServer400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewAttachBackupServer400JSONResponse) VisitPreviewAttachBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAttachBackupServer401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewAttachBackupServer401JSONResponse) VisitPreviewAttachBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAttachBackupServer404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewAttachBackupServer404JSONResponse) VisitPreviewAttachBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAttachBackupServer422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewAttachBackupServer422JSONResponse) VisitPreviewAttachBackupServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenBackupKeyRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Cluster ClusterID `json:"cluster"`
+}
+
+type OpenBackupKeyResponseObject interface {
+	VisitOpenBackupKeyResponse(w http.ResponseWriter) error
+}
+
+type OpenBackupKey200JSONResponse BackupKey
+
+func (response OpenBackupKey200JSONResponse) VisitOpenBackupKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenBackupKey401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response OpenBackupKey401JSONResponse) VisitOpenBackupKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenBackupKey403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response OpenBackupKey403JSONResponse) VisitOpenBackupKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenBackupKey404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response OpenBackupKey404JSONResponse) VisitOpenBackupKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenBackupKey409JSONResponse struct{ ConflictJSONResponse }
+
+func (response OpenBackupKey409JSONResponse) VisitOpenBackupKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenBackupKey410JSONResponse Error
+
+func (response OpenBackupKey410JSONResponse) VisitOpenBackupKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(410)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupServerPoolsRequestObject struct {
+	Machine MachineID `json:"machine"`
+}
+
+type GetBackupServerPoolsResponseObject interface {
+	VisitGetBackupServerPoolsResponse(w http.ResponseWriter) error
+}
+
+type GetBackupServerPools200JSONResponse BackupServerPools
+
+func (response GetBackupServerPools200JSONResponse) VisitGetBackupServerPoolsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupServerPools401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetBackupServerPools401JSONResponse) VisitGetBackupServerPoolsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupServerPools404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetBackupServerPools404JSONResponse) VisitGetBackupServerPoolsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupServerPools422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response GetBackupServerPools422JSONResponse) VisitGetBackupServerPoolsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -15374,6 +15982,21 @@ type StrictServerInterface interface {
 	// PreviewApprovalForEveryChange Preview marking a machine as needing approval for every change, or unmarking it
 	// (POST /machines/{machine}/approval)
 	PreviewApprovalForEveryChange(ctx context.Context, request PreviewApprovalForEveryChangeRequestObject) (PreviewApprovalForEveryChangeResponseObject, error)
+	// GetBackupServer Get a machine connected as a backup server
+	// (GET /machines/{machine}/backup-server)
+	GetBackupServer(ctx context.Context, request GetBackupServerRequestObject) (GetBackupServerResponseObject, error)
+	// PreviewConnectBackupServer Preview connecting a machine running Proxmox Backup Server as a backup server
+	// (POST /machines/{machine}/backup-server)
+	PreviewConnectBackupServer(ctx context.Context, request PreviewConnectBackupServerRequestObject) (PreviewConnectBackupServerResponseObject, error)
+	// PreviewAttachBackupServer Preview attaching a backup server to a cluster
+	// (POST /machines/{machine}/backup-server/attachments)
+	PreviewAttachBackupServer(ctx context.Context, request PreviewAttachBackupServerRequestObject) (PreviewAttachBackupServerResponseObject, error)
+	// OpenBackupKey Open the printable copy of the key that encrypts a cluster's backups, once
+	// (POST /machines/{machine}/backup-server/attachments/{cluster}/key)
+	OpenBackupKey(ctx context.Context, request OpenBackupKeyRequestObject) (OpenBackupKeyResponseObject, error)
+	// GetBackupServerPools List the ZFS pools a backup server's datastore can live on
+	// (GET /machines/{machine}/backup-server/pools)
+	GetBackupServerPools(ctx context.Context, request GetBackupServerPoolsRequestObject) (GetBackupServerPoolsResponseObject, error)
 	// PreviewCloneGuest Preview copying a guest Lanvoy built, with its own name and address
 	// (POST /machines/{machine}/clone)
 	PreviewCloneGuest(ctx context.Context, request PreviewCloneGuestRequestObject) (PreviewCloneGuestResponseObject, error)
@@ -17306,6 +17929,144 @@ func (sh *strictHandler) PreviewApprovalForEveryChange(w http.ResponseWriter, r 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewApprovalForEveryChangeResponseObject); ok {
 		if err := validResponse.VisitPreviewApprovalForEveryChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBackupServer operation middleware
+func (sh *strictHandler) GetBackupServer(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request GetBackupServerRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBackupServer(ctx, request.(GetBackupServerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBackupServer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBackupServerResponseObject); ok {
+		if err := validResponse.VisitGetBackupServerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewConnectBackupServer operation middleware
+func (sh *strictHandler) PreviewConnectBackupServer(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewConnectBackupServerRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewConnectBackupServer(ctx, request.(PreviewConnectBackupServerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewConnectBackupServer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewConnectBackupServerResponseObject); ok {
+		if err := validResponse.VisitPreviewConnectBackupServerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewAttachBackupServer operation middleware
+func (sh *strictHandler) PreviewAttachBackupServer(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewAttachBackupServerRequestObject
+
+	request.Machine = machine
+
+	var body PreviewAttachBackupServerJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewAttachBackupServer(ctx, request.(PreviewAttachBackupServerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewAttachBackupServer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewAttachBackupServerResponseObject); ok {
+		if err := validResponse.VisitPreviewAttachBackupServerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OpenBackupKey operation middleware
+func (sh *strictHandler) OpenBackupKey(w http.ResponseWriter, r *http.Request, machine MachineID, cluster ClusterID) {
+	var request OpenBackupKeyRequestObject
+
+	request.Machine = machine
+	request.Cluster = cluster
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.OpenBackupKey(ctx, request.(OpenBackupKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OpenBackupKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OpenBackupKeyResponseObject); ok {
+		if err := validResponse.VisitOpenBackupKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBackupServerPools operation middleware
+func (sh *strictHandler) GetBackupServerPools(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request GetBackupServerPoolsRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBackupServerPools(ctx, request.(GetBackupServerPoolsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBackupServerPools")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBackupServerPoolsResponseObject); ok {
+		if err := validResponse.VisitGetBackupServerPoolsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

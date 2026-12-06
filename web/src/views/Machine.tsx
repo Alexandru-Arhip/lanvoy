@@ -10,6 +10,7 @@ import { HardwareParts } from "./HardwareParts";
 import { HistoryTable } from "./HistoryTable";
 import { MachineInstall } from "./MachineInstall";
 import { MachineWipe } from "./MachineWipe";
+import { MachineBackupServer } from "./BackupServer";
 import { MachineCluster } from "./MachineCluster";
 import { MachineInterface } from "./MachineInterface";
 import { NetworkChanges } from "./MachineNetwork";
@@ -150,6 +151,7 @@ export function Machine() {
         </p>
       )}
       <MachineCluster m={m} />
+      <MachineBackupServer m={m} />
       {m.osReached && !m.reachable && (
         <p role="status">
           Unreachable: the facts below were read on {when(m.readAt)}.{" "}

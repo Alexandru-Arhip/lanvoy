@@ -150,6 +150,12 @@ type Service struct {
 	// active. rebuildPoll paces the reads of a pool's rebuild, which fails
 	// once it has not advanced for rebuildStall. Tests shorten them.
 	storageWait, rebuildPoll, rebuildStall time.Duration
+	// backupAddress maps a backup server's address to where its API
+	// answers; tests point it at a pretend server. Nil leaves it as it is.
+	// backupTaskPoll paces the waits for its tasks; zero for the client's
+	// own.
+	backupAddress  func(address string) string
+	backupTaskPoll time.Duration
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it
@@ -239,6 +245,9 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		ConfigureNetworkKind: s.configureNetworkAction,
 		RemoveNetworkKind:    s.removeNetworkAction,
 		ResolversKind:        s.resolversAction,
+
+		ConnectBackupServerKind: s.connectBackupServerAction,
+		AttachBackupServerKind:  s.attachBackupServerAction,
 	}
 }
 

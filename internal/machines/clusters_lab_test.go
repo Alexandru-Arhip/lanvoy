@@ -287,7 +287,7 @@ func TestLabLabPveIsAClusterOfOne(t *testing.T) {
 		t.Errorf("lab-pve's storage read: %+v, pools %+v, Ceph %+v", storage.Reads, storage.Pools, storage.Ceph)
 	}
 	// Its disks, as a new pool takes them: the system's, in use, and the
-	// two empty ones the browser walk creates a pool on.
+	// four empty ones the browser walk creates its pools on.
 	offered, err := svc.MemberDisks(ctx, c.ID, pve.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +297,7 @@ func TestLabLabPveIsAClusterOfOne(t *testing.T) {
 		uses = append(uses, d.Path+" "+d.Use+" "+d.Why)
 	}
 	t.Logf("lab-pve's disks: %q", uses)
-	if !slices.Equal(uses, []string{"/dev/vda in-use its partition /dev/vda1 is mounted", "/dev/vdb empty ", "/dev/vdc empty "}) {
+	if !slices.Equal(uses, []string{"/dev/vda in-use its partition /dev/vda1 is mounted", "/dev/vdb empty ", "/dev/vdc empty ", "/dev/vdd empty ", "/dev/vde empty "}) {
 		t.Errorf("lab-pve's disks: %q", uses)
 	}
 

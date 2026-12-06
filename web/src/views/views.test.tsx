@@ -4816,3 +4816,256 @@ describe("guests", () => {
     });
   });
 });
+
+describe("a backup server", () => {
+  const metal = {
+    id: 13,
+    systemUuid: "1a2b3c4d-0000-4000-8000-000000000013",
+    serialNumber: "",
+    osReached: true,
+    address: "192.168.150.13",
+    state: "built",
+    connectedAt: "2026-12-06T10:00:00Z",
+    readAt: "2026-12-06T10:05:00Z",
+    hostName: "lab-metal",
+    distribution: "debian",
+    version: "13",
+    kernel: "6.17.2-1-pve",
+    startedAt: "2026-12-06T09:00:00Z",
+    timeZone: "Etc/UTC",
+    products: [{ name: "Proxmox Backup Server", version: "4.2.15-1" }],
+    approvalForEveryChange: false,
+    localUsers: [],
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+  };
+  const machineAnswer = {
+    method: "GET",
+    path: "/machines/13",
+    status: 200,
+    body: metal,
+  };
+  const attachment: Schemas["BackupAttachment"] = {
+    cluster: 2,
+    clusterName: "office",
+    datastore: "office",
+    storage: "lab-metal",
+    keyFingerprint: "09:1e:cf:ae",
+    keyCreatedAt: "2026-12-06T10:10:00Z",
+    keyFor: "Grace Example",
+    attached: true,
+    keyWaiting: true,
+    keyYours: true,
+  };
+  const server: Schemas["BackupServer"] = {
+    machine: 13,
+    name: "lab-metal",
+    fingerprint: "41:ef:d4",
+    connectedAt: "2026-12-06T10:00:00Z",
+    readAt: "2026-12-06T10:15:00Z",
+    missedReads: 0,
+    datastores: [
+      {
+        name: "office",
+        path: "/mnt/datastore/office",
+        total: 100 * 2 ** 30,
+        used: 85 * 2 ** 30,
+        available: 15 * 2 ** 30,
+        cluster: "office",
+      },
+      {
+        name: "archive",
+        path: "/mnt/datastore/archive",
+        total: 0,
+        used: 0,
+        available: 0,
+        error: "unable to open chunk store",
+      },
+    ],
+    attachments: [attachment],
+  };
+
+  test("a machine running Proxmox Backup Server offers connecting it as one", async () => {
+    const requests = renderApp("/machines/13", [
+      session,
+      machineAnswer,
+      {
+        method: "POST",
+        path: "/machines/13/backup-server",
+        status: 201,
+        body: report,
+      },
+      { method: "GET", path: "/changes/7", status: 200, body: report },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Preview connecting it as a backup server",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) =>
+            r.method === "POST" &&
+            r.path === "/api/v1/machines/13/backup-server",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test("a connected one shows its datastores and attachments, and attaches to another cluster", async () => {
+    const requests = renderApp("/machines/13", [
+      session,
+      machineAnswer,
+      {
+        method: "GET",
+        path: "/machines/13/backup-server",
+        status: 200,
+        body: server,
+      },
+      {
+        method: "GET",
+        path: "/clusters",
+        status: 200,
+        body: [
+          { id: 2, name: "office" },
+          { id: 3, name: "lab" },
+        ],
+      },
+      {
+        method: "GET",
+        path: "/machines/13/backup-server/pools",
+        status: 200,
+        body: { pools: ["rpool", "tank"], default: "rpool" },
+      },
+      {
+        method: "POST",
+        path: "/machines/13/backup-server/attachments",
+        status: 201,
+        body: report,
+      },
+      { method: "GET", path: "/changes/7", status: 200, body: report },
+    ]);
+    const section = await screen.findByTestId("backup-server");
+    const rows = within(section).getAllByRole("row");
+    expect(rows[1]?.textContent).toBe(
+      "office/mnt/datastore/office85 GiB of 100 GiB used, 85% fullthe cluster office",
+    );
+    expect(rows[2]?.textContent).toContain(
+      "not known: unable to open chunk store",
+    );
+    expect(screen.getByTestId("backup-attachment").textContent).toContain(
+      "Attached to the cluster office as the storage lab-metal, in the datastore office, encrypted with the key 09:1e:cf:ae: its printable copy waits for Grace Example to open it, once.",
+    );
+    // The clusters it is attached to are not offered again.
+    const form = await screen.findByTestId("attach-backup-server");
+    await waitFor(() => {
+      expect(
+        within(form)
+          .getAllByRole("option")
+          .map((o) => o.textContent),
+      ).toEqual(["lab", "rpool, which it runs from", "tank"]);
+    });
+    fireEvent.change(screen.getByLabelText("ZFS pool for the datastore"), {
+      target: { value: "tank" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview attaching" }));
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (r) =>
+            r.method === "POST" &&
+            r.path === "/api/v1/machines/13/backup-server/attachments",
+        )?.body,
+      ).toEqual({ cluster: 3, pool: "tank" });
+    });
+  });
+
+  test("the key's printable copy opens once, with its QR code, for the person who attached it", async () => {
+    const rows = Array.from({ length: 21 }, (_, y) =>
+      "1".repeat(7).padEnd(21, y % 2 === 0 ? "01" : "10"),
+    );
+    const requests = renderApp("/machines/13", [
+      session,
+      machineAnswer,
+      {
+        method: "GET",
+        path: "/machines/13/backup-server",
+        status: 200,
+        body: server,
+      },
+      { method: "GET", path: "/clusters", status: 200, body: [] },
+      {
+        method: "POST",
+        path: "/machines/13/backup-server/attachments/2/key",
+        status: 200,
+        body: {
+          server: "lab-metal",
+          cluster: "office",
+          datastore: "office",
+          storage: "lab-metal",
+          fingerprint: "09:1e:cf:ae",
+          createdAt: "2026-12-06T10:10:00Z",
+          text: '{\n  "kdf": null,\n  "data": "87mC"\n}',
+          qr: rows,
+        },
+      },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Open the printable copy of the key",
+      }),
+    );
+    const copy = await screen.findByTestId("key-copy");
+    expect(within(copy).getByRole("alert").textContent).toContain(
+      "This is the only time anyone sees this key.",
+    );
+    expect(screen.getByTestId("key-fingerprint").textContent).toBe(
+      "09:1e:cf:ae",
+    );
+    expect(screen.getByTestId("key-text").textContent).toBe(
+      '{\n  "kdf": null,\n  "data": "87mC"\n}',
+    );
+    expect(
+      within(copy).getByRole("img", { name: "The key as a QR code" }),
+    ).toBeTruthy();
+    expect(
+      requests.filter((r) => r.path.endsWith("/attachments/2/key")).length,
+    ).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "I have kept it" }));
+    expect(await screen.findByTestId("backup-server")).toBeTruthy();
+    expect(screen.queryByTestId("key-copy")).toBeNull();
+  });
+
+  test("a copy opened already says no one sees the key again", async () => {
+    renderApp("/machines/13", [
+      session,
+      machineAnswer,
+      {
+        method: "GET",
+        path: "/machines/13/backup-server",
+        status: 200,
+        body: server,
+      },
+      { method: "GET", path: "/clusters", status: 200, body: [] },
+      {
+        method: "POST",
+        path: "/machines/13/backup-server/attachments/2/key",
+        status: 410,
+        body: {
+          message:
+            "the printable copy of this key was opened already; no one sees the key again",
+        },
+      },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Open the printable copy of the key",
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "the printable copy of this key was opened already; no one sees the key again",
+    );
+  });
+});

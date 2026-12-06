@@ -20,6 +20,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
+	"github.com/Alexandru-Arhip/lanvoy/internal/pbs/pbstest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox/proxmoxtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish/redfishtest"
@@ -117,6 +118,12 @@ type pretendMachine struct {
 	rootFS  string
 	replace func(input []byte) error
 	wipe    func(input []byte) (string, error)
+	// backup is the pretend Proxmox Backup Server it runs; nil for none.
+	// zfsPools are its ZFS pools, and datasets the datastores' datasets
+	// created on them, with their mount points.
+	backup   *pbstest.Server
+	zfsPools []string
+	datasets map[string]string
 }
 
 // powered ties a pretend machine to its management interface, powered on.
@@ -535,6 +542,9 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 	u := p.users[s.username]
 	privileged := s.username == "root" || u.sudo
 	if out, ok, err := p.clusterRun(s.username, privileged, script, stdin); ok {
+		return out, err
+	}
+	if out, ok, err := p.backupRun(s.username, privileged, script, stdin); ok {
 		return out, err
 	}
 	if rest, ok := strings.CutPrefix(script, "sudo -n sh -s -- "); ok && string(stdin) == netconfScript {
