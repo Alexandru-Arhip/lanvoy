@@ -958,6 +958,8 @@ func (a *replaceDisk) Steps(ctx context.Context) ([]changes.Step, error) {
 // the system pool, the new disk takes the healthy one's partitions, the
 // pool its third, and proxmox-boot-tool its second, as Proxmox VE's guide
 // says; proxmox-boot-tool then forgets the boot partitions that are gone.
+// Its init reads the file system udev records, so the script waits until
+// udev has recorded the one format made.
 const replaceScript = `set -eu
 read -r pool
 read -r old
@@ -976,6 +978,7 @@ sgdisk -G "$new" >/dev/null
 udevadm settle
 zpool replace -f "$pool" "$old" "${part}3"
 proxmox-boot-tool format "${part}2" --force >/dev/null
+udevadm trigger --action=change --settle "${part}2"
 if [ -d /sys/firmware/efi ]; then
 	proxmox-boot-tool init "${part}2" >/dev/null
 else

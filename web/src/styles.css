@@ -53,6 +53,28 @@ td {
   font-weight: bold;
 }
 
+/* A key's printable copy prints alone, without the page around it. */
+.key-copy pre {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .key-copy,
+  .key-copy * {
+    visibility: visible;
+  }
+  .key-copy {
+    position: absolute;
+    inset: 0;
+  }
+  .key-copy .no-print {
+    display: none;
+  }
+}
+
 /* The terminal fills the page's width, at a height a shell needs. */
 .terminal {
   height: 32rem;

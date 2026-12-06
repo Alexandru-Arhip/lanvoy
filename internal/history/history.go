@@ -37,6 +37,7 @@ const (
 	InventoryEdit   = "inventory edit"
 	IdentityChange  = "identity change"
 	MachineGone     = "machine gone"
+	KeyShown        = "encryption key shown"
 )
 
 // Entry is one event in the history.

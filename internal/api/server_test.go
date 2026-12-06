@@ -67,7 +67,8 @@ type fixture struct {
 	https   *httptest.Server
 	client  *http.Client
 	secret  []byte // The admin's authenticator secret.
-	grace   int64  // The admin's person.
+	box     *secrets.Box
+	grace   int64 // The admin's person.
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -138,7 +139,7 @@ func newFixture(t *testing.T) *fixture {
 	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })
 	background, stop := context.WithCancel(context.WithoutCancel(t.Context()))
 
-	f := &fixture{clock: c, release: release, stop: stop, db: db, secret: secret}
+	f := &fixture{clock: c, release: release, stop: stop, db: db, secret: secret, box: box}
 	f.server = New(Options{
 		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term, Plan: addresses,
 		Catalog: images, Inventory: assets, Engine: engine, Events: broker, Background: background,

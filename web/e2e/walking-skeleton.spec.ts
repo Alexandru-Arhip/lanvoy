@@ -1147,6 +1147,90 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(page.getByTestId("storage-local")).toBeVisible();
   await expect(page.getByTestId("pool-lab-pve-walk")).toHaveCount(0);
 
+  // lab-pve's own Proxmox Backup Server, connected as a backup server and
+  // attached to its cluster, on a mirror of lab-pve's two other empty
+  // disks, which stays out of the cluster's storage. lab-pve is a member of
+  // the cluster it backs up, which the preview says and a flag keeps. The
+  // key's printable copy opens once. make lab-cluster attaches a backup
+  // server of its own, on lab-metal.
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  await create
+    .getByRole("checkbox", { name: /^\/dev\/vdd \(.*\), empty$/ })
+    .check();
+  await create
+    .getByRole("checkbox", { name: /^\/dev\/vde \(.*\), empty$/ })
+    .check();
+  await create.getByLabel("Pool name").fill("backup");
+  await create
+    .getByRole("checkbox", { name: "Add it to the cluster as storage" })
+    .uncheck();
+  await create
+    .getByRole("button", { name: "Preview creating the pool" })
+    .click();
+  await approveOwn(page);
+  await startAndSucceed(page, 180_000);
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Preview connecting it as a backup server" })
+    .click();
+  await expect(
+    page.getByText(
+      /Create Lanvoy's own account on the Proxmox Backup Server 4\.\S+ of lab-pve, lanvoy@pam, with the Admin role and an API token, and trust its certificate alone, SHA-256 ([0-9a-f]{2}:){31}[0-9a-f]{2}/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  const attach = page.getByTestId("attach-backup-server");
+  await expect(attach.getByLabel("ZFS pool for the datastore")).toHaveValue("");
+  await attach.getByRole("button", { name: "Preview attaching" }).click();
+  await expect(
+    page.getByText(
+      "Create the ZFS dataset backup/datastore/lab-pve on lab-pve, mounted at /mnt/datastore/lab-pve",
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByText(
+      "Flag that lab-pve is a member of lab-pve, the cluster it backs up, so its backups would go down with it",
+    ),
+  ).toBeVisible();
+  await approveOwn(page);
+  await startAndSucceed(page, 180_000);
+  await expect(
+    page.getByText(
+      /lab-pve, a backup server of the cluster lab-pve, is a member of that cluster/,
+    ),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  await expect(page.getByTestId("backup-attachment")).toContainText(
+    "Attached to the cluster lab-pve as the storage lab-pve, in the datastore lab-pve",
+  );
+  await expect(page.getByTestId("backup-server")).toContainText(
+    "the cluster lab-pve",
+  );
+  await page
+    .getByRole("button", { name: "Open the printable copy of the key" })
+    .click();
+  const copy = page.getByTestId("key-copy");
+  await expect(copy.getByTestId("key-text")).toContainText('"kdf": null');
+  await expect(copy.getByTestId("key-fingerprint")).toHaveText(
+    /^([0-9a-f]{2}:){31}[0-9a-f]{2}$/,
+  );
+  await expect(
+    copy.getByRole("img", { name: "The key as a QR code" }),
+  ).toBeVisible();
+  await copy.getByRole("button", { name: "I have kept it" }).click();
+  await expect(page.getByTestId("backup-attachment")).toContainText(
+    "its printable copy was opened by Grace Example",
+  );
+  await expect(
+    page.getByRole("button", { name: "Open the printable copy of the key" }),
+  ).toHaveCount(0);
+
   // The history, filtered by person: Grace's changes, approvals and runs.
   await page.getByRole("link", { name: "History" }).click();
   await page.getByLabel("Person").fill("1");

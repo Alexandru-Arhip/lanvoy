@@ -8,6 +8,7 @@ const stale: Record<Schemas["Event"]["kind"], string[]> = {
   machine: [
     "/machines",
     "/machines/{machine}",
+    "/machines/{machine}/backup-server",
     "/local-users",
     "/sticks",
     "/inventory/assets",
@@ -33,6 +34,7 @@ const stale: Record<Schemas["Event"]["kind"], string[]> = {
     "/history",
     "/machines",
     "/machines/{machine}",
+    "/machines/{machine}/backup-server",
     "/clusters",
     "/clusters/{cluster}",
     "/sticks",

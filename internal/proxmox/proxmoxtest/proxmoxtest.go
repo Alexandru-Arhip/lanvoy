@@ -75,6 +75,13 @@ type State struct {
 	// Rebuilds says how the rebuild of each pool named goes once a disk of
 	// it is replaced; one that ends well after two reads otherwise.
 	Rebuilds []Rebuild
+	// BackupScan answers a member's look at a backup server, as the server
+	// at that address would: the datastores the token may back up to. Nil
+	// when no backup server answers. It may not call the cluster.
+	BackupScan func(server string, port int, username, password, fingerprint string) ([]string, error)
+	// BackupSpace is the size each member reports of a backup server's
+	// storage once it is added.
+	BackupSpace int64
 }
 
 // Member is one member of the pretend cluster.
@@ -105,6 +112,9 @@ type Member struct {
 	TimeZone string
 	// Disks are its disks, as Proxmox VE lists them.
 	Disks []proxmox.NodeDisk
+	// NoBackupRoute: it reaches no backup server, as when its network has
+	// no route to them.
+	NoBackupRoute bool
 }
 
 // Guest is one guest of the pretend cluster.
@@ -336,7 +346,7 @@ func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 		c.serveWrite(w, r, path)
 		return
 	}
-	if c.serveRead(w, r, path) || c.serveStorage(w, path) || c.servePoolRead(w, path) {
+	if c.serveRead(w, r, path) || c.serveStorage(w, path) || c.servePoolRead(w, path) || c.serveBackupScan(w, r, path) {
 		return
 	}
 	switch path {

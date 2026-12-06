@@ -72,7 +72,7 @@ METAL_MACHINE=lab-metal
 MEMBER_MACHINES="lab-m1 lab-m2 lab-m3"
 # EXTRA_LETTERS are the letters, after vd, of the empty disks machines may
 # have besides their own; extra_disks says which.
-EXTRA_LETTERS="b c d"
+EXTRA_LETTERS="b c d e"
 BMC_MACHINES="lab-metal lab-1 $MEMBER_MACHINES"
 BMC_IMAGE=lanvoy-lab-sushy:30fd6a9
 BMC_USER="admin"
@@ -193,13 +193,13 @@ create_metal() {
 # line: its letter, after vd, its size and its serial number. lab-m1's take
 # the ZFS pool the cluster's test creates and the disk that replaces one of
 # them; lab-m3's, the mirror of its system once it is installed anew and the
-# disk that replaces one of those; lab-pve's, the pool the browser walk
-# creates.
+# disk that replaces one of those; lab-pve's, the pools the browser walk
+# creates: one it destroys, and one its backup server keeps backups on.
 extra_disks() {
 	case $1 in
 	lab-m1) printf '%s 2G zfs-%s\n' b b c c d d ;;
 	lab-m3) printf '%s %s sys-%s\n' b "$DISK_SIZE" b c "$DISK_SIZE" c ;;
-	lab-pve) printf '%s 2G walk-%s\n' b b c c ;;
+	lab-pve) printf '%s 2G walk-%s\n' b b c c d d e e ;;
 	esac
 }
 

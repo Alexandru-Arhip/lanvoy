@@ -350,6 +350,8 @@ func (s *Service) observeCluster(ctx context.Context, id int64) error {
 		return err
 	}
 	s.flagCluster(ctx, id)
+	// A backup server's machine may have moved onto the cluster.
+	s.flagBackupAttachments(ctx, "a.cluster_id = $1", id)
 	for _, m := range touched {
 		s.notify(m)
 	}

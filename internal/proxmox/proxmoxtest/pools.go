@@ -125,6 +125,8 @@ func (c *Cluster) servePoolWrite(w http.ResponseWriter, method, path string, for
 			return true
 		}
 		c.destroyPool(w, path, m, match[2], form)
+	case path == "/storage" && method == http.MethodPost && form.Get("type") == proxmox.BackupServerType:
+		c.addBackupStorage(w, form)
 	case path == "/storage" && method == http.MethodPost:
 		if err := c.addStorage(form.Get("storage"), form.Get("type"), form.Get("pool"), list(form.Get("nodes")), list(form.Get("content"))); err != nil {
 			refuse(w, http.StatusInternalServerError, err.Error())

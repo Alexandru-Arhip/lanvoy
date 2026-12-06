@@ -159,7 +159,7 @@ lab-install: $(BOOT_IMAGE) ## Install each system of the catalog on lab-metal ov
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 180m -v \
 		-run '^TestLab(LabMetalGetsEachSystem|AnInstallationThatDoesNotFinish|LabMetalGetsDebianFromAUSBStick|LabMetalIsWipedOverRedfish)' ./internal/machines/
 
-lab-cluster: $(BOOT_IMAGE) ## Form a cluster of lab-m1, lab-m2 and lab-m3 over Redfish, run guests on it, remove a member and add it back; run make lab-up first
+lab-cluster: $(BOOT_IMAGE) ## Form a cluster of lab-m1, lab-m2 and lab-m3 over Redfish, run guests on it, remove a member and add it back, attach a backup server on lab-metal; run make lab-up first
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 120m -v \
 		-run '^TestLabTheMembersFormACluster$$' ./internal/machines/
 

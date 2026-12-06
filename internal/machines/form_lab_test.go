@@ -172,8 +172,9 @@ func labDataCard(t *testing.T, svc *Service, m Machine) string {
 // TestLabTheMembersFormACluster forms a cluster of the lab's three blank
 // members over Redfish, its traffic on the data network; creates and runs
 // guests on it; then refuses to remove a member that holds a guest, removes
-// an empty one, which leaves two, and adds it back. Each part is a subtest,
-// and a part that fails skips the rest.
+// an empty one, which leaves two, and adds it back; last, attaches a backup
+// server installed on lab-metal. Each part is a subtest, and a part that
+// fails skips the rest, but for the members and the backup server.
 func TestLabTheMembersFormACluster(t *testing.T) {
 	svc, engine, grace, members, plan, db := labClusterFixture(t)
 	var c Cluster
@@ -184,6 +185,7 @@ func TestLabTheMembersFormACluster(t *testing.T) {
 		return
 	}
 	t.Run("members", func(t *testing.T) { labChangeMembers(t, svc, engine, grace, members, c) })
+	t.Run("backups", func(t *testing.T) { labBackups(t, svc, engine, grace, c) })
 }
 
 // labFormCluster forms the cluster lab of the three members, and checks

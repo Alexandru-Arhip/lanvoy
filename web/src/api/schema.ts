@@ -825,6 +825,116 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/backup-server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a machine connected as a backup server
+         * @description Its datastores with their space, as last read, and the clusters it
+         *     is attached to.
+         */
+        get: operations["getBackupServer"];
+        put?: never;
+        /**
+         * Preview connecting a machine running Proxmox Backup Server as a backup server
+         * @description An access change: Lanvoy creates its own account there, lanvoy@pam,
+         *     with the Admin role and an API token, over SSH, and trusts the one
+         *     certificate the preview names by its SHA-256 fingerprint. Connecting
+         *     a backup server again replaces the token, and trusts the
+         *     certificate it shows then.
+         */
+        post: operations["previewConnectBackupServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/backup-server/pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the ZFS pools a backup server's datastore can live on
+         * @description Read from the machine when asked; the pool it runs from comes first, as the default.
+         */
+        get: operations["getBackupServerPools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/backup-server/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview attaching a backup server to a cluster
+         * @description Creates a datastore named after the cluster, in a ZFS dataset of its
+         *     own on the pool chosen, the pool the server runs from by default,
+         *     with daily garbage collection and a daily verification; a key that
+         *     encrypts the cluster's backups, which Lanvoy seals; and the
+         *     cluster's own account, whose token may only back up there and
+         *     restore its own backups. Every online member must reach the server
+         *     before the storage, named after the server, is added; then each
+         *     must report it active. A backup server that runs on the cluster it
+         *     backs up, as a guest or a member, is flagged. Retrying an attach
+         *     that failed takes up where it stopped, with the key it made.
+         */
+        post: operations["previewAttachBackupServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/backup-server/attachments/{cluster}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open the printable copy of the key that encrypts a cluster's backups, once
+         * @description For the person who attached the backup server, once attaching has
+         *     finished. Opening it is recorded in the history; from then on no
+         *     one opens it again, and the key stays recoverable only through
+         *     Lanvoy's own backups, with the recovery key.
+         */
+        post: operations["openBackupKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}/approval": {
         parameters: {
             query?: never;
@@ -4234,7 +4344,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "plan edit" | "USB stick" | "inventory edit" | "identity change" | "machine gone";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "plan edit" | "USB stick" | "inventory edit" | "identity change" | "machine gone" | "encryption key shown";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -4246,6 +4356,92 @@ export interface components {
             /** Format: int64 */
             change?: number;
             summary: string;
+        };
+        /** @description A machine connected as a backup server. */
+        BackupServer: {
+            /** Format: int64 */
+            machine: number;
+            name: string;
+            /** @description The SHA-256 fingerprint of the one certificate Lanvoy trusts there. */
+            fingerprint: string;
+            /** Format: date-time */
+            connectedAt: string;
+            /**
+             * Format: date-time
+             * @description When its datastores were last read; absent until they are.
+             */
+            readAt?: string;
+            /** @description Why the last read failed; absent when it did not. */
+            readError?: string;
+            missedReads: number;
+            datastores: components["schemas"]["Datastore"][];
+            attachments: components["schemas"]["BackupAttachment"][];
+        };
+        /** @description A datastore of a backup server, as last read. */
+        Datastore: {
+            name: string;
+            path: string;
+            /** Format: int64 */
+            total: number;
+            /** Format: int64 */
+            used: number;
+            /** Format: int64 */
+            available: number;
+            /** @description Why its space could not be read; absent when it could. */
+            error?: string;
+            /** @description The cluster whose backups it holds, by name, when Lanvoy attached it to one. */
+            cluster?: string;
+        };
+        /** @description A backup server attached to a cluster. */
+        BackupAttachment: {
+            /** Format: int64 */
+            cluster: number;
+            clusterName: string;
+            datastore: string;
+            /** @description The name the cluster knows the datastore by. */
+            storage: string;
+            /** @description The fingerprint of the key that encrypts the cluster's backups. */
+            keyFingerprint: string;
+            /** Format: date-time */
+            keyCreatedAt: string;
+            /** @description Who opens the key's printable copy, by name. */
+            keyFor?: string;
+            /**
+             * Format: date-time
+             * @description When they opened it; absent until they do.
+             */
+            keyShownAt?: string;
+            /** @description Attaching has finished; false while it has not, as after a failed attach. */
+            attached: boolean;
+            /** @description The key's printable copy waits to be opened. */
+            keyWaiting: boolean;
+            /** @description The person asking may open the key's printable copy now. */
+            keyYours: boolean;
+        };
+        BackupServerPools: {
+            pools: string[];
+            /** @description The pool the server runs from, which a datastore goes on unless another is chosen; absent when it does not run from one. */
+            default?: string;
+        };
+        AttachBackupServerRequest: {
+            /** Format: int64 */
+            cluster: number;
+            /** @description The ZFS pool the datastore lives on; the one the server runs from when absent. */
+            pool?: string;
+        };
+        /** @description The printable copy of the key that encrypts a cluster's backups, shown once. */
+        BackupKey: {
+            server: string;
+            cluster: string;
+            datastore: string;
+            storage: string;
+            fingerprint: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description The key file, as Proxmox Backup Server writes one, without a passphrase. */
+            text: string;
+            /** @description A QR code of the text, row by row, "1" for a dark module and "0" for a light one, without its quiet zone. */
+            qr: string[];
         };
         /** @description Something changed; fetch it again. */
         Event: {
@@ -5155,6 +5351,130 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    getBackupServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backup server. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupServer"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewConnectBackupServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getBackupServerPools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pools. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupServerPools"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewAttachBackupServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachBackupServerRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    openBackupKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The printable copy. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupKey"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description The copy was opened already; no one sees the key again. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     previewApprovalForEveryChange: {
