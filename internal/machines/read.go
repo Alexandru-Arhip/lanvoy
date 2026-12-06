@@ -127,7 +127,7 @@ func (s *Settings) resolversText() string {
 // Console is whether the console goes to the serial port.
 type Console struct {
 	// Boot is what writes the kernel's command line: grub, or
-	// proxmox-boot-tool.
+	// proxmox-boot-tool, whose systemd-boot reads /etc/kernel/cmdline.
 	Boot   string `json:"boot"`
 	Next   bool   `json:"next"`   // From the next start.
 	Now    bool   `json:"now"`    // In this start.
@@ -258,7 +258,7 @@ elif systemctl is-active --quiet systemd-timesyncd 2>/dev/null; then
 else
   printf 'time_daemon=none\ntime_servers=\ntime_lanvoy=\n'
 fi
-if [ -s /etc/kernel/proxmox-boot-uuids ]; then
+if [ -s /etc/kernel/proxmox-boot-uuids ] && [ -e /sys/firmware/efi/efivars/LoaderInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f ]; then
   boot=proxmox-boot-tool
   next=$(cat /etc/kernel/cmdline 2>/dev/null)
 else
@@ -267,7 +267,7 @@ else
 fi
 has_serial() { case "$1" in *console=ttyS0*) echo yes ;; *) echo no ;; esac; }
 lanvoy=no
-[ -f /etc/default/grub.d/90-lanvoy-console.cfg ] && lanvoy=yes
+if [ -f /etc/default/grub.d/90-lanvoy-console.cfg ] || [ -f /etc/kernel/lanvoy-console ]; then lanvoy=yes; fi
 printf 'console=%s %s %s %s %s\n' "$boot" "$(has_serial "$next")" "$(has_serial "$(cat /proc/cmdline)")" "$(systemctl is-active serial-getty@ttyS0 2>/dev/null)" "$lanvoy"
 printf 'settings_read=yes\n'
 ` + readHardwareShell + readPackagesShell + readUpdatesShell + readNetworkShell + readResolversShell

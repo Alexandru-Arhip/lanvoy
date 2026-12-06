@@ -87,6 +87,9 @@ type Answer struct {
 	DNSServers []netip.Addr
 	Card       Card
 	Disk       Disk
+	// Mirror is a second disk, which a Proxmox system mirrors its ZFS pool
+	// onto; an empty Name for none, a single-disk pool.
+	Mirror Disk
 	// LanvoyKey is the key Lanvoy signs in to the machine with, as its own
 	// account; EmergencyKeys, the company's, as authorized_keys lines.
 	LanvoyKey     ssh.PublicKey
@@ -126,6 +129,12 @@ func (a Answer) check() error {
 		return fmt.Errorf("the network card %q, %q is not one Lanvoy read", a.Card.Name, a.Card.MAC)
 	case a.Disk.Name == "" || !textPattern.MatchString(a.Disk.Name) || !textPattern.MatchString(a.Disk.SerialNumber):
 		return fmt.Errorf("the disk %q, serial number %q, is not one Lanvoy read", a.Disk.Name, a.Disk.SerialNumber)
+	case a.Mirror.Name != "" && family != Proxmox:
+		return fmt.Errorf("%s installs on one disk; only Proxmox mirrors its system onto a second", a.Release.Name)
+	case a.Mirror.Name != "" && (!textPattern.MatchString(a.Mirror.Name) || !textPattern.MatchString(a.Mirror.SerialNumber)):
+		return fmt.Errorf("the disk %q, serial number %q, is not one Lanvoy read", a.Mirror.Name, a.Mirror.SerialNumber)
+	case a.Mirror.Name != "" && a.Mirror.Name == a.Disk.Name:
+		return fmt.Errorf("the disk %s is chosen twice", a.Disk.Name)
 	case a.LanvoyKey == nil || len(a.HostKey) == 0:
 		return errors.New("the installation needs Lanvoy's key and the host key Lanvoy made")
 	case family == Proxmox && a.Domain == "":
@@ -200,10 +209,31 @@ printf "%s" "$host_key_public" | base64 -d >/etc/ssh/ssh_host_ed25519_key.pub
 mkdir -p /etc/ssh/sshd_config.d
 printf "PasswordAuthentication no\nKbdInteractiveAuthentication no\n" >/etc/ssh/sshd_config.d/10-lanvoy.conf
 
-# The console on serial, as Lanvoy's console setting sends it.
+# The console on serial, as Lanvoy's console setting sends it: through
+# GRUB, and, on a system that boots through proxmox-boot-tool, whose
+# systemd-boot reads /etc/kernel/cmdline instead, there too, noting what was
+# added. Proxmox's installer copies the console Lanvoy started it with into
+# its own GRUB setting and /etc/kernel/cmdline; both copies are Lanvoy's, so
+# GRUB's comes out, Lanvoy's own setting carrying it, and the note names the
+# other.
 install -d -m 755 /etc/default/grub.d
 printf "# Lanvoy sends the console to serial.\nGRUB_CMDLINE_LINUX=\"\$GRUB_CMDLINE_LINUX {console}\"\n" >/etc/default/grub.d/90-lanvoy-console.cfg
+if [ -f /etc/default/grub.d/installer.cfg ]; then
+	sed -i "s| {console}||" /etc/default/grub.d/installer.cfg
+fi
 update-grub >/dev/null 2>&1 || true
+if [ -s /etc/kernel/proxmox-boot-uuids ] && [ -f /etc/kernel/cmdline ]; then
+	if ! grep -q "console=ttyS0" /etc/kernel/cmdline; then
+		printf "%s {console}\n" "$(cat /etc/kernel/cmdline)" >/etc/kernel/cmdline.new
+		mv /etc/kernel/cmdline.new /etc/kernel/cmdline
+	fi
+	if grep -q " {console}" /etc/kernel/cmdline; then
+		printf "%s\n" "{console}" >/etc/kernel/lanvoy-console
+	fi
+fi
+if [ -s /etc/kernel/proxmox-boot-uuids ]; then
+	proxmox-boot-tool refresh >/dev/null 2>&1 || true
+fi
 systemctl enable serial-getty@ttyS0.service >/dev/null 2>&1 || true
 
 if [ "$repository" = no-subscription ]; then
@@ -456,11 +486,20 @@ func (a Answer) answerTOML(rootPassword string) string {
 	}
 	line("filter.ID_NET_NAME_MAC = %s", tomlString("*"+strings.ReplaceAll(a.Card.MAC, ":", "")))
 	line("")
+	// ZFS, on one disk or mirrored on two, as
+	// design/features/storage-and-backups.md says. Two disks go by name,
+	// since a filter names one serial number.
 	line("[disk-setup]")
-	line(`filesystem = "ext4"`)
-	if a.Disk.SerialNumber != "" {
+	line(`filesystem = "zfs"`)
+	switch {
+	case a.Mirror.Name != "":
+		line(`zfs.raid = "raid1"`)
+		line("disk-list = [%s, %s]", tomlString(a.Disk.Name), tomlString(a.Mirror.Name))
+	case a.Disk.SerialNumber != "":
+		line(`zfs.raid = "raid0"`)
 		line("filter.ID_SERIAL_SHORT = %s", tomlString(a.Disk.SerialNumber))
-	} else {
+	default:
+		line(`zfs.raid = "raid0"`)
 		line("disk-list = [%s]", tomlString(a.Disk.Name))
 	}
 	line("")

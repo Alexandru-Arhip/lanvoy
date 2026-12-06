@@ -155,7 +155,7 @@ export function Cluster() {
             </tbody>
           </table>
           {remove.isError && <p role="alert">{message(remove.error)}</p>}
-          <ClusterStorage status={c.status} />
+          <ClusterStorage cluster={c} status={c.status} />
         </>
       )}
       <h2>Guests</h2>

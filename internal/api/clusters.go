@@ -227,7 +227,7 @@ func (s *Server) PreviewFormCluster(ctx context.Context, req PreviewFormClusterR
 	b := req.Body
 	choices := make([]machines.MemberChoice, len(b.Members))
 	for i, m := range b.Members {
-		choices[i] = machines.MemberChoice{Machine: m.Machine, Disk: m.Disk, Name: m.Name, Card: value(m.Card)}
+		choices[i] = machines.MemberChoice{Machine: m.Machine, Disk: m.Disk, Mirror: value(m.Mirror), Name: m.Name, Card: value(m.Card)}
 	}
 	params, err := s.Machines.FormClusterParametersFor(ctx, session(ctx).PersonID, b.Name, b.Subnet, value(b.ClusterSubnet), string(b.Repository), choices)
 	if err != nil {
@@ -250,7 +250,7 @@ func (s *Server) PreviewAddMember(ctx context.Context, req PreviewAddMemberReque
 	}
 	b := req.Body
 	params, err := s.Machines.AddMemberParametersFor(ctx, session(ctx).PersonID, req.Cluster, b.Subnet, string(b.Repository),
-		machines.MemberChoice{Machine: b.Machine, Disk: b.Disk, Name: b.Name, Card: value(b.Card)})
+		machines.MemberChoice{Machine: b.Machine, Disk: b.Disk, Mirror: value(b.Mirror), Name: b.Name, Card: value(b.Card)})
 	if err != nil {
 		return nil, previewError(err)
 	}

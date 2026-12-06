@@ -232,6 +232,7 @@ function InstallForm({
   });
   const [release, setRelease] = useState("");
   const [disk, setDisk] = useState("");
+  const [mirror, setMirror] = useState("");
   const [name, setName] = useState("");
   const [repository, setRepository] = useState<
     "enterprise" | "no-subscription" | ""
@@ -247,6 +248,9 @@ function InstallForm({
       body: {
         release: chosenRelease,
         disk: chosenDisk,
+        ...(proxmox(chosenRelease) && mirror && mirror !== chosenDisk
+          ? { mirror }
+          : {}),
         name,
         subnet,
         ...(proxmox(chosenRelease) && repository ? { repository } : {}),
@@ -260,7 +264,7 @@ function InstallForm({
       <p>
         Installing erases the chosen disk, so a disk that holds data needs
         approval; an empty one is confirmed empty again before anything is
-        written.
+        written. Proxmox installs on ZFS, mirrored when a second disk is chosen.
       </p>
       <form onSubmit={previewInstall}>
         <label>
@@ -293,6 +297,26 @@ function InstallForm({
             ))}
           </select>
         </label>{" "}
+        {proxmox(chosenRelease) && (
+          <label>
+            Mirror{" "}
+            <select
+              value={mirror}
+              onChange={(e) => {
+                setMirror(e.target.value);
+              }}
+            >
+              <option value="">none: ZFS on one disk</option>
+              {inspection.disks
+                .filter((d) => d.name !== chosenDisk)
+                .map((d) => (
+                  <option key={d.name} value={d.name}>
+                    {diskText(d)}, {d.empty ? "empty" : "holds data"}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}{" "}
         <label>
           Name{" "}
           <input

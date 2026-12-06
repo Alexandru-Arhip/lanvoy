@@ -36,8 +36,16 @@ var labMembers = []struct{ name, iface string }{
 // cluster's traffic runs on, without a VLAN.
 const labClusterSubnet = 4
 
+// labExtraDisks are the empty disks each member has besides its own, by
+// their letter after vd, as lab/lab.sh's extra_disks gives them.
+var labExtraDisks = map[string][]struct{ letter, size string }{
+	"lab-m1": {{"b", "2G"}, {"c", "2G"}, {"d", "2G"}},
+	"lab-m3": {{"b", "20G"}, {"c", "20G"}},
+}
+
 // labMemberBlank makes a member as make lab-up leaves it: off, defined as
-// before, with empty disks and firmware variables of its own.
+// before, with empty disks and firmware variables of its own. A disk pulled
+// while it ran returns with its definition.
 func labMemberBlank(t *testing.T, name, definition string) {
 	t.Helper()
 	domainName := "lanvoy-" + name
@@ -47,11 +55,9 @@ func labMemberBlank(t *testing.T, name, definition string) {
 	virsh(t, "define", definition)
 	virsh(t, "vol-delete", "--pool", "lanvoy-lab", domainName+".qcow2")
 	virsh(t, "vol-create-as", "lanvoy-lab", domainName+".qcow2", "20G", "--format", "qcow2")
-	if name == labPoolMember {
-		for _, disk := range []string{"b", "c"} {
-			virsh(t, "vol-delete", "--pool", "lanvoy-lab", domainName+"-"+disk+".qcow2")
-			virsh(t, "vol-create-as", "lanvoy-lab", domainName+"-"+disk+".qcow2", "2G", "--format", "qcow2")
-		}
+	for _, disk := range labExtraDisks[name] {
+		virsh(t, "vol-delete", "--pool", "lanvoy-lab", domainName+"-"+disk.letter+".qcow2")
+		virsh(t, "vol-create-as", "lanvoy-lab", domainName+"-"+disk.letter+".qcow2", disk.size, "--format", "qcow2")
 	}
 	virsh(t, "start", "--paused", "--reset-nvram", domainName)
 	virsh(t, "destroy", domainName)
@@ -220,8 +226,38 @@ func labFormCluster(t *testing.T, svc *Service, engine *changes.Engine, grace in
 		if built.Cluster == nil || built.Cluster.Member != labMembers[i].name {
 			t.Errorf("%s's cluster: %+v", labMembers[i].name, built.Cluster)
 		}
+		// Its system runs on ZFS and boots through proxmox-boot-tool, whose
+		// command line sends the console to serial from the next start.
+		if console := labConsole(t, svc, built); console.Boot != "proxmox-boot-tool" || !console.Next || !console.Lanvoy {
+			t.Errorf("%s's console: %+v", labMembers[i].name, console)
+		}
+	}
+	// The console setting takes Lanvoy's part off and puts it back.
+	second, err := svc.Machine(ctx, members[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{false, true} {
+		if _, report := labStep(t, svc, engine, grace, ConsoleKind, ConsoleParameters{Machines: []int64{second.ID}, On: on}); report.State != changes.Succeeded {
+			t.Fatalf("lab-m2's console on %t: %+v", on, report.Steps)
+		}
+		out, err := svc.runAsLanvoy(ctx, second, "cat /etc/kernel/cmdline", nil)
+		t.Logf("lab-m2's console on %t: %s", on, out)
+		if console := labConsole(t, svc, second); err != nil || console.Next != on || strings.Contains(string(out), "console=ttyS0") != on {
+			t.Errorf("lab-m2's console on %t: %+v, %v: %s", on, console, err, out)
+		}
 	}
 	return c
+}
+
+// labConsole reads where a machine sends its console now.
+func labConsole(t *testing.T, svc *Service, m Machine) Console {
+	t.Helper()
+	facts, err := svc.readNow(t.Context(), m)
+	if err != nil || facts.Settings == nil {
+		t.Fatalf("read %s's settings: %v", m.HostName, err)
+	}
+	return facts.Settings.Console
 }
 
 // labLostSubnet is a plan subnet in a VLAN the lab's network does not
@@ -821,6 +857,8 @@ func labMaintenance(t *testing.T, svc *Service, engine *changes.Engine, grace in
 			t.Errorf("%s stays in maintenance", name)
 		case name == "lab-m2" && !restarted:
 			t.Errorf("lab-m2 did not restart")
+		case restarted && !labConsole(t, svc, m).Now:
+			t.Errorf("%s did not start with its console on serial", name)
 		}
 	}
 	if vm, ct := nodes(); vm != vmNode || ct != ctNode {
@@ -860,9 +898,10 @@ func labChangeMembers(t *testing.T, svc *Service, engine *changes.Engine, grace 
 		t.Errorf("lab-m3 is %s after its removal", state)
 	}
 
-	// Added back, lab-m3 is installed anew, and the cluster has three again.
+	// Added back, lab-m3 is installed anew on two disks, mirrored with ZFS,
+	// and the cluster has three again.
 	add, err := svc.AddMemberParametersFor(ctx, grace, c.ID, 2, install.NoSubscription,
-		MemberChoice{Machine: third.ID, Disk: "vda", Name: "lab-m3", Card: labDataCard(t, svc, third)})
+		MemberChoice{Machine: third.ID, Disk: "vda", Mirror: "vdb", Name: "lab-m3", Card: labDataCard(t, svc, third)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -875,6 +914,107 @@ func labChangeMembers(t *testing.T, svc *Service, engine *changes.Engine, grace 
 	}
 	if message := labFlag(t, svc, leftFlag(third.ID)); message != "" {
 		t.Errorf("lab-m3 is still flagged: %q", message)
+	}
+	labSystemDisk(t, svc, engine, grace, c, third.ID)
+}
+
+// labSystemDisk checks that lab-m3 runs on a ZFS mirror of its two disks.
+// One pulled while it runs, Lanvoy replaces it with the third, which takes
+// the boot partitions: the system pool is healthy again, and
+// proxmox-boot-tool lists the new disk.
+func labSystemDisk(t *testing.T, svc *Service, engine *changes.Engine, grace int64, c Cluster, machine int64) {
+	ctx := t.Context()
+	m, err := svc.Machine(ctx, machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(script string) string {
+		t.Helper()
+		out, err := svc.runAsLanvoy(ctx, m, "sudo -n sh -c '"+script+"'", nil)
+		if err != nil {
+			t.Fatalf("%s on lab-m3: %v: %s", script, err, out)
+		}
+		return string(out)
+	}
+	// read is what the last read of lab-m3's storage found.
+	var read []StorageRead
+	rpool := func() *PoolEntry {
+		t.Helper()
+		if err := svc.observeCluster(ctx, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		now, err := svc.Cluster(ctx, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := svc.ClusterStorage(ctx, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read = slices.DeleteFunc(v.Reads, func(r StorageRead) bool { return r.Member != "lab-m3" })
+		for i, p := range v.Pools {
+			if p.Member == "lab-m3" && p.Name == "rpool" {
+				return &v.Pools[i]
+			}
+		}
+		return nil
+	}
+	until := func(what string, done func(*PoolEntry) bool) *PoolEntry {
+		t.Helper()
+		began := time.Now()
+		for {
+			if p := rpool(); p != nil && done(p) {
+				t.Logf("%s after %s", what, time.Since(began).Round(time.Second))
+				return p
+			}
+			if time.Since(began) > 2*time.Minute {
+				t.Fatalf("%s: not within 2m; lab-m3's read %+v; %s", what, read, run("zpool status -P rpool"))
+			}
+			time.Sleep(5 * time.Second)
+		}
+	}
+	// A member that has just joined answers through the cluster a little
+	// later.
+	p := until("lab-m3's system pool listed", func(*PoolEntry) bool { return true })
+	if p.Health != "ONLINE" || len(p.Devices) != 1 || len(p.Devices[0].Devices) != 1 ||
+		p.Devices[0].Devices[0].Name != "mirror-0" || len(disks(p.Devices)) != 2 {
+		t.Fatalf("lab-m3's system pool: %+v", p)
+	}
+	t.Logf("lab-m3 runs on %+v", disks(p.Devices))
+	third := strings.TrimSpace(run("readlink -f /dev/disk/by-id/virtio-sys-c"))
+
+	// vdb pulled from the running member degrades the pool, which a write
+	// notices at once.
+	virsh(t, "detach-disk", "lanvoy-lab-m3", "vdb", "--live")
+	run("dd if=/dev/urandom of=/var/tmp/probe bs=1M count=8 conv=fsync status=none; rm -f /var/tmp/probe")
+	p = until("the system pool degraded", func(p *PoolEntry) bool { return p.Health != "ONLINE" })
+	var old string
+	for _, d := range disks(p.Devices) {
+		if d.State != "ONLINE" {
+			old = d.Name
+		}
+	}
+	params, err := svc.ReplaceDiskParametersFor(ctx, c.ID, machine, "rpool", old, third)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !params.System || params.Source == "" {
+		t.Errorf("rpool is not taken for the system pool: %+v", params)
+	}
+	preview, report := labStep(t, svc, engine, grace, ReplaceDiskKind, params)
+	t.Logf("the replacement: %q", stepNames(preview.Steps))
+	if report.State != changes.Succeeded {
+		t.Fatalf("replacing %s in rpool: %+v", old, report.Steps)
+	}
+	until("the system pool rebuilt", func(p *PoolEntry) bool { return p.Health == "ONLINE" && inPool(&p.Pool, third) })
+	status := run("proxmox-boot-tool status")
+	uuid := strings.TrimSpace(run("blkid -s UUID -o value " + third + "2"))
+	t.Logf("%s's boot partition %s; proxmox-boot-tool:\n%s", third, uuid, status)
+	if uuid == "" || !strings.Contains(status, uuid) {
+		t.Errorf("proxmox-boot-tool does not list %s2, %q", third, uuid)
+	}
+	if message := labFlag(t, svc, poolHealthFlag(c.ID, "lab-m3", "rpool")); message != "" {
+		t.Errorf("the system pool is still flagged: %q", message)
 	}
 }
 

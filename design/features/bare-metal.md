@@ -57,7 +57,7 @@ Inspecting starts the machine from Lanvoy's boot image as virtual media, at the 
 The engineer chooses:
 
 - the operating system and its version, from the catalog;
-- the disk to install on, among those the machine's last inspection found;
+- the disk to install on, among those the machine's last inspection found, and, for Proxmox, a second one to mirror the system onto;
 - the name;
 - the address, offered by Lanvoy as the next free one in the chosen subnet of the address plan, or, from a USB stick, the stick's own;
 - for Proxmox, its enterprise or no-subscription repository, since a subscription is the company's choice.
@@ -67,8 +67,8 @@ Lanvoy writes the unattended installation itself, as each publisher reads it, in
 - Lanvoy's own account and key, and the emergency account with the company's keys, both with sudo, as connecting and adopting create them. Nobody signs in with a password: root has none, or one nobody keeps where the installer requires it.
 - An SSH host key Lanvoy made for it, the only one Lanvoy trusts there.
 - The address, without DHCP, on the network card through which the inspection reached the gateway, known by its MAC address, with the subnet's gateway, DNS servers and domain.
-- The whole chosen disk, in the publisher's default layout for one disk; other disks stay untouched.
-- UTC, C.UTF-8 and a US keyboard, the distribution's own time servers, and its console on the screen and the first serial port.
+- The whole chosen disk, in the publisher's default layout for one disk; other disks stay untouched. Proxmox goes on ZFS, as [storage and backups](storage-and-backups.md#local-storage) says: a pool of the one disk, or a mirror of the two chosen.
+- UTC, C.UTF-8 and a US keyboard, the distribution's own time servers, and its console on the screen and the first serial port: through GRUB, and, on a system that boots through `proxmox-boot-tool`, as Proxmox on ZFS does, through its kernel command line too. All of this counts as Lanvoy's, including what Proxmox's installer copies from its own boot options, so the [console setting](operating-systems.md#configuration) can take it off.
 - For Debian, its minimal system with SSH, fetched from Debian's mirrors, through the company's proxy where there is one. Ubuntu installs from its image, with the security updates its mirrors offer where they answer. Proxmox installs from its image, then fetches sudo, which it ships without, from Debian's mirrors on its first start. Both go through the same proxy, which their package managers keep.
 
 Through Redfish, Lanvoy serves the copy over HTTPS, at an address with a random token, to the management interface's own address alone, until the installation ends. The installer switches the machine off once done; Lanvoy then ejects the copy and powers the machine on from its disk, so the installer never runs twice, whatever boot order the interface keeps.
@@ -77,9 +77,9 @@ With a USB stick, Lanvoy writes the copy over it through the boot image, which r
 
 Where the console is offered, Lanvoy holds it while the installation runs, so the report keeps its last lines; opening it meanwhile is refused, naming the installation.
 
-When the system answers over SSH and sudo works there, Lanvoy checks both accounts, the system on the chosen disk and the address on the chosen card. The machine enters the model as built, identified by its hardware, its address is assigned in the plan, and its asset is created or linked. Whatever happens, the media is ejected and the copy deleted.
+When the system answers over SSH and sudo works there, Lanvoy checks both accounts, the system on the chosen disks and the address on the chosen card. The machine enters the model as built, identified by its hardware, its address is assigned in the plan, and its asset is created or linked. Whatever happens, the media is ejected and the copy deleted.
 
-Installing erases the chosen disk, so it counts as destroying data and needs approval, unless the machine's last inspection found the disk empty. Lanvoy then confirms that it still is before writing anything, through the boot image, started once more as virtual media or still waiting on the stick. A disk an installation has started on no longer counts as empty, whether that installation finished or not.
+Installing erases the chosen disks, so it counts as destroying data and needs approval, unless the machine's last inspection found them empty. Lanvoy then confirms that each empty one still is before writing anything, through the boot image, started once more as virtual media or still waiting on the stick. A disk an installation has started on no longer counts as empty, whether that installation finished or not.
 
 ## Actions
 

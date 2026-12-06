@@ -3,6 +3,7 @@ import { Fragment } from "react";
 
 import type { Schemas } from "../api/client";
 import { binary, when } from "../format";
+import { CreatePool, PoolActions } from "./PoolForms";
 
 type Status = Schemas["ClusterStatus"];
 
@@ -99,9 +100,16 @@ function healthText(p: Schemas["ClusterPool"]): string {
   ].join("");
 }
 
-/** A cluster's storage, as design/features/storage-and-backups.md describes: each storage it defines, its members' ZFS pools and LVM, and its own Ceph. */
-export function ClusterStorage({ status }: { status: Status }) {
+/** A cluster's storage, as design/features/storage-and-backups.md describes: each storage it defines, its members' ZFS pools and LVM, and its own Ceph; and, while the cluster takes changes, its pools' actions. */
+export function ClusterStorage({
+  cluster,
+  status,
+}: {
+  cluster: Schemas["Cluster"];
+  status: Status;
+}) {
   const unread = status.storageReads.filter((r) => r.error);
+  const operable = cluster.reachable && status.majority;
   return (
     <>
       <h2>Storage</h2>
@@ -159,6 +167,7 @@ export function ClusterStorage({ status }: { status: Status }) {
                 <th>Last check</th>
                 <th>Space</th>
                 <th>Guests</th>
+                {operable && <th>Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -186,12 +195,18 @@ export function ClusterStorage({ status }: { status: Status }) {
                   <td>
                     <Guests guests={p.guests} />
                   </td>
+                  {operable && (
+                    <td>
+                      <PoolActions cluster={cluster} pool={p} />
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </>
       )}
+      {operable && <CreatePool cluster={cluster} />}
       {(status.volumeGroups.length > 0 || status.thinPools.length > 0) && (
         <>
           <h3>LVM</h3>

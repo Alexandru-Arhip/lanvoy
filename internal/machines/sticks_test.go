@@ -379,7 +379,7 @@ func TestAMachineWithoutVirtualMediaGetsDebianFromAUSBStick(t *testing.T) {
 	if err != nil || read == nil || read.Report.Medium == nil || !read.Report.Medium.Stick || len(read.Report.Disks) != 2 {
 		t.Fatalf("the inspection: %+v, %v", read, err)
 	}
-	p, err := f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "web-1", 3, "")
+	p, err := f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "", "web-1", 3, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func TestAMachineAStickBringsInIsInNoScopeUntilItIsBuilt(t *testing.T) {
 	if n := f.count(t, "SELECT count(*) FROM accounts.scopes WHERE machine_id = $1", m.ID); n != 0 {
 		t.Errorf("%d scopes on a machine a stick brought in", n)
 	}
-	p, err := f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "web-1", 3, "")
+	p, err := f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "", "web-1", 3, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +521,7 @@ func TestAMachineSomeoneConnectedIsNotGivenAwayByAStick(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.startStick(t, d)
-	p, err := f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "web-1", 3, "")
+	p, err := f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "", "web-1", 3, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +540,7 @@ func TestAStickTooSmallForTheInstallerIsRefusedBeforeAnythingIsWritten(t *testin
 	f, m, d := stickFixture(t)
 	d.mediumSize = 4 << 20
 	f.startStick(t, d)
-	p, err := f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "web-1", 3, "")
+	p, err := f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "", "web-1", 3, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +553,7 @@ func TestAnInstallationFromAStickThatDoesNotFinishFailsAndUsesTheStickUp(t *test
 	f, m, d := stickFixture(t)
 	d.never = true
 	k, settings := f.startStick(t, d)
-	p, err := f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "web-1", 3, "")
+	p, err := f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "", "web-1", 3, "")
 	if err != nil {
 		t.Fatal(err)
 	}

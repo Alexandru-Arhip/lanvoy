@@ -44,7 +44,7 @@ type copiedAnswer struct {
 	Release, HostName, Domain, Address, Repository string
 	DNSServers                                     []string
 	Card                                           install.Card
-	Disk                                           install.Disk
+	Disk, Mirror                                   install.Disk
 	LanvoyKey                                      string
 	EmergencyKeys                                  []string
 	HostKey                                        []byte
@@ -59,7 +59,7 @@ func answerAsCopy(_ context.Context, _, dst string, a install.Answer) error {
 	}
 	body, err := json.Marshal(copiedAnswer{
 		Release: a.Release.ID, HostName: a.HostName, Domain: a.Domain, Address: a.Address.String(), Repository: a.Repository,
-		DNSServers: dns, Card: a.Card, Disk: a.Disk, LanvoyKey: string(ssh.MarshalAuthorizedKey(a.LanvoyKey)),
+		DNSServers: dns, Card: a.Card, Disk: a.Disk, Mirror: a.Mirror, LanvoyKey: string(ssh.MarshalAuthorizedKey(a.LanvoyKey)),
 		EmergencyKeys: a.EmergencyKeys, HostKey: a.HostKey, Restart: a.Restart,
 	})
 	if err != nil {
@@ -170,7 +170,11 @@ func pretendInstalled(t *testing.T, a copiedAnswer, uuid string) *pretendMachine
 		AccountName:      {keys: []ssh.PublicKey{lanvoyKey}, sudo: true},
 		EmergencyAccount: {keys: emergency, sudo: true},
 	}
-	m.whereInstalled = fmt.Sprintf("disk %s %s %d\ncard %s %s \n", a.Disk.Name, a.Disk.SerialNumber, a.Disk.SizeBytes, a.Card.MAC, a.Address)
+	m.whereInstalled = fmt.Sprintf("disk %s %s %d\n", a.Disk.Name, a.Disk.SerialNumber, a.Disk.SizeBytes)
+	if a.Mirror.Name != "" {
+		m.whereInstalled += fmt.Sprintf("disk %s %s %d\n", a.Mirror.Name, a.Mirror.SerialNumber, a.Mirror.SizeBytes)
+	}
+	m.whereInstalled += fmt.Sprintf("card %s %s \n", a.Card.MAC, a.Address)
 	return m
 }
 
@@ -286,6 +290,45 @@ func TestInstallingOnADiskThatIsNotEmptyNeedsApproval(t *testing.T) {
 	}
 }
 
+func TestProxmoxIsMirroredOntoASecondDiskWithZFS(t *testing.T) {
+	f, _, m, inst := installFixture(t)
+	params := installParameters(m, "proxmox-ve-9", "nvme0n1")
+	params.Mirror = "sdb"
+	p, report := f.previewAndRun(t, InstallKind, params)
+	names := stepNames(p.Steps)
+	if len(names) != 2 || !strings.Contains(names[0], "confirm that its disk nvme0n1 (Pretend NVMe") || !strings.HasSuffix(names[0], "is still empty") ||
+		!strings.Contains(names[1], "Install Proxmox VE 9 on "+m.HostName+"'s disks nvme0n1 (Pretend NVMe") ||
+		!strings.Contains(names[1], ") and sdb (Pretend HDD, 4001 GB HDD, serial number PH0002), as a ZFS mirror, as web-1") {
+		t.Errorf("the steps: %q", names)
+	}
+	if destroys := p.Steps[1].Effects.Destroys; len(destroys) != 1 || !strings.Contains(destroys[0], "everything on "+m.HostName+"'s disk sdb") {
+		t.Errorf("the effects: %v", destroys)
+	}
+	if report.State != changes.Succeeded {
+		t.Fatalf("installing: %+v", report.Steps)
+	}
+	if a := inst.answers[0]; a.Mirror.Name != "sdb" || a.Mirror.SerialNumber != "PH0002" {
+		t.Errorf("the answer's mirror: %+v", a.Mirror)
+	}
+	if !writtenTo(t, f, m) {
+		t.Error("installing again counts the disk as empty")
+	}
+}
+
+func TestAMirroredSystemOnOneDiskFailsTheCheck(t *testing.T) {
+	f, _, m, inst := installFixture(t)
+	inst.onInstalled = func(installed *pretendMachine) {
+		installed.whereInstalled = strings.Join(slices.DeleteFunc(strings.SplitAfter(installed.whereInstalled, "\n"),
+			func(line string) bool { return strings.HasPrefix(line, "disk sdb") }), "")
+	}
+	params := installParameters(m, "proxmox-ve-9", "nvme0n1")
+	params.Mirror = "sdb"
+	_, report := f.previewAndRun(t, InstallKind, params)
+	if report.State != changes.Failed || !strings.Contains(report.Steps[len(report.Steps)-1].Reason, "does not run from its disk sdb") {
+		t.Errorf("report: %+v", report.Steps)
+	}
+}
+
 func TestAnInstallationThatDoesNotFinishFailsAndCleansUp(t *testing.T) {
 	f, i, m, inst := installFixture(t)
 	inst.never = true
@@ -396,11 +439,14 @@ func TestASystemOnAnotherDiskFailsTheCheck(t *testing.T) {
 func TestAnInstallationNeedsWhatItInstallsFrom(t *testing.T) {
 	f, _, m, _ := installFixture(t)
 	for name, change := range map[string]func(*InstallParameters){
-		"a disk the inspection did not find": func(p *InstallParameters) { p.Disk = "sdz" },
-		"a release the catalog lacks":        func(p *InstallParameters) { p.Release = "windows-11" },
-		"Proxmox without a repository":       func(p *InstallParameters) { p.Release, p.Repository = "proxmox-ve-9", "" },
-		"a name with a capital":              func(p *InstallParameters) { p.Name = "Web-1" },
-		"an address outside the subnet":      func(p *InstallParameters) { p.Address = netip.MustParseAddr("10.1.1.1") },
+		"a disk the inspection did not find":   func(p *InstallParameters) { p.Disk = "sdz" },
+		"a release the catalog lacks":          func(p *InstallParameters) { p.Release = "windows-11" },
+		"Proxmox without a repository":         func(p *InstallParameters) { p.Release, p.Repository = "proxmox-ve-9", "" },
+		"a name with a capital":                func(p *InstallParameters) { p.Name = "Web-1" },
+		"an address outside the subnet":        func(p *InstallParameters) { p.Address = netip.MustParseAddr("10.1.1.1") },
+		"Debian on a mirror":                   func(p *InstallParameters) { p.Mirror = "sdb" },
+		"a mirror on the same disk":            func(p *InstallParameters) { p.Release, p.Mirror = "proxmox-ve-9", "nvme0n1" },
+		"a mirror the inspection did not find": func(p *InstallParameters) { p.Release, p.Mirror = "proxmox-ve-9", "sdz" },
 	} {
 		p := installParameters(m, "debian-13", "nvme0n1")
 		change(&p)

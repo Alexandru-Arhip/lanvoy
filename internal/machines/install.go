@@ -47,7 +47,8 @@ const (
 )
 
 // InstallParameters say what to install where: a release of the catalog, on
-// a disk the machine's last inspection found, with a name and an address the
+// a disk the machine's last inspection found, mirrored onto a second one for
+// Proxmox when Mirror names it, with a name and an address the
 // plan offers in a subnet, and, for Proxmox, the repository the company
 // chooses. RequestedBy is the person who asks, whom the plan's history
 // names. Stick is the USB stick waiting on the machine the installer goes
@@ -56,6 +57,7 @@ type InstallParameters struct {
 	Machine     int64      `json:"machine"`
 	Release     string     `json:"release"`
 	Disk        string     `json:"disk"`
+	Mirror      string     `json:"mirror,omitempty"`
 	Name        string     `json:"name"`
 	Subnet      int64      `json:"subnet"`
 	Address     netip.Addr `json:"address"`
@@ -98,7 +100,7 @@ func (s *Service) UseImages(images Images) {
 // subnet, which the plan offers, for person, who asks. On a machine without
 // virtual media, where a USB stick waits, the installation goes over the
 // stick, at the address it carries.
-func (s *Service) InstallParametersFor(ctx context.Context, machine, person int64, release, disk, name string, subnet int64, repository string) (InstallParameters, error) {
+func (s *Service) InstallParametersFor(ctx context.Context, machine, person int64, release, disk, mirror, name string, subnet int64, repository string) (InstallParameters, error) {
 	if s.addresses == nil {
 		return InstallParameters{}, errors.New("this Lanvoy keeps no address plan")
 	}
@@ -115,7 +117,7 @@ func (s *Service) InstallParametersFor(ctx context.Context, machine, person int6
 			if subnet != 0 && subnet != k.Subnet {
 				return InstallParameters{}, fmt.Errorf("USB stick %d, waiting on %s, carries %s, of another subnet; install in that one", k.ID, m.HostName, k.Address)
 			}
-			return InstallParameters{Machine: machine, Release: release, Disk: disk, Name: name, Subnet: k.Subnet, Address: k.Address,
+			return InstallParameters{Machine: machine, Release: release, Disk: disk, Mirror: mirror, Name: name, Subnet: k.Subnet, Address: k.Address,
 				Repository: repository, RequestedBy: person, Stick: k.ID}, nil
 		}
 	}
@@ -123,7 +125,7 @@ func (s *Service) InstallParametersFor(ctx context.Context, machine, person int6
 	if err != nil {
 		return InstallParameters{}, err
 	}
-	return InstallParameters{Machine: machine, Release: release, Disk: disk, Name: name, Subnet: subnet, Address: address,
+	return InstallParameters{Machine: machine, Release: release, Disk: disk, Mirror: mirror, Name: name, Subnet: subnet, Address: address,
 		Repository: repository, RequestedBy: person}, nil
 }
 
@@ -155,6 +157,7 @@ type planned struct {
 	m          Machine
 	release    catalog.Release
 	disk       boot.Disk
+	mirror     *boot.Disk // Proxmox's second disk; nil for none.
 	card       boot.NetworkCard
 	n          bootNetwork
 	repository string
@@ -178,7 +181,7 @@ func (a *installation) Steps(ctx context.Context) ([]changes.Step, error) {
 			return nil, err
 		}
 	}
-	if p.disk.Empty {
+	if slices.ContainsFunc(p.disks(), func(d boot.Disk) bool { return d.Empty }) {
 		steps = append(steps, &confirmEmptyStep{s: a.s, p: p})
 	}
 	steps = append(steps, &installStep{s: a.s, p: p, name: a.p.Name})
@@ -279,14 +282,29 @@ func (a *installation) plan(ctx context.Context) (planned, error) {
 	if inspection == nil {
 		return planned{}, fmt.Errorf("%s has not been inspected; inspect it first, so Lanvoy knows its disks", m.HostName)
 	}
-	var disk *boot.Disk
-	for _, d := range inspection.Report.Disks {
-		if d.Name == p.Disk {
-			disk = &d
+	find := func(name string) (*boot.Disk, error) {
+		for _, d := range inspection.Report.Disks {
+			if d.Name == name {
+				return &d, nil
+			}
 		}
+		return nil, fmt.Errorf("%s's last inspection, on %s, found no disk %s", m.HostName, inspection.At.Format(time.RFC3339), name)
 	}
-	if disk == nil {
-		return planned{}, fmt.Errorf("%s's last inspection, on %s, found no disk %s", m.HostName, inspection.At.Format(time.RFC3339), p.Disk)
+	disk, err := find(p.Disk)
+	if err != nil {
+		return planned{}, err
+	}
+	var mirror *boot.Disk
+	switch {
+	case p.Mirror == "":
+	case family != install.Proxmox:
+		return planned{}, fmt.Errorf("%s installs on one disk; only Proxmox mirrors its system onto a second", r.Name)
+	case p.Mirror == p.Disk:
+		return planned{}, fmt.Errorf("the disk %s is chosen twice", p.Disk)
+	default:
+		if mirror, err = find(p.Mirror); err != nil {
+			return planned{}, err
+		}
 	}
 	var card *boot.NetworkCard
 	for _, c := range inspection.Report.NetworkCards {
@@ -315,8 +333,43 @@ func (a *installation) plan(ctx context.Context) (planned, error) {
 	if len(keys) == 0 {
 		return planned{}, errors.New("the company's emergency keys must be registered before Lanvoy installs a machine")
 	}
-	return planned{m: m, release: r, disk: *disk, card: *card, n: n, repository: repository, keys: keys, person: p.RequestedBy,
+	return planned{m: m, release: r, disk: *disk, mirror: mirror, card: *card, n: n, repository: repository, keys: keys, person: p.RequestedBy,
 		uuid: uuid, stick: stick}, nil
+}
+
+// disks are the disks the installation takes: its disk, then its mirror.
+func (p planned) disks() []boot.Disk {
+	if p.mirror == nil {
+		return []boot.Disk{p.disk}
+	}
+	return []boot.Disk{p.disk, *p.mirror}
+}
+
+// onDisks names where the system goes: its disk, on ZFS for Proxmox, or
+// both disks, as a ZFS mirror.
+func (p planned) onDisks() string {
+	family, _ := install.FamilyOf(p.release)
+	switch {
+	case p.mirror != nil:
+		return fmt.Sprintf("disks %s and %s, as a ZFS mirror", inspectedDisk(p.disk), inspectedDisk(*p.mirror))
+	case family == install.Proxmox:
+		return fmt.Sprintf("disk %s, on ZFS", inspectedDisk(p.disk))
+	}
+	return "disk " + inspectedDisk(p.disk)
+}
+
+// emptyDisks names the disks chosen that the last inspection found empty.
+func (p planned) emptyDisks() string {
+	var names []string
+	for _, d := range p.disks() {
+		if d.Empty {
+			names = append(names, inspectedDisk(d))
+		}
+	}
+	if len(names) == 1 {
+		return "disk " + names[0] + " is"
+	}
+	return "disks " + joinAnd(names) + " are"
 }
 
 // stickInstall checks that an installer goes over a stick: the machine's
@@ -362,16 +415,16 @@ func sameDisk(d, chosen boot.Disk) bool {
 	return d.Name == chosen.Name && d.SizeBytes == chosen.SizeBytes
 }
 
-// diskWritten records in the machine's inspection that an installation
-// writes to a disk, which then no longer counts as empty: installing there
+// disksWritten records in the machine's inspection that an installation
+// writes to its disks, which then no longer count as empty: installing there
 // again needs approval, whether this installation finishes or not.
-func (s *Service) diskWritten(ctx context.Context, machine int64, disk boot.Disk) error {
+func (s *Service) disksWritten(ctx context.Context, machine int64, written []boot.Disk) error {
 	i, err := s.Inspection(ctx, machine)
 	if err != nil || i == nil {
 		return err
 	}
 	for n, d := range i.Report.Disks {
-		if sameDisk(d, disk) {
+		if slices.ContainsFunc(written, func(w boot.Disk) bool { return sameDisk(d, w) }) {
 			i.Report.Disks[n].Empty = false
 		}
 	}
@@ -392,11 +445,11 @@ type confirmEmptyStep struct {
 
 func (st *confirmEmptyStep) Name() string {
 	if k := st.p.stick; k != nil {
-		return fmt.Sprintf("Confirm through Lanvoy's boot image, running from USB stick %d at %s, that %s's disk %s is still empty",
-			k.ID, k.Address, st.p.m.HostName, inspectedDisk(st.p.disk))
+		return fmt.Sprintf("Confirm through Lanvoy's boot image, running from USB stick %d at %s, that %s's %s still empty",
+			k.ID, k.Address, st.p.m.HostName, st.p.emptyDisks())
 	}
-	return fmt.Sprintf("Start %s from Lanvoy's boot image as virtual media, at %s, and confirm that its disk %s is still empty",
-		st.p.m.HostName, st.p.n.Address, inspectedDisk(st.p.disk))
+	return fmt.Sprintf("Start %s from Lanvoy's boot image as virtual media, at %s, and confirm that its %s still empty",
+		st.p.m.HostName, st.p.n.Address, st.p.emptyDisks())
 }
 
 func (st *confirmEmptyStep) Effects() changes.Effects { return changes.Effects{Undoable: true} }
@@ -417,15 +470,19 @@ func (st *confirmEmptyStep) Do(ctx context.Context) error {
 	if err := st.s.recordInspection(ctx, st.p.m.ID, report); err != nil {
 		return err
 	}
-	for _, d := range report.Disks {
-		if sameDisk(d, st.p.disk) {
-			if !d.Empty {
-				return fmt.Errorf("%s's disk %s is no longer empty; inspect it again and install with approval", st.p.m.HostName, inspectedDisk(d))
-			}
-			return nil
+	for _, chosen := range st.p.disks() {
+		if !chosen.Empty {
+			continue
+		}
+		i := slices.IndexFunc(report.Disks, func(d boot.Disk) bool { return sameDisk(d, chosen) })
+		switch {
+		case i < 0:
+			return fmt.Errorf("%s's disk %s is gone; inspect it again", st.p.m.HostName, inspectedDisk(chosen))
+		case !report.Disks[i].Empty:
+			return fmt.Errorf("%s's disk %s is no longer empty; inspect it again and install with approval", st.p.m.HostName, inspectedDisk(report.Disks[i]))
 		}
 	}
-	return fmt.Errorf("%s's disk %s is gone; inspect it again", st.p.m.HostName, inspectedDisk(st.p.disk))
+	return nil
 }
 
 func (st *confirmEmptyStep) Check(ctx context.Context) error {
@@ -462,13 +519,13 @@ func (st *installStep) fqdn() string {
 
 func (st *installStep) Name() string {
 	if k := st.p.stick; k != nil {
-		return fmt.Sprintf("Install %s on %s's disk %s, as %s at %s on %s: write its installer, from a copy of its image with "+
+		return fmt.Sprintf("Install %s on %s's %s, as %s at %s on %s: write its installer, from a copy of its image with "+
 			"Lanvoy's answer, over USB stick %d, start it once, then wait until %s answers over SSH",
-			st.p.release.Name, st.p.m.HostName, inspectedDisk(st.p.disk), st.fqdn(), st.p.n.Address, st.p.card.Name, k.ID, st.name)
+			st.p.release.Name, st.p.m.HostName, st.p.onDisks(), st.fqdn(), st.p.n.Address, st.p.card.Name, k.ID, st.name)
 	}
-	return fmt.Sprintf("Install %s on %s's disk %s, as %s at %s on %s: start its installer as virtual media, "+
+	return fmt.Sprintf("Install %s on %s's %s, as %s at %s on %s: start its installer as virtual media, "+
 		"from a copy of its image with Lanvoy's answer, then start it from its disk and wait until %s answers over SSH",
-		st.p.release.Name, st.p.m.HostName, inspectedDisk(st.p.disk), st.fqdn(), st.p.n.Address, st.p.card.Name, st.name)
+		st.p.release.Name, st.p.m.HostName, st.p.onDisks(), st.fqdn(), st.p.n.Address, st.p.card.Name, st.name)
 }
 
 // installKeys are the keys an installation makes: Lanvoy's own into the
@@ -501,7 +558,7 @@ func newInstallKeys() (installKeys, error) {
 // answer is the installation's unattended answer.
 func (st *installStep) answer(keys installKeys, proxy string) install.Answer {
 	p := st.p
-	return install.Answer{
+	a := install.Answer{
 		Release: p.release, HostName: st.name, Domain: p.n.Subnet.Domain,
 		Address: p.n.Address, Gateway: p.n.Gateway, DNSServers: p.n.Subnet.DNSServers,
 		Card:      install.Card{Name: p.card.Name, MAC: p.card.MAC},
@@ -509,14 +566,24 @@ func (st *installStep) answer(keys installKeys, proxy string) install.Answer {
 		LanvoyKey: keys.lanvoyPublic, EmergencyKeys: p.keys, HostKey: keys.host,
 		Repository: p.repository, Proxy: proxy, Restart: p.stick != nil,
 	}
+	if m := p.mirror; m != nil {
+		a.Mirror = install.Disk{Name: m.Name, SerialNumber: m.SerialNumber, SizeBytes: m.SizeBytes}
+	}
+	return a
 }
 
 // Effects: on a disk that is not empty, the data on it is lost for good.
 func (st *installStep) Effects() changes.Effects {
-	if st.p.disk.Empty {
+	var destroys []string
+	for _, d := range st.p.disks() {
+		if !d.Empty {
+			destroys = append(destroys, fmt.Sprintf("everything on %s's disk %s", st.p.m.HostName, inspectedDisk(d)))
+		}
+	}
+	if len(destroys) == 0 {
 		return changes.Effects{Undoable: true}
 	}
-	return changes.Effects{Destroys: []string{fmt.Sprintf("everything on %s's disk %s", st.p.m.HostName, inspectedDisk(st.p.disk))}}
+	return changes.Effects{Destroys: destroys}
 }
 
 // Done: an installation is done only by installing.
@@ -570,7 +637,7 @@ func (st *installStep) Do(ctx context.Context) error {
 
 	tail, stop := s.holdConsole(ctx, p.m, fmt.Sprintf("the installation of %s as %s", p.release.Name, st.name))
 	defer stop()
-	if err := s.diskWritten(ctx, p.m.ID, p.disk); err != nil {
+	if err := s.disksWritten(ctx, p.m.ID, p.disks()); err != nil {
 		return err
 	}
 	if err := client.InsertCD(ctx, address); err != nil {
@@ -645,7 +712,7 @@ func (st *installStep) overStick(ctx context.Context, src string, keys installKe
 	}
 	tail, stop := s.holdConsole(ctx, p.m, fmt.Sprintf("the installation of %s as %s", p.release.Name, st.name))
 	defer stop()
-	if err := s.diskWritten(ctx, p.m.ID, p.disk); err != nil {
+	if err := s.disksWritten(ctx, p.m.ID, p.disks()); err != nil {
 		return err
 	}
 	if err := s.writeOverStick(ctx, k, c.File); err != nil {
@@ -848,8 +915,14 @@ func (s *Service) recordBuilt(ctx context.Context, p planned, name string, m ssh
 // card, as Proxmox sets up, has the card's MAC address.
 const installedScript = `set -eu
 source=$(findmnt -no SOURCE /)
-disk=$(lsblk -nsro NAME,TYPE "$source" | awk '$2 == "disk" {print $1; exit}')
-printf 'disk %s %s %s\n' "$disk" "$(lsblk -dnro SERIAL "/dev/$disk" | tr -d ' ')" "$(lsblk -dbnro SIZE "/dev/$disk")"
+if [ "$(findmnt -no FSTYPE /)" = zfs ]; then
+	disks=$(lsblk -nrpo PKNAME,FSTYPE,LABEL | awk -v pool="${source%%/*}" '$2 == "zfs_member" && $3 == pool {sub("^/dev/", "", $1); print $1}' | sort -u)
+else
+	disks=$(lsblk -nsro NAME,TYPE "$source" | awk '$2 == "disk" {print $1; exit}')
+fi
+for disk in $disks; do
+	printf 'disk %s %s %s\n' "$disk" "$(lsblk -dnro SERIAL "/dev/$disk" | tr -d ' ')" "$(lsblk -dbnro SIZE "/dev/$disk")"
+done
 for path in /sys/class/net/*; do
 	printf 'card %s %s\n' "$(cat "$path/address")" "$(ip -o -4 address show dev "${path##*/}" | awk '{print $4}' | tr '\n' ' ')"
 done
@@ -877,7 +950,8 @@ func (st *installStep) Check(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read where %s is installed: %w", st.name, err)
 	}
-	var onDisk, onCard bool
+	var runsFrom []boot.Disk
+	var onCard bool
 	lines := bufio.NewScanner(bytes.NewReader(out))
 	for lines.Scan() {
 		fields := strings.Fields(lines.Text())
@@ -890,16 +964,19 @@ func (st *installStep) Check(ctx context.Context) error {
 			} else if len(fields) == 3 {
 				d.SizeBytes, _ = strconv.ParseInt(fields[2], 10, 64)
 			}
-			onDisk = sameDisk(d, st.p.disk)
+			runsFrom = append(runsFrom, d)
 		case len(fields) >= 2 && fields[0] == "card" && fields[1] == st.p.card.MAC:
 			for _, a := range fields[2:] {
 				onCard = onCard || a == st.p.n.Address.String()
 			}
 		}
 	}
+	for _, chosen := range st.p.disks() {
+		if !slices.ContainsFunc(runsFrom, func(d boot.Disk) bool { return sameDisk(d, chosen) }) {
+			return fmt.Errorf("%s does not run from its disk %s", st.name, inspectedDisk(chosen))
+		}
+	}
 	switch {
-	case !onDisk:
-		return fmt.Errorf("%s does not run from its disk %s", st.name, inspectedDisk(st.p.disk))
 	case !onCard:
 		return fmt.Errorf("%s does not hold %s on its card %s", st.name, st.p.n.Address, st.p.card.MAC)
 	}

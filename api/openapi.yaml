@@ -486,6 +486,136 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/members/{machine}/disks:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      operationId: getMemberDisks
+      summary: List a member's disks, as a new pool can take them
+      description: |
+        Read from the member when asked. Each disk is empty, holds data a
+        new pool wipes once the engineer approves its loss, or is in use,
+        with why: mounted, a pool's, LVM's, a device mapper's or Ceph's.
+      responses:
+        "200":
+          description: The member's disks, with the reasons shown beside each layout.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberDisks"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/pools:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+    post:
+      operationId: previewCreatePool
+      summary: Preview creating a ZFS pool on a member's disks
+      description: |
+        Without a layout, Lanvoy suggests mirrors, which suit guests' disks:
+        a mirror of two or three disks, striped mirrors of an even number
+        from four. A disk holding data is wiped first, which needs approval.
+        With add, the pool joins the cluster as the storage of its name, or
+        the member joins that storage when it uses a pool of the same name
+        on other members; Lanvoy then waits until the member can use it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePoolRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/pools/{machine}/{pool}/storage:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/MachineID"
+      - $ref: "#/components/parameters/PoolName"
+    post:
+      operationId: previewAddPool
+      summary: Preview adding a member's pool to the cluster as storage
+      description: |
+        The pool becomes the storage of its name, for guests' disks and
+        containers, or the member joins that storage when it uses a pool of
+        the same name on other members. Refused when another storage has
+        the name.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/pools/{machine}/{pool}/replace:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/MachineID"
+      - $ref: "#/components/parameters/PoolName"
+    post:
+      operationId: previewReplaceDisk
+      summary: Preview replacing one of a pool's disks
+      description: |
+        Swaps the old disk for the new one over SSH, then waits as long as
+        the rebuild advances and checks the pool's health. A new disk
+        holding data is wiped first, which needs approval. For the system
+        pool, the new disk takes a healthy disk's partitions and is made
+        bootable. A rebuild that ends with the pool not healthy fails the
+        change, and the pool stays flagged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplaceDiskRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/pools/{machine}/{pool}/destroy:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/MachineID"
+      - $ref: "#/components/parameters/PoolName"
+    post:
+      operationId: previewDestroyPool
+      summary: Preview destroying a member's pool
+      description: |
+        Refused while a guest has a disk on it, and for the pool the member
+        runs from. Removes the member from the pool's storage, or the
+        storage when no other member uses it, then destroys the pool and
+        wipes its disks.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /clusters/{cluster}/update:
     parameters:
       - $ref: "#/components/parameters/ClusterID"
@@ -2800,6 +2930,12 @@ components:
       schema:
         type: integer
         format: int64
+    PoolName:
+      name: pool
+      in: path
+      required: true
+      schema:
+        type: string
     SnapshotName:
       name: snapshot
       in: path
@@ -3450,6 +3586,9 @@ components:
         disk:
           description: The disk's name, as the machine's last inspection found it.
           type: string
+        mirror:
+          description: A second disk, which the member's system is mirrored onto with ZFS; absent for one disk.
+          type: string
         name:
           description: The member's host name, one DNS label, which is its name in the cluster.
           type: string
@@ -3621,6 +3760,9 @@ components:
           type: integer
           format: int64
         disk:
+          type: string
+        mirror:
+          description: A second disk, which the member's system is mirrored onto with ZFS; absent for one disk.
           type: string
         name:
           type: string
@@ -5165,6 +5307,85 @@ components:
         startedAt:
           type: string
           format: date-time
+    MemberDisks:
+      type: object
+      required: [disks, mirrorReason, raidzNote]
+      properties:
+        disks:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemberDisk"
+        mirrorReason:
+          description: Why Lanvoy suggests mirrors, shown beside its suggestion.
+          type: string
+        raidzNote:
+          description: What RAIDZ trades, shown beside its layouts.
+          type: string
+    MemberDisk:
+      type: object
+      required: [path, size, text, use]
+      properties:
+        path:
+          type: string
+        size:
+          type: integer
+          format: int64
+        text:
+          description: The disk as an engineer recognizes it in the server, with its size, model and serial number.
+          type: string
+        model:
+          type: string
+        serial:
+          type: string
+        kind:
+          description: hdd, ssd, nvme or usb; absent when unknown.
+          type: string
+        health:
+          description: As SMART reports it; absent when unknown.
+          type: string
+        use:
+          type: string
+          enum: [empty, holds-data, in-use]
+          x-enum-varnames: [DiskEmpty, DiskHoldsData, DiskInUse]
+        holds:
+          description: What a disk holding data holds.
+          type: string
+        why:
+          description: What keeps a disk in use from a new pool.
+          type: string
+    CreatePoolRequest:
+      type: object
+      required: [machine, name, disks, add]
+      properties:
+        machine:
+          type: integer
+          format: int64
+        name:
+          description: The pool's name, which its storage takes too.
+          type: string
+        layout:
+          description: Absent for Lanvoy's suggestion.
+          type: string
+          enum: [mirror, raid10, raidz, raidz2, raidz3]
+          x-enum-varnames: [LayoutMirror, LayoutStripedMirrors, LayoutRAIDZ, LayoutRAIDZ2, LayoutRAIDZ3]
+        disks:
+          description: The disks' paths, as the member lists them.
+          type: array
+          items:
+            type: string
+        add:
+          description: Whether the pool joins the cluster's storage.
+          type: boolean
+    ReplaceDiskRequest:
+      type: object
+      required: [old, new]
+      properties:
+        old:
+          description: The disk to replace, as the pool names it.
+          type: string
+        new:
+          description: The new disk's path, as the member lists it.
+          type: string
     InstallRequest:
       type: object
       required: [release, disk, name, subnet]
@@ -5174,6 +5395,9 @@ components:
           type: string
         disk:
           description: The disk's name, as the machine's last inspection found it.
+          type: string
+        mirror:
+          description: A second disk, which a Proxmox system is mirrored onto with ZFS; absent for one disk.
           type: string
         name:
           description: The host name, one DNS label; the subnet's domain completes it.

@@ -8,11 +8,17 @@ type Machine = Schemas["Machine"];
 type Subnet = Schemas["PlanSubnet"];
 type Repository = Schemas["FormClusterRequest"]["repository"];
 
-/** A member as the engineer chooses it: its disk, its name, and the card for the cluster's traffic. */
+/** A member as the engineer chooses it: its disk, the second one its system is mirrored onto, empty for none, its name, and the card for the cluster's traffic. */
 interface Choice {
   disk: string;
+  mirror: string;
   name: string;
   card: string;
+}
+
+/** A disk as the inspection read it, for a member's choice. */
+function inspectedDiskText(d: Schemas["InspectedDisk"]): string {
+  return `${d.name}, ${String(Math.round(d.sizeBytes / 1e9))} GB ${d.empty ? "empty" : "not empty"}`;
 }
 
 /** The machines a member can be installed on: inspected, in no cluster, and installed over Redfish. */
@@ -61,10 +67,27 @@ function MemberFields({
         >
           {(m.inspection?.disks ?? []).map((d) => (
             <option key={d.name} value={d.name}>
-              {d.name}, {String(Math.round(d.sizeBytes / 1e9))} GB{" "}
-              {d.empty ? "empty" : "not empty"}
+              {inspectedDiskText(d)}
             </option>
           ))}
+        </select>
+      </label>{" "}
+      <label>
+        Mirror of {m.hostName}{" "}
+        <select
+          value={choice.mirror}
+          onChange={(e) => {
+            onChange({ ...choice, mirror: e.target.value });
+          }}
+        >
+          <option value="">none: ZFS on one disk</option>
+          {(m.inspection?.disks ?? [])
+            .filter((d) => d.name !== choice.disk)
+            .map((d) => (
+              <option key={d.name} value={d.name}>
+                {inspectedDiskText(d)}
+              </option>
+            ))}
         </select>
       </label>{" "}
       <label>
@@ -104,6 +127,7 @@ function MemberFields({
 function firstChoice(m: Machine): Choice {
   return {
     disk: m.inspection?.disks[0]?.name ?? "",
+    mirror: "",
     name: "",
     card: spareCards(m)[0]?.name ?? "",
   };
@@ -172,10 +196,11 @@ export function FormCluster() {
         ...(ownSubnet ? { clusterSubnet: ownSubnet } : {}),
         repository,
         members: chosen.map((id) => {
-          const c = choices[id] ?? { disk: "", name: "", card: "" };
+          const c = choices[id] ?? { disk: "", mirror: "", name: "", card: "" };
           return {
             machine: id,
             disk: c.disk,
+            ...(c.mirror && c.mirror !== c.disk ? { mirror: c.mirror } : {}),
             name: c.name,
             ...(needsCard && c.card ? { card: c.card } : {}),
           };
@@ -314,6 +339,9 @@ export function AddMember({ cluster }: { cluster: Schemas["Cluster"] }) {
       body: {
         machine: m.id,
         disk: current.disk,
+        ...(current.mirror && current.mirror !== current.disk
+          ? { mirror: current.mirror }
+          : {}),
         name: current.name,
         subnet: mainSubnet,
         repository,

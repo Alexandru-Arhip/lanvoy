@@ -146,6 +146,10 @@ type Service struct {
 	// ISO image; tests read the files back from it.
 	guestTimeout, guestPoll time.Duration
 	writeSeed               func(ctx context.Context, files map[string][]byte, dst string) error
+	// storageWait bounds how long a member takes to report a new storage
+	// active. rebuildPoll paces the reads of a pool's rebuild, which fails
+	// once it has not advanced for rebuildStall. Tests shorten them.
+	storageWait, rebuildPoll, rebuildStall time.Duration
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it
@@ -182,6 +186,7 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 		netGrace: time.Minute, netPoll: 3 * time.Second, netTry: 15 * time.Second,
 		joinTimeout: 2 * time.Minute, joinPoll: 5 * time.Second,
 		guestTimeout: guestTimeout, guestPoll: 5 * time.Second, writeSeed: writeSeedISO,
+		storageWait: time.Minute, rebuildPoll: 10 * time.Second, rebuildStall: 30 * time.Minute,
 	}
 }
 
@@ -205,6 +210,10 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		MaintainMemberKind:   s.maintainMemberAction,
 		ReturnMemberKind:     s.returnMemberAction,
 		UpdateClusterKind:    s.updateClusterAction,
+		CreatePoolKind:       s.createPoolAction,
+		AddPoolKind:          s.addPoolAction,
+		ReplaceDiskKind:      s.replaceDiskAction,
+		DestroyPoolKind:      s.destroyPoolAction,
 		EmergencyKeysKind:    s.emergencyKeysAction,
 		AdoptKind:            s.adoptAction,
 		TimeZoneKind:         s.timeZoneAction,

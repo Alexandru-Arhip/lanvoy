@@ -35,7 +35,7 @@ Lanvoy does not edit arbitrary files, templates or scripts. Engineers who need t
   - While any configured source fails, Lanvoy changes no packages on the machine, and a flag names the source and the fix; a Proxmox enterprise repository that refuses the machine needs a subscription key, or the no-subscription repository instead.
   - Removing keeps configuration files. Lanvoy removes only packages that came from an official repository, and never one whose removal would take away the SSH server or sudo, through which it reaches the machine.
   - Undoing an installation removes what it added and installs again what it replaced; undoing a removal installs the removed packages again, perhaps in a newer version.
-- **Console:** sending the console to serial starts a login prompt there at once; kernel messages follow from the next restart, which the preview says. Lanvoy turns it on through GRUB on the machines the engineer chooses, and turning it off removes only what Lanvoy added: a console the machine's own settings send to serial stays.
+- **Console:** sending the console to serial starts a login prompt there at once; kernel messages follow from the next restart, which the preview says. Lanvoy turns it on through GRUB on the machines the engineer chooses, and through the kernel command line too on those that boot through `proxmox-boot-tool`; turning it off removes only what Lanvoy added: a console the machine's own settings send to serial stays.
 
 ## Users and SSH keys
 

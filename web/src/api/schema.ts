@@ -406,6 +406,141 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/clusters/{cluster}/members/{machine}/disks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a member's disks, as a new pool can take them
+         * @description Read from the member when asked. Each disk is empty, holds data a
+         *     new pool wipes once the engineer approves its loss, or is in use,
+         *     with why: mounted, a pool's, LVM's, a device mapper's or Ceph's.
+         */
+        get: operations["getMemberDisks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview creating a ZFS pool on a member's disks
+         * @description Without a layout, Lanvoy suggests mirrors, which suit guests' disks:
+         *     a mirror of two or three disks, striped mirrors of an even number
+         *     from four. A disk holding data is wiped first, which needs approval.
+         *     With add, the pool joins the cluster as the storage of its name, or
+         *     the member joins that storage when it uses a pool of the same name
+         *     on other members; Lanvoy then waits until the member can use it.
+         */
+        post: operations["previewCreatePool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/pools/{machine}/{pool}/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+                pool: components["parameters"]["PoolName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview adding a member's pool to the cluster as storage
+         * @description The pool becomes the storage of its name, for guests' disks and
+         *     containers, or the member joins that storage when it uses a pool of
+         *     the same name on other members. Refused when another storage has
+         *     the name.
+         */
+        post: operations["previewAddPool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/pools/{machine}/{pool}/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+                pool: components["parameters"]["PoolName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview replacing one of a pool's disks
+         * @description Swaps the old disk for the new one over SSH, then waits as long as
+         *     the rebuild advances and checks the pool's health. A new disk
+         *     holding data is wiped first, which needs approval. For the system
+         *     pool, the new disk takes a healthy disk's partitions and is made
+         *     bootable. A rebuild that ends with the pool not healthy fails the
+         *     change, and the pool stays flagged.
+         */
+        post: operations["previewReplaceDisk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/pools/{machine}/{pool}/destroy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+                pool: components["parameters"]["PoolName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview destroying a member's pool
+         * @description Refused while a guest has a disk on it, and for the pool the member
+         *     runs from. Removes the member from the pool's storage, or the
+         *     storage when no other member uses it, then destroys the pool and
+         *     wipes its disks.
+         */
+        post: operations["previewDestroyPool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/clusters/{cluster}/update": {
         parameters: {
             query?: never;
@@ -2713,6 +2848,8 @@ export interface components {
             machine: number;
             /** @description The disk's name, as the machine's last inspection found it. */
             disk: string;
+            /** @description A second disk, which the member's system is mirrored onto with ZFS; absent for one disk. */
+            mirror?: string;
             /** @description The member's host name, one DNS label, which is its name in the cluster. */
             name: string;
             /** @description The card its bridge on the cluster's subnet goes over, for a subnet without a VLAN. */
@@ -2832,6 +2969,8 @@ export interface components {
             /** Format: int64 */
             machine: number;
             disk: string;
+            /** @description A second disk, which the member's system is mirrored onto with ZFS; absent for one disk. */
+            mirror?: string;
             name: string;
             card?: string;
             /** Format: int64 */
@@ -3752,11 +3891,60 @@ export interface components {
             /** Format: date-time */
             startedAt?: string;
         };
+        MemberDisks: {
+            disks: components["schemas"]["MemberDisk"][];
+            /** @description Why Lanvoy suggests mirrors, shown beside its suggestion. */
+            mirrorReason: string;
+            /** @description What RAIDZ trades, shown beside its layouts. */
+            raidzNote: string;
+        };
+        MemberDisk: {
+            path: string;
+            /** Format: int64 */
+            size: number;
+            /** @description The disk as an engineer recognizes it in the server, with its size, model and serial number. */
+            text: string;
+            model?: string;
+            serial?: string;
+            /** @description hdd, ssd, nvme or usb; absent when unknown. */
+            kind?: string;
+            /** @description As SMART reports it; absent when unknown. */
+            health?: string;
+            /** @enum {string} */
+            use: "empty" | "holds-data" | "in-use";
+            /** @description What a disk holding data holds. */
+            holds?: string;
+            /** @description What keeps a disk in use from a new pool. */
+            why?: string;
+        };
+        CreatePoolRequest: {
+            /** Format: int64 */
+            machine: number;
+            /** @description The pool's name, which its storage takes too. */
+            name: string;
+            /**
+             * @description Absent for Lanvoy's suggestion.
+             * @enum {string}
+             */
+            layout?: "mirror" | "raid10" | "raidz" | "raidz2" | "raidz3";
+            /** @description The disks' paths, as the member lists them. */
+            disks: string[];
+            /** @description Whether the pool joins the cluster's storage. */
+            add: boolean;
+        };
+        ReplaceDiskRequest: {
+            /** @description The disk to replace, as the pool names it. */
+            old: string;
+            /** @description The new disk's path, as the member lists it. */
+            new: string;
+        };
         InstallRequest: {
             /** @description The catalog's release, such as debian-13. */
             release: string;
             /** @description The disk's name, as the machine's last inspection found it. */
             disk: string;
+            /** @description A second disk, which a Proxmox system is mirrored onto with ZFS; absent for one disk. */
+            mirror?: string;
             /** @description The host name, one DNS label; the subnet's domain completes it. */
             name: string;
             /**
@@ -4147,6 +4335,7 @@ export interface components {
         /** @description The local user's name. */
         LocalUsername: string;
         MachineID: number;
+        PoolName: string;
         /** @description The snapshot's name. */
         SnapshotName: string;
         ClusterID: number;
@@ -4593,6 +4782,116 @@ export interface operations {
         responses: {
             201: components["responses"]["Previewed"];
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getMemberDisks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The member's disks, with the reasons shown beside each layout. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberDisks"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewCreatePool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePoolRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewAddPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+                pool: components["parameters"]["PoolName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewReplaceDisk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+                pool: components["parameters"]["PoolName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceDiskRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewDestroyPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+                pool: components["parameters"]["PoolName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];

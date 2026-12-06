@@ -44,11 +44,14 @@ func TestFormingAClusterOfOneInstallsItsMemberCreatesTheClusterAndRecordsIt(t *t
 	if err := f.machines.flags.Raise(t.Context(), leftFlag(m.ID), flags.Attention, "it left a cluster"); err != nil {
 		t.Fatal(err)
 	}
+	// Its system goes on a mirror of two disks.
+	member := memberSpec(m, "pve-1")
+	member.Mirror = "sdb"
 	params := FormClusterParameters{Name: "office", Subnet: 3, Repository: install.NoSubscription,
-		Members: []MemberSpec{memberSpec(m, "pve-1")}, RequestedBy: f.grace}
+		Members: []MemberSpec{member}, RequestedBy: f.grace}
 	p, report := f.previewAndRun(t, FormClusterKind, params)
 	want := []string{
-		"Install Proxmox VE 9 on " + m.HostName + "'s disk nvme0n1, as pve-1 at 127.0.0.40, as installing a machine does, unless it runs Proxmox VE so already",
+		"Install Proxmox VE 9 on " + m.HostName + "'s disks nvme0n1 and sdb, as a ZFS mirror, as pve-1 at 127.0.0.40, as installing a machine does, unless it runs Proxmox VE so already",
 		"Create the Proxmox VE cluster office on pve-1, with its corosync link at 127.0.0.40",
 		"Record the cluster office, trusting its certificate authority, and create Lanvoy's own account on its Proxmox VE API, lanvoy@pam, with the Administrator role and an API token",
 		"Give Grace Example, who asked, the whole scope on the cluster office",
@@ -61,6 +64,12 @@ func TestFormingAClusterOfOneInstallsItsMemberCreatesTheClusterAndRecordsIt(t *t
 	}
 	if report.State != changes.Succeeded {
 		t.Fatalf("forming: %+v", report.Steps)
+	}
+	if a := inst.answers[0]; a.Mirror.Name != "sdb" {
+		t.Errorf("the member's answer mirrors onto %q", a.Mirror.Name)
+	}
+	if destroys := p.Steps[0].Effects.Destroys; len(destroys) != 2 || !strings.Contains(destroys[1], "disk sdb") {
+		t.Errorf("the member's install destroys %q", destroys)
 	}
 	if st := pc.State(); st.Name != "office" {
 		t.Errorf("the pretend cluster: %+v", st)

@@ -621,7 +621,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .click();
   await expect(
     page.getByText(
-      /Install Proxmox VE 9 on .*'s disk vda, as metal-pve at 192\.168\.150\.\d+/,
+      /Install Proxmox VE 9 on .*'s disk vda, on ZFS, as metal-pve at 192\.168\.150\.\d+/,
     ),
   ).toBeVisible({ timeout: 30_000 });
   await expect(
@@ -1098,6 +1098,54 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .click();
   await approveOwn(page);
   await startAndSucceed(page, 180_000);
+
+  // A ZFS pool on lab-pve's two empty disks: Lanvoy suggests a mirror, with
+  // its reason, creates it and adds it to the cluster; the page shows it
+  // healthy, then it is destroyed. make lab-cluster replaces a disk.
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  const create = page.getByTestId("create-pool");
+  await create
+    .getByRole("checkbox", { name: /^\/dev\/vdb \(.*\), empty$/ })
+    .check();
+  await create
+    .getByRole("checkbox", { name: /^\/dev\/vdc \(.*\), empty$/ })
+    .check();
+  await expect(
+    create.getByRole("checkbox", { name: /^\/dev\/vda .*: its partition/ }),
+  ).toBeDisabled();
+  await expect(create.getByTestId("layout-reason")).toHaveText(
+    "Mirrors serve random access quickly and rebuild fast after a failure, which suits guests' disks.",
+  );
+  await create.getByLabel("Pool name").fill("walk");
+  await create
+    .getByRole("button", { name: "Preview creating the pool" })
+    .click();
+  await expect(
+    page.getByText(
+      /Create the ZFS pool walk on lab-pve: a mirror of \/dev\/vdb .* and \/dev\/vdc .*, which Lanvoy suggests/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await approveOwn(page);
+  await startAndSucceed(page, 180_000);
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  await expect(page.getByTestId("pool-lab-pve-walk")).toContainText("ONLINE");
+  await expect(page.getByTestId("storage-walk")).toContainText(
+    "lab-pve: available",
+  );
+  await page
+    .getByRole("button", { name: "Preview destroying walk on lab-pve" })
+    .click();
+  await expect(
+    page.getByText(/Destroy lab-pve's ZFS pool walk, wiping its disks/),
+  ).toBeVisible({ timeout: 30_000 });
+  await approveOwn(page);
+  await startAndSucceed(page, 180_000);
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  await expect(page.getByTestId("storage-local")).toBeVisible();
+  await expect(page.getByTestId("pool-lab-pve-walk")).toHaveCount(0);
 
   // The history, filtered by person: Grace's changes, approvals and runs.
   await page.getByRole("link", { name: "History" }).click();

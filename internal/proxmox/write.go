@@ -183,6 +183,12 @@ func (c *Client) wait(ctx context.Context, upid string) error {
 	}
 }
 
+// WaitTask waits until the task upid ends, as the calls that start tasks
+// do: for a task started on a member outside the API, through pvesh.
+func (c *Client) WaitTask(ctx context.Context, upid string) error {
+	return c.wait(ctx, upid)
+}
+
 // NextID returns the lowest guest ID the cluster has not given.
 func (c *Client) NextID(ctx context.Context) (int, error) {
 	var id json.RawMessage

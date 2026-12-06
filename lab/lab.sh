@@ -70,11 +70,9 @@ METAL_MACHINE=lab-metal
 # MEMBER_MACHINES start blank as lab-metal does, with a card on the data
 # network besides, for the cluster Lanvoy forms of them.
 MEMBER_MACHINES="lab-m1 lab-m2 lab-m3"
-# POOL_MACHINE has two empty disks besides, vdb and vdc, with the serial
-# numbers zfs-b and zfs-c, for the ZFS pool the cluster's test makes on it.
-POOL_MACHINE=lab-m1
-POOL_DISKS="b c"
-POOL_DISK_SIZE=2G
+# EXTRA_LETTERS are the letters, after vd, of the empty disks machines may
+# have besides their own; extra_disks says which.
+EXTRA_LETTERS="b c d"
 BMC_MACHINES="lab-metal lab-1 $MEMBER_MACHINES"
 BMC_IMAGE=lanvoy-lab-sushy:30fd6a9
 BMC_USER="admin"
@@ -191,10 +189,35 @@ create_metal() {
 	done
 }
 
+# extra_disks prints the empty disks a machine has besides its own, one per
+# line: its letter, after vd, its size and its serial number. lab-m1's take
+# the ZFS pool the cluster's test creates and the disk that replaces one of
+# them; lab-m3's, the mirror of its system once it is installed anew and the
+# disk that replaces one of those; lab-pve's, the pool the browser walk
+# creates.
+extra_disks() {
+	case $1 in
+	lab-m1) printf '%s 2G zfs-%s\n' b b c c d d ;;
+	lab-m3) printf '%s %s sys-%s\n' b "$DISK_SIZE" b c "$DISK_SIZE" c ;;
+	lab-pve) printf '%s 2G walk-%s\n' b b c c ;;
+	esac
+}
+
+# attach_extra_disks creates a machine's extra disks and attaches them to
+# its definition.
+attach_extra_disks() {
+	local domain=lanvoy-$1 letter size serial
+	while read -r letter size serial; do
+		virsh -q vol-create-as "$POOL" "$domain-$letter.qcow2" "$size" --format qcow2 >/dev/null
+		virsh -q attach-disk "$domain" "$POOL_DIR/$domain-$letter.qcow2" "vd$letter" \
+			--subdriver qcow2 --targetbus virtio --serial "$serial" --config >/dev/null
+	done < <(extra_disks "$1")
+}
+
 # create_blank creates a blank machine, with an empty disk, and leaves it
 # powered off, as a new server arrives. A member of the cluster gets a card
 # on the data network besides, its address after 52:54:00:4c:42 as the
-# other machines' data cards take theirs; POOL_MACHINE, its empty disks.
+# other machines' data cards take theirs, and its extra disks.
 create_blank() {
 	local name mac address domain=lanvoy-$1 uuid disk
 	read -r name mac address < <(hosts | grep -E "^$1 ")
@@ -208,13 +231,7 @@ create_blank() {
 		virsh -q attach-interface --domain "$domain" --type network --source "$DATA_NETWORK" \
 			--model virtio --mac "52:54:00:4c:42:${mac##*:}" --config >/dev/null
 	fi
-	if [[ $1 == "$POOL_MACHINE" ]]; then
-		for disk in $POOL_DISKS; do
-			virsh -q vol-create-as "$POOL" "$domain-$disk.qcow2" "$POOL_DISK_SIZE" --format qcow2 >/dev/null
-			virsh -q attach-disk "$domain" "$POOL_DIR/$domain-$disk.qcow2" "vd$disk" \
-				--subdriver qcow2 --targetbus virtio --serial "zfs-$disk" --config >/dev/null
-		done
-	fi
+	attach_extra_disks "$1"
 	say "created $domain, blank and powered off"
 }
 
@@ -481,6 +498,9 @@ create() {
 				--model virtio --mac "52:54:00:4c:$card:${mac##*:}" --config >/dev/null
 		done
 	fi
+	if [[ $domain == "lanvoy-$name" ]]; then
+		attach_extra_disks "$name"
+	fi
 	virsh -q start "$domain" >/dev/null
 	say "started $domain"
 }
@@ -600,7 +620,7 @@ destroy() {
 		say "destroyed $domain"
 	fi
 	volumes=("$domain.qcow2" "$domain-seed.iso")
-	for disk in $POOL_DISKS; do
+	for disk in $EXTRA_LETTERS; do
 		volumes+=("$domain-$disk.qcow2")
 	done
 	for volume in "${volumes[@]}"; do

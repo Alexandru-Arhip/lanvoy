@@ -275,7 +275,7 @@ func TestLabLabMetalGetsEachSystemOfTheCatalogOverRedfish(t *testing.T) {
 		{"proxmox-ve-9", "metal-pve", install.NoSubscription},
 		{"proxmox-backup-server-4", "metal-pbs", install.NoSubscription},
 	} {
-		params, err := svc.InstallParametersFor(ctx, m.ID, grace, system.release, "vda", system.name, 2, system.repository)
+		params, err := svc.InstallParametersFor(ctx, m.ID, grace, system.release, "vda", "", system.name, 2, system.repository)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -329,7 +329,7 @@ func TestLabAnInstallationThatDoesNotFinishFailsWithoutAConsole(t *testing.T) {
 	// answer, and waits for someone to choose another.
 	svc.UseImages(labImages{Store: svc.images.(labImages).Store, proxy: "http://192.0.2.1:3128"})
 	svc.installTimeout = 6 * time.Minute
-	stuck, err := svc.InstallParametersFor(ctx, m.ID, grace, "debian-13", "vda", "metal-stuck", 2, "")
+	stuck, err := svc.InstallParametersFor(ctx, m.ID, grace, "debian-13", "vda", "", "metal-stuck", 2, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +523,7 @@ func TestLabLabMetalGetsDebianFromAUSBStick(t *testing.T) {
 
 	// Debian installs over the stick, without approval since the disk is
 	// empty, and the stick, first in lab-metal's boot order, starts no more.
-	params, err := svc.InstallParametersFor(ctx, m.ID, grace, "debian-13", "vda", "metal-stick", 2, "")
+	params, err := svc.InstallParametersFor(ctx, m.ID, grace, "debian-13", "vda", "", "metal-stick", 2, "")
 	if err != nil {
 		t.Fatal(err)
 	}
