@@ -110,6 +110,13 @@ type pretendMachine struct {
 	consoles  map[int]bool
 	setUp     func(id int, inside []byte) error
 	cloudInit string
+	// rootFS is what the machine runs from, as rootScript prints it; empty
+	// for ext4 on vda1. replace, where set, replaces a pool's disk, as
+	// replaceScript does, from its input; wipe wipes a disk as wipeScript
+	// does, and returns its task.
+	rootFS  string
+	replace func(input []byte) error
+	wipe    func(input []byte) (string, error)
 }
 
 // powered ties a pretend machine to its management interface, powered on.
@@ -535,6 +542,30 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			return nil, errors.New("exit status 1: sudo: a password is required")
 		}
 		return p.netconfRun(strings.Fields(rest))
+	}
+	switch script {
+	case rootScript:
+		return []byte(cmpOr(p.rootFS, "ext4 /dev/vda1") + "\n"), nil
+	case asRoot(AccountName, replaceScript):
+		switch {
+		case !privileged:
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		case p.replace == nil:
+			return nil, errors.New("exit status 127: zpool: not found")
+		}
+		return nil, p.replace(stdin)
+	case asRoot(AccountName, wipeScript):
+		switch {
+		case !privileged:
+			return nil, errors.New("exit status 1: sudo: a password is required")
+		case p.wipe == nil:
+			return nil, errors.New("exit status 127: pvesh: not found")
+		}
+		upid, err := p.wipe(stdin)
+		if err != nil {
+			return nil, fmt.Errorf("exit status 2: %w", err)
+		}
+		return []byte(upid + "\n"), nil
 	}
 	if script == readNetworkShell {
 		return p.networkOutput(), nil

@@ -741,6 +741,15 @@ describe("a machine", () => {
       fireEvent.change(screen.getByLabelText("Name"), {
         target: { value: "pve-1" },
       });
+      expect(
+        screen
+          .getAllByRole("option")
+          .filter((o) => o.closest("label")?.textContent.startsWith("Mirror"))
+          .map((o) => o.getAttribute("value")),
+      ).toEqual(["", "sdb"]);
+      fireEvent.change(screen.getByLabelText("Mirror"), {
+        target: { value: "sdb" },
+      });
       fireEvent.click(
         screen.getByRole("button", { name: "Preview installing" }),
       );
@@ -751,6 +760,7 @@ describe("a machine", () => {
           body: {
             release: "proxmox-ve-9",
             disk: "nvme0n1",
+            mirror: "sdb",
             name: "pve-1",
             subnet: 8,
             repository: "no-subscription",
@@ -3919,10 +3929,21 @@ describe("forming clusters", () => {
         storageReads: [],
       },
     };
+    // Its system goes on a mirror of its two disks.
+    const twoDisks = {
+      ...blank,
+      inspection: {
+        ...blank.inspection,
+        disks: [
+          ...blank.inspection.disks,
+          { ...blank.inspection.disks[0], name: "vdb", serialNumber: "sys-b" },
+        ],
+      },
+    };
     const requests = renderApp("/clusters/4", [
       session,
       { method: "GET", path: "/clusters/4", status: 200, body: office },
-      { method: "GET", path: "/machines", status: 200, body: [blank] },
+      { method: "GET", path: "/machines", status: 200, body: [twoDisks] },
       { method: "GET", path: "/plan", status: 200, body: plan },
       {
         method: "POST",
@@ -3936,6 +3957,9 @@ describe("forming clusters", () => {
       await screen.findByLabelText(`Host name of ${blank.hostName}`),
       { target: { value: "lab-m1" } },
     );
+    fireEvent.change(screen.getByLabelText(`Mirror of ${blank.hostName}`), {
+      target: { value: "vdb" },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: "Preview adding the member" }),
     );
@@ -3945,6 +3969,7 @@ describe("forming clusters", () => {
       ).toEqual({
         machine: 21,
         disk: "vda",
+        mirror: "vdb",
         name: "lab-m1",
         subnet: 1,
         repository: "no-subscription",
@@ -3973,6 +3998,203 @@ describe("forming clusters", () => {
         "/api/v1/clusters/4/members/22/remove",
       );
     });
+  });
+
+  test("a pool is created, added, its disk replaced and destroyed from the cluster's page", async () => {
+    const tank = {
+      member: "lab-m2",
+      name: "tank",
+      health: "DEGRADED",
+      size: 2 * 2 ** 30,
+      used: 2 ** 30,
+      free: 2 ** 30,
+      errors: "No known data errors",
+      disks: [
+        {
+          name: "/dev/vdb1",
+          group: "mirror-0",
+          state: "ONLINE",
+          read: 0,
+          write: 0,
+          checksum: 0,
+        },
+        {
+          name: "/dev/vdc1",
+          group: "mirror-0",
+          state: "FAULTED",
+          read: 0,
+          write: 9,
+          checksum: 0,
+          message: "too many errors",
+        },
+      ],
+      storage: [],
+      guests: [],
+      readAt: "2026-12-02T10:05:00Z",
+    };
+    const lab = {
+      id: 4,
+      platformId: "mhnvtcwukmwyjjsbshvv",
+      name: "lab",
+      connectedAt: "2026-12-02T10:00:00Z",
+      readAt: "2026-12-02T10:05:00Z",
+      reachable: true,
+      missedReads: 0,
+      readError: "",
+      status: {
+        standalone: false,
+        majority: true,
+        version: "9.3.1",
+        members: [
+          {
+            name: "lab-m2",
+            address: "192.168.150.42",
+            online: true,
+            cpus: 2,
+            cpuUsed: 0.1,
+            memory: 4 * 2 ** 30,
+            memoryUsed: 2 ** 30,
+            disk: 20 * 2 ** 30,
+            diskUsed: 2 ** 30,
+            machine: 22,
+          },
+        ],
+        storage: [],
+        pools: [tank],
+        volumeGroups: [],
+        thinPools: [],
+        storageReads: [],
+      },
+    };
+    const disks = {
+      mirrorReason: "Mirrors serve random access quickly.",
+      raidzNote: "RAIDZ keeps more of the disks' space.",
+      disks: [
+        {
+          path: "/dev/vda",
+          size: 20e9,
+          text: "/dev/vda (20 GB HDD)",
+          use: "in-use",
+          why: "its partition /dev/vda1 is mounted",
+        },
+        {
+          path: "/dev/vdd",
+          size: 2e9,
+          text: "/dev/vdd (2 GB HDD)",
+          use: "empty",
+        },
+        {
+          path: "/dev/vde",
+          size: 2e9,
+          text: "/dev/vde (2 GB HDD)",
+          use: "holds-data",
+          holds: "a partition: ext4",
+        },
+      ],
+    };
+    const routes = [
+      session,
+      { method: "GET", path: "/clusters/4", status: 200, body: lab },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      {
+        method: "GET",
+        path: "/clusters/4/members/22/disks",
+        status: 200,
+        body: disks,
+      },
+      { method: "GET", path: "/changes/40", status: 200, body: report },
+    ];
+    const previewed = { status: 201, body: { ...report, change: 40 } };
+    const requests = renderApp("/clusters/4", [
+      ...routes,
+      { method: "POST", path: "/clusters/4/pools", ...previewed },
+    ]);
+    const system = await screen.findByLabelText(
+      "/dev/vda (20 GB HDD): its partition /dev/vda1 is mounted",
+    );
+    expect((system as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByTestId("layout-reason").textContent).toBe(
+      "Mirrors serve random access quickly.",
+    );
+    fireEvent.change(screen.getByLabelText("Layout"), {
+      target: { value: "raidz" },
+    });
+    expect(screen.getByTestId("layout-reason").textContent).toBe(
+      "RAIDZ keeps more of the disks' space.",
+    );
+    fireEvent.change(screen.getByLabelText("Layout"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByLabelText("/dev/vdd (2 GB HDD), empty"));
+    fireEvent.click(
+      screen.getByLabelText(
+        "/dev/vde (2 GB HDD), holds a partition: ext4: wiped once its loss is approved",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Pool name"), {
+      target: { value: "fast" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview creating the pool" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/clusters/4/pools")?.body,
+      ).toEqual({
+        machine: 22,
+        name: "fast",
+        disks: ["/dev/vdd", "/dev/vde"],
+        add: true,
+      });
+    });
+    cleanup();
+
+    const acting = renderApp("/clusters/4", [
+      ...routes,
+      {
+        method: "POST",
+        path: "/clusters/4/pools/22/tank/replace",
+        ...previewed,
+      },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Preview replacing a disk of tank on lab-m2",
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Preview the replacement" }),
+    );
+    await waitFor(() => {
+      expect(
+        acting.find(
+          (r) => r.path === "/api/v1/clusters/4/pools/22/tank/replace",
+        )?.body,
+      ).toEqual({ old: "/dev/vdc1", new: "/dev/vdd" });
+    });
+    cleanup();
+
+    for (const [button, path] of [
+      ["Preview adding tank on lab-m2 to the cluster", "storage"],
+      ["Preview destroying tank on lab-m2", "destroy"],
+    ] as const) {
+      const sent = renderApp("/clusters/4", [
+        ...routes,
+        {
+          method: "POST",
+          path: `/clusters/4/pools/22/tank/${path}`,
+          ...previewed,
+        },
+      ]);
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      await waitFor(() => {
+        expect(sent.map((r) => r.path)).toContain(
+          `/api/v1/clusters/4/pools/22/tank/${path}`,
+        );
+      });
+      cleanup();
+    }
   });
 
   test("a member goes into maintenance and returns, and the cluster updates, from the cluster's page", async () => {

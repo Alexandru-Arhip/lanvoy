@@ -71,7 +71,9 @@ func TestLabPackage(t *testing.T) {
 	if served := labtest.ServedFingerprint(t, lab2); served != shownFingerprint {
 		t.Errorf("Lanvoy serves the certificate %s, the console shows %s", served, shownFingerprint)
 	}
-	if user := m.run("", "ps -o user= -C lanvoy | sort -u"); user != "lanvoy" {
+	// The update and setup helpers run as root, each for one request; the
+	// update check Lanvoy makes as it starts may still be running.
+	if user := m.run("", "ps -o user=,args= -C lanvoy | grep -v -e ' update-helper$' -e ' setup-helper$' | awk '{print $1}' | sort -u"); user != "lanvoy" {
 		t.Errorf("Lanvoy runs as %q, want lanvoy alone", user)
 	}
 	grace.SignIn(t)

@@ -286,6 +286,20 @@ func TestLabLabPveIsAClusterOfOne(t *testing.T) {
 	if len(storage.Reads) != 1 || storage.Reads[0].Error != "" || storage.Reads[0].ReadAt.IsZero() || len(storage.Pools) != 0 || storage.Ceph != nil {
 		t.Errorf("lab-pve's storage read: %+v, pools %+v, Ceph %+v", storage.Reads, storage.Pools, storage.Ceph)
 	}
+	// Its disks, as a new pool takes them: the system's, in use, and the
+	// two empty ones the browser walk creates a pool on.
+	offered, err := svc.MemberDisks(ctx, c.ID, pve.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uses []string
+	for _, d := range offered {
+		uses = append(uses, d.Path+" "+d.Use+" "+d.Why)
+	}
+	t.Logf("lab-pve's disks: %q", uses)
+	if !slices.Equal(uses, []string{"/dev/vda in-use its partition /dev/vda1 is mounted", "/dev/vdb empty ", "/dev/vdc empty "}) {
+		t.Errorf("lab-pve's disks: %q", uses)
+	}
 
 	// A cluster of one has nowhere to move its guests: its maintenance waits
 	// for the choice to shut them down, and shows them all stopping.

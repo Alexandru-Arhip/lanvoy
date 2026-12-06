@@ -246,6 +246,33 @@ func (e CreateGuestRequestKind) Valid() bool {
 	}
 }
 
+// Defines values for CreatePoolRequestLayout.
+const (
+	LayoutMirror         CreatePoolRequestLayout = "mirror"
+	LayoutRAIDZ          CreatePoolRequestLayout = "raidz"
+	LayoutRAIDZ2         CreatePoolRequestLayout = "raidz2"
+	LayoutRAIDZ3         CreatePoolRequestLayout = "raidz3"
+	LayoutStripedMirrors CreatePoolRequestLayout = "raid10"
+)
+
+// Valid indicates whether the value is a known member of the CreatePoolRequestLayout enum.
+func (e CreatePoolRequestLayout) Valid() bool {
+	switch e {
+	case LayoutMirror:
+		return true
+	case LayoutRAIDZ:
+		return true
+	case LayoutRAIDZ2:
+		return true
+	case LayoutRAIDZ3:
+		return true
+	case LayoutStripedMirrors:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EntryKind.
 const (
 	EntryKindAccessChange             EntryKind = "access change"
@@ -501,6 +528,27 @@ func (e ManagementInterfaceProtocol) Valid() bool {
 	case ManagementInterfaceProtocolIpmi:
 		return true
 	case ManagementInterfaceProtocolRedfish:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemberDiskUse.
+const (
+	DiskEmpty     MemberDiskUse = "empty"
+	DiskHoldsData MemberDiskUse = "holds-data"
+	DiskInUse     MemberDiskUse = "in-use"
+)
+
+// Valid indicates whether the value is a known member of the MemberDiskUse enum.
+func (e MemberDiskUse) Valid() bool {
+	switch e {
+	case DiskEmpty:
+		return true
+	case DiskHoldsData:
+		return true
+	case DiskInUse:
 		return true
 	default:
 		return false
@@ -931,9 +979,12 @@ type AccountState string
 
 // AddMemberRequest defines model for AddMemberRequest.
 type AddMemberRequest struct {
-	Card       *string                    `json:"card,omitempty"`
-	Disk       string                     `json:"disk"`
-	Machine    int64                      `json:"machine"`
+	Card    *string `json:"card,omitempty"`
+	Disk    string  `json:"disk"`
+	Machine int64   `json:"machine"`
+
+	// Mirror A second disk, which the member's system is mirrored onto with ZFS; absent for one disk.
+	Mirror     *string                    `json:"mirror,omitempty"`
 	Name       string                     `json:"name"`
 	Repository AddMemberRequestRepository `json:"repository"`
 	Subnet     int64                      `json:"subnet"`
@@ -1492,6 +1543,25 @@ type CreateGuestRequest struct {
 // CreateGuestRequestKind defines model for CreateGuestRequest.Kind.
 type CreateGuestRequestKind string
 
+// CreatePoolRequest defines model for CreatePoolRequest.
+type CreatePoolRequest struct {
+	// Add Whether the pool joins the cluster's storage.
+	Add bool `json:"add"`
+
+	// Disks The disks' paths, as the member lists them.
+	Disks []string `json:"disks"`
+
+	// Layout Absent for Lanvoy's suggestion.
+	Layout  *CreatePoolRequestLayout `json:"layout,omitempty"`
+	Machine int64                    `json:"machine"`
+
+	// Name The pool's name, which its storage takes too.
+	Name string `json:"name"`
+}
+
+// CreatePoolRequestLayout Absent for Lanvoy's suggestion.
+type CreatePoolRequestLayout string
+
 // CreatedLocalUser A local user Lanvoy created, with the machines it is on.
 type CreatedLocalUser struct {
 	Comment  string                    `json:"comment"`
@@ -1776,6 +1846,9 @@ type Inspection struct {
 type InstallRequest struct {
 	// Disk The disk's name, as the machine's last inspection found it.
 	Disk string `json:"disk"`
+
+	// Mirror A second disk, which a Proxmox system is mirrored onto with ZFS; absent for one disk.
+	Mirror *string `json:"mirror,omitempty"`
 
 	// Name The host name, one DNS label; the subnet's domain completes it.
 	Name string `json:"name"`
@@ -2129,8 +2202,48 @@ type MemberChoice struct {
 	Disk    string `json:"disk"`
 	Machine int64  `json:"machine"`
 
+	// Mirror A second disk, which the member's system is mirrored onto with ZFS; absent for one disk.
+	Mirror *string `json:"mirror,omitempty"`
+
 	// Name The member's host name, one DNS label, which is its name in the cluster.
 	Name string `json:"name"`
+}
+
+// MemberDisk defines model for MemberDisk.
+type MemberDisk struct {
+	// Health As SMART reports it; absent when unknown.
+	Health *string `json:"health,omitempty"`
+
+	// Holds What a disk holding data holds.
+	Holds *string `json:"holds,omitempty"`
+
+	// Kind hdd, ssd, nvme or usb; absent when unknown.
+	Kind   *string `json:"kind,omitempty"`
+	Model  *string `json:"model,omitempty"`
+	Path   string  `json:"path"`
+	Serial *string `json:"serial,omitempty"`
+	Size   int64   `json:"size"`
+
+	// Text The disk as an engineer recognizes it in the server, with its size, model and serial number.
+	Text string        `json:"text"`
+	Use  MemberDiskUse `json:"use"`
+
+	// Why What keeps a disk in use from a new pool.
+	Why *string `json:"why,omitempty"`
+}
+
+// MemberDiskUse defines model for MemberDisk.Use.
+type MemberDiskUse string
+
+// MemberDisks defines model for MemberDisks.
+type MemberDisks struct {
+	Disks []MemberDisk `json:"disks"`
+
+	// MirrorReason Why Lanvoy suggests mirrors, shown beside its suggestion.
+	MirrorReason string `json:"mirrorReason"`
+
+	// RaidzNote What RAIDZ trades, shown beside its layouts.
+	RaidzNote string `json:"raidzNote"`
 }
 
 // MemberMaintenance A member's maintenance, absent when it is not in maintenance.
@@ -2524,6 +2637,15 @@ type RenameRequest struct {
 	//
 	// Example: web-1
 	Name string `json:"name"`
+}
+
+// ReplaceDiskRequest defines model for ReplaceDiskRequest.
+type ReplaceDiskRequest struct {
+	// New The new disk's path, as the member lists it.
+	New string `json:"new"`
+
+	// Old The disk to replace, as the pool names it.
+	Old string `json:"old"`
 }
 
 // Report defines model for Report.
@@ -2948,6 +3070,9 @@ type MachineID = int64
 // PersonID defines model for PersonID.
 type PersonID = int64
 
+// PoolName defines model for PoolName.
+type PoolName = string
+
 // SnapshotName defines model for SnapshotName.
 type SnapshotName = string
 
@@ -3051,6 +3176,12 @@ type PreviewMaintainMemberJSONRequestBody = MaintenanceRequest
 
 // PreviewReturnMemberJSONRequestBody defines body for PreviewReturnMember for application/json ContentType.
 type PreviewReturnMemberJSONRequestBody = ReturnMemberRequest
+
+// PreviewCreatePoolJSONRequestBody defines body for PreviewCreatePool for application/json ContentType.
+type PreviewCreatePoolJSONRequestBody = CreatePoolRequest
+
+// PreviewReplaceDiskJSONRequestBody defines body for PreviewReplaceDisk for application/json ContentType.
+type PreviewReplaceDiskJSONRequestBody = ReplaceDiskRequest
 
 // PreviewUpdateClusterJSONRequestBody defines body for PreviewUpdateCluster for application/json ContentType.
 type PreviewUpdateClusterJSONRequestBody = UpdateClusterRequest
@@ -3279,6 +3410,9 @@ type ServerInterface interface {
 	// PreviewAddMember Preview adding a member to a cluster
 	// (POST /clusters/{cluster}/members)
 	PreviewAddMember(w http.ResponseWriter, r *http.Request, cluster ClusterID)
+	// GetMemberDisks List a member's disks, as a new pool can take them
+	// (GET /clusters/{cluster}/members/{machine}/disks)
+	GetMemberDisks(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID)
 	// PreviewMaintainMember Preview putting a member into maintenance
 	// (POST /clusters/{cluster}/members/{machine}/maintenance)
 	PreviewMaintainMember(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID)
@@ -3288,6 +3422,18 @@ type ServerInterface interface {
 	// PreviewReturnMember Preview returning a member from maintenance
 	// (POST /clusters/{cluster}/members/{machine}/return)
 	PreviewReturnMember(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID)
+	// PreviewCreatePool Preview creating a ZFS pool on a member's disks
+	// (POST /clusters/{cluster}/pools)
+	PreviewCreatePool(w http.ResponseWriter, r *http.Request, cluster ClusterID)
+	// PreviewDestroyPool Preview destroying a member's pool
+	// (POST /clusters/{cluster}/pools/{machine}/{pool}/destroy)
+	PreviewDestroyPool(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID, pool PoolName)
+	// PreviewReplaceDisk Preview replacing one of a pool's disks
+	// (POST /clusters/{cluster}/pools/{machine}/{pool}/replace)
+	PreviewReplaceDisk(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID, pool PoolName)
+	// PreviewAddPool Preview adding a member's pool to the cluster as storage
+	// (POST /clusters/{cluster}/pools/{machine}/{pool}/storage)
+	PreviewAddPool(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID, pool PoolName)
 	// GetClusterRoom The room each member has for a new guest, and the member Lanvoy suggests
 	// (GET /clusters/{cluster}/room)
 	GetClusterRoom(w http.ResponseWriter, r *http.Request, cluster ClusterID, params GetClusterRoomParams)
@@ -3970,6 +4116,41 @@ func (siw *ServerInterfaceWrapper) PreviewAddMember(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetMemberDisks operation middleware
+func (siw *ServerInterfaceWrapper) GetMemberDisks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMemberDisks(w, r, cluster, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewMaintainMember operation middleware
 func (siw *ServerInterfaceWrapper) PreviewMaintainMember(w http.ResponseWriter, r *http.Request) {
 
@@ -4066,6 +4247,164 @@ func (siw *ServerInterfaceWrapper) PreviewReturnMember(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewReturnMember(w, r, cluster, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewCreatePool operation middleware
+func (siw *ServerInterfaceWrapper) PreviewCreatePool(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewCreatePool(w, r, cluster)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewDestroyPool operation middleware
+func (siw *ServerInterfaceWrapper) PreviewDestroyPool(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "pool" -------------
+	var pool PoolName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "pool", r.PathValue("pool"), &pool, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pool", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewDestroyPool(w, r, cluster, machine, pool)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewReplaceDisk operation middleware
+func (siw *ServerInterfaceWrapper) PreviewReplaceDisk(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "pool" -------------
+	var pool PoolName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "pool", r.PathValue("pool"), &pool, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pool", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewReplaceDisk(w, r, cluster, machine, pool)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewAddPool operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAddPool(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "pool" -------------
+	var pool PoolName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "pool", r.PathValue("pool"), &pool, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pool", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewAddPool(w, r, cluster, machine, pool)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6491,6 +6830,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/members/{machine}/remove", wrapper.PreviewRemoveMember)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/members/{machine}/maintenance", wrapper.PreviewMaintainMember)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/members/{machine}/return", wrapper.PreviewReturnMember)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/clusters/{cluster}/members/{machine}/disks", wrapper.GetMemberDisks)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/pools", wrapper.PreviewCreatePool)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/pools/{machine}/{pool}/storage", wrapper.PreviewAddPool)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/pools/{machine}/{pool}/replace", wrapper.PreviewReplaceDisk)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/pools/{machine}/{pool}/destroy", wrapper.PreviewDestroyPool)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/update", wrapper.PreviewUpdateCluster)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}", wrapper.GetMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/resources", wrapper.PreviewChangeGuest)
@@ -7784,6 +8128,71 @@ func (response PreviewAddMember422JSONResponse) VisitPreviewAddMemberResponse(w 
 	return err
 }
 
+type GetMemberDisksRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+	Machine MachineID `json:"machine"`
+}
+
+type GetMemberDisksResponseObject interface {
+	VisitGetMemberDisksResponse(w http.ResponseWriter) error
+}
+
+type GetMemberDisks200JSONResponse MemberDisks
+
+func (response GetMemberDisks200JSONResponse) VisitGetMemberDisksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMemberDisks401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetMemberDisks401JSONResponse) VisitGetMemberDisksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMemberDisks404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetMemberDisks404JSONResponse) VisitGetMemberDisksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMemberDisks422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response GetMemberDisks422JSONResponse) VisitGetMemberDisksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewMaintainMemberRequestObject struct {
 	Cluster ClusterID `json:"cluster"`
 	Machine MachineID `json:"machine"`
@@ -7998,6 +8407,298 @@ func (response PreviewReturnMember404JSONResponse) VisitPreviewReturnMemberRespo
 type PreviewReturnMember422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewReturnMember422JSONResponse) VisitPreviewReturnMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreatePoolRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+	Body    *PreviewCreatePoolJSONRequestBody
+}
+
+type PreviewCreatePoolResponseObject interface {
+	VisitPreviewCreatePoolResponse(w http.ResponseWriter) error
+}
+
+type PreviewCreatePool201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewCreatePool201JSONResponse) VisitPreviewCreatePoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreatePool400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewCreatePool400JSONResponse) VisitPreviewCreatePoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreatePool401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewCreatePool401JSONResponse) VisitPreviewCreatePoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreatePool404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewCreatePool404JSONResponse) VisitPreviewCreatePoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCreatePool422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewCreatePool422JSONResponse) VisitPreviewCreatePoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDestroyPoolRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+	Machine MachineID `json:"machine"`
+	Pool    PoolName  `json:"pool"`
+}
+
+type PreviewDestroyPoolResponseObject interface {
+	VisitPreviewDestroyPoolResponse(w http.ResponseWriter) error
+}
+
+type PreviewDestroyPool201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewDestroyPool201JSONResponse) VisitPreviewDestroyPoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDestroyPool401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewDestroyPool401JSONResponse) VisitPreviewDestroyPoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDestroyPool404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewDestroyPool404JSONResponse) VisitPreviewDestroyPoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDestroyPool422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewDestroyPool422JSONResponse) VisitPreviewDestroyPoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewReplaceDiskRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+	Machine MachineID `json:"machine"`
+	Pool    PoolName  `json:"pool"`
+	Body    *PreviewReplaceDiskJSONRequestBody
+}
+
+type PreviewReplaceDiskResponseObject interface {
+	VisitPreviewReplaceDiskResponse(w http.ResponseWriter) error
+}
+
+type PreviewReplaceDisk201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewReplaceDisk201JSONResponse) VisitPreviewReplaceDiskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewReplaceDisk400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewReplaceDisk400JSONResponse) VisitPreviewReplaceDiskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewReplaceDisk401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewReplaceDisk401JSONResponse) VisitPreviewReplaceDiskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewReplaceDisk404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewReplaceDisk404JSONResponse) VisitPreviewReplaceDiskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewReplaceDisk422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewReplaceDisk422JSONResponse) VisitPreviewReplaceDiskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddPoolRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+	Machine MachineID `json:"machine"`
+	Pool    PoolName  `json:"pool"`
+}
+
+type PreviewAddPoolResponseObject interface {
+	VisitPreviewAddPoolResponse(w http.ResponseWriter) error
+}
+
+type PreviewAddPool201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewAddPool201JSONResponse) VisitPreviewAddPoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddPool401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewAddPool401JSONResponse) VisitPreviewAddPoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddPool404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewAddPool404JSONResponse) VisitPreviewAddPoolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAddPool422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewAddPool422JSONResponse) VisitPreviewAddPoolResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -14553,6 +15254,9 @@ type StrictServerInterface interface {
 	// PreviewAddMember Preview adding a member to a cluster
 	// (POST /clusters/{cluster}/members)
 	PreviewAddMember(ctx context.Context, request PreviewAddMemberRequestObject) (PreviewAddMemberResponseObject, error)
+	// GetMemberDisks List a member's disks, as a new pool can take them
+	// (GET /clusters/{cluster}/members/{machine}/disks)
+	GetMemberDisks(ctx context.Context, request GetMemberDisksRequestObject) (GetMemberDisksResponseObject, error)
 	// PreviewMaintainMember Preview putting a member into maintenance
 	// (POST /clusters/{cluster}/members/{machine}/maintenance)
 	PreviewMaintainMember(ctx context.Context, request PreviewMaintainMemberRequestObject) (PreviewMaintainMemberResponseObject, error)
@@ -14562,6 +15266,18 @@ type StrictServerInterface interface {
 	// PreviewReturnMember Preview returning a member from maintenance
 	// (POST /clusters/{cluster}/members/{machine}/return)
 	PreviewReturnMember(ctx context.Context, request PreviewReturnMemberRequestObject) (PreviewReturnMemberResponseObject, error)
+	// PreviewCreatePool Preview creating a ZFS pool on a member's disks
+	// (POST /clusters/{cluster}/pools)
+	PreviewCreatePool(ctx context.Context, request PreviewCreatePoolRequestObject) (PreviewCreatePoolResponseObject, error)
+	// PreviewDestroyPool Preview destroying a member's pool
+	// (POST /clusters/{cluster}/pools/{machine}/{pool}/destroy)
+	PreviewDestroyPool(ctx context.Context, request PreviewDestroyPoolRequestObject) (PreviewDestroyPoolResponseObject, error)
+	// PreviewReplaceDisk Preview replacing one of a pool's disks
+	// (POST /clusters/{cluster}/pools/{machine}/{pool}/replace)
+	PreviewReplaceDisk(ctx context.Context, request PreviewReplaceDiskRequestObject) (PreviewReplaceDiskResponseObject, error)
+	// PreviewAddPool Preview adding a member's pool to the cluster as storage
+	// (POST /clusters/{cluster}/pools/{machine}/{pool}/storage)
+	PreviewAddPool(ctx context.Context, request PreviewAddPoolRequestObject) (PreviewAddPoolResponseObject, error)
 	// GetClusterRoom The room each member has for a new guest, and the member Lanvoy suggests
 	// (GET /clusters/{cluster}/room)
 	GetClusterRoom(ctx context.Context, request GetClusterRoomRequestObject) (GetClusterRoomResponseObject, error)
@@ -15433,6 +16149,33 @@ func (sh *strictHandler) PreviewAddMember(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// GetMemberDisks operation middleware
+func (sh *strictHandler) GetMemberDisks(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID) {
+	var request GetMemberDisksRequestObject
+
+	request.Cluster = cluster
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMemberDisks(ctx, request.(GetMemberDisksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMemberDisks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMemberDisksResponseObject); ok {
+		if err := validResponse.VisitGetMemberDisksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // PreviewMaintainMember operation middleware
 func (sh *strictHandler) PreviewMaintainMember(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID) {
 	var request PreviewMaintainMemberRequestObject
@@ -15521,6 +16264,130 @@ func (sh *strictHandler) PreviewReturnMember(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewReturnMemberResponseObject); ok {
 		if err := validResponse.VisitPreviewReturnMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewCreatePool operation middleware
+func (sh *strictHandler) PreviewCreatePool(w http.ResponseWriter, r *http.Request, cluster ClusterID) {
+	var request PreviewCreatePoolRequestObject
+
+	request.Cluster = cluster
+
+	var body PreviewCreatePoolJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewCreatePool(ctx, request.(PreviewCreatePoolRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewCreatePool")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewCreatePoolResponseObject); ok {
+		if err := validResponse.VisitPreviewCreatePoolResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewDestroyPool operation middleware
+func (sh *strictHandler) PreviewDestroyPool(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID, pool PoolName) {
+	var request PreviewDestroyPoolRequestObject
+
+	request.Cluster = cluster
+	request.Machine = machine
+	request.Pool = pool
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewDestroyPool(ctx, request.(PreviewDestroyPoolRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewDestroyPool")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewDestroyPoolResponseObject); ok {
+		if err := validResponse.VisitPreviewDestroyPoolResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewReplaceDisk operation middleware
+func (sh *strictHandler) PreviewReplaceDisk(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID, pool PoolName) {
+	var request PreviewReplaceDiskRequestObject
+
+	request.Cluster = cluster
+	request.Machine = machine
+	request.Pool = pool
+
+	var body PreviewReplaceDiskJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewReplaceDisk(ctx, request.(PreviewReplaceDiskRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewReplaceDisk")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewReplaceDiskResponseObject); ok {
+		if err := validResponse.VisitPreviewReplaceDiskResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewAddPool operation middleware
+func (sh *strictHandler) PreviewAddPool(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID, pool PoolName) {
+	var request PreviewAddPoolRequestObject
+
+	request.Cluster = cluster
+	request.Machine = machine
+	request.Pool = pool
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewAddPool(ctx, request.(PreviewAddPoolRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewAddPool")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewAddPoolResponseObject); ok {
+		if err := validResponse.VisitPreviewAddPoolResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

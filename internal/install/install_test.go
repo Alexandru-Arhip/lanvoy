@@ -303,6 +303,98 @@ func TestFromAStickEachInstallerRestartsAtItsEnd(t *testing.T) {
 	}
 }
 
+func TestProxmoxMirrorsItsSystemOntoASecondDisk(t *testing.T) {
+	a := answer(t, "proxmox-ve-9")
+	a.Mirror = Disk{Name: "nvme1n1", SerialNumber: "PN0002", SizeBytes: 960197124096}
+	toml := string(files(t, a)["/answer.toml"])
+	for _, want := range []string{`filesystem = "zfs"`, `zfs.raid = "raid1"`, `disk-list = ["nvme0n1", "nvme1n1"]`} {
+		if !strings.Contains(toml, want) {
+			t.Errorf("the answer lacks %q:\n%s", want, toml)
+		}
+	}
+	if strings.Contains(toml, "filter.ID_SERIAL_SHORT") {
+		t.Errorf("a mirror's answer filters one serial number:\n%s", toml)
+	}
+	for id, mirror := range map[string]Disk{"debian-13": {Name: "sdb"}, "proxmox-ve-9": {Name: "nvme0n1"}} {
+		a := answer(t, id)
+		a.Mirror = mirror
+		if err := a.check(); err == nil {
+			t.Errorf("%s with the mirror %s was taken", id, mirror.Name)
+		}
+	}
+}
+
+// installerGRUB is the GRUB setting Proxmox's installer writes from the
+// console it was started with.
+const installerGRUB = `GRUB_TERMINAL_INPUT="console serial"
+GRUB_TERMINAL_OUTPUT="gfxterm serial"
+GRUB_SERIAL_COMMAND="serial --unit=0 --speed=115200"
+GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX console=tty0 console=ttyS0,115200"`
+
+func TestTheConsoleProxmoxsInstallerCopiesBecomesLanvoys(t *testing.T) {
+	t.Parallel()
+	script, err := answer(t, "proxmox-ve-9").finishScript()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, end := strings.Index(script, "# The console on serial"), strings.Index(script, "\nif [ \"$repository\"")
+	if start < 0 || end < start {
+		t.Fatal("the finish script has no console section before its repository")
+	}
+	section := script[start:end]
+	const own = "root=ZFS=rpool/ROOT/pve-1 boot=zfs"
+	for name, c := range map[string]struct{ grub, cmdline string }{
+		"copied by the installer": {installerGRUB, own + " " + console + "\n"},
+		"not copied":              {"", own + "\n"},
+	} {
+		root := t.TempDir()
+		bin := filepath.Join(root, "bin")
+		for _, dir := range []string{bin, filepath.Join(root, "etc", "kernel"), filepath.Join(root, "etc", "default", "grub.d")} {
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, tool := range []string{"proxmox-boot-tool", "update-grub", "systemctl"} {
+			if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n"), 0o755); err != nil { //nolint:gosec // A test's stub runs.
+				t.Fatal(err)
+			}
+		}
+		etc := func(path string) string { return filepath.Join(root, "etc", path) }
+		write := func(path, text string) {
+			t.Helper()
+			if err := os.WriteFile(etc(path), []byte(text), 0o644); err != nil { //nolint:gosec // A test's file.
+				t.Fatal(err)
+			}
+		}
+		read := func(path string) string {
+			data, _ := os.ReadFile(etc(path))
+			return string(data)
+		}
+		write("kernel/proxmox-boot-uuids", "1234-ABCD\n")
+		write("kernel/cmdline", c.cmdline)
+		if c.grub != "" {
+			write("default/grub.d/installer.cfg", c.grub)
+		}
+		cmd := exec.CommandContext(t.Context(), "sh", "-eu", "-c", strings.ReplaceAll(section, "/etc/", root+"/etc/"))
+		cmd.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", name, err, out)
+		}
+		if got := read("kernel/cmdline"); got != own+" "+console+"\n" {
+			t.Errorf("%s: the command line: %q", name, got)
+		}
+		if got := read("kernel/lanvoy-console"); got != console+"\n" {
+			t.Errorf("%s: the note: %q", name, got)
+		}
+		if grub := read("default/grub.d/installer.cfg"); strings.Contains(grub, "console=") || c.grub != "" && !strings.Contains(grub, "GRUB_SERIAL_COMMAND") {
+			t.Errorf("%s: the installer's GRUB setting: %q", name, grub)
+		}
+		if !strings.Contains(read("default/grub.d/90-lanvoy-console.cfg"), console) {
+			t.Errorf("%s: Lanvoy's GRUB setting is missing", name)
+		}
+	}
+}
+
 func TestProxmoxInstallsFromItsAnswerFile(t *testing.T) {
 	for id, product := range map[string]string{"proxmox-ve-9": "pve", "proxmox-backup-server-4": "pbs"} {
 		a := answer(t, id)
@@ -312,7 +404,7 @@ func TestProxmoxInstallsFromItsAnswerFile(t *testing.T) {
 		for _, want := range []string{
 			`fqdn = "web-1.lab.example"`, `mailto = "root@web-1.lab.example"`, `cidr = "192.168.150.16/24"`,
 			`dns = "192.168.150.1"`, `gateway = "192.168.150.1"`, `filter.ID_NET_NAME_MAC = "*5254004c4106"`,
-			`filesystem = "ext4"`, `filter.ID_SERIAL_SHORT = "PN0001"`, `source = "from-iso"`, `timezone = "UTC"`,
+			`filesystem = "zfs"`, `zfs.raid = "raid0"`, `filter.ID_SERIAL_SHORT = "PN0001"`, `source = "from-iso"`, `timezone = "UTC"`,
 			`reboot-mode = "power-off"`, `ordering = "before-network"`,
 		} {
 			if !strings.Contains(toml, want) {

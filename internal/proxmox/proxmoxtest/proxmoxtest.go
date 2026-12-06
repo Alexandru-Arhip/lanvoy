@@ -72,6 +72,9 @@ type State struct {
 	// Slow delays the answers to the paths it holds, below /api2/json, by
 	// the time it gives, as a member whose storage hangs answers.
 	Slow map[string]time.Duration
+	// Rebuilds says how the rebuild of each pool named goes once a disk of
+	// it is replaced; one that ends well after two reads otherwise.
+	Rebuilds []Rebuild
 }
 
 // Member is one member of the pretend cluster.
@@ -94,8 +97,14 @@ type Member struct {
 	// Inactive lists the storage, by name, it cannot use, as an NFS share
 	// whose server does not answer.
 	Inactive []string
+	// Unreported lists the storage, by name, whose state its status daemon
+	// has not sent yet, which the cluster's resources list as unknown, with
+	// no space, as Proxmox VE lists a storage just added.
+	Unreported []string
 	// TimeZone is its time zone; empty for UTC.
 	TimeZone string
+	// Disks are its disks, as Proxmox VE lists them.
+	Disks []proxmox.NodeDisk
 }
 
 // Guest is one guest of the pretend cluster.
@@ -139,6 +148,8 @@ type Cluster struct {
 	tasks    map[string]task
 	sent     []Sent
 	listed   []Guest // The guests as of the last Settle.
+	// rebuilding are the pools rebuilding now.
+	rebuilding []Rebuild
 	// fetch fetches what a member downloads; started is told of each start
 	// of a guest. Neither may call the cluster.
 	fetch   func(node, url string) ([]byte, error)
@@ -325,7 +336,7 @@ func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 		c.serveWrite(w, r, path)
 		return
 	}
-	if c.serveRead(w, r, path) || c.serveStorage(w, path) {
+	if c.serveRead(w, r, path) || c.serveStorage(w, path) || c.servePoolRead(w, path) {
 		return
 	}
 	switch path {
@@ -442,11 +453,17 @@ func (c *Cluster) resources() []map[string]any {
 		})
 	}
 	for _, st := range s.Storage {
-		out = append(out, map[string]any{
+		entry := map[string]any{
 			"type": "storage", "id": "storage/" + st.Node + "/" + st.Name, "storage": st.Name, "node": st.Node,
 			"plugintype": st.Type, "shared": flag(st.Shared), "maxdisk": st.Size, "disk": st.Used, "status": "available",
 			"content": strings.Join(st.Content, ","),
-		})
+		}
+		if m := c.member(st.Node); m != nil && slices.Contains(m.Unreported, st.Name) {
+			delete(entry, "maxdisk")
+			delete(entry, "disk")
+			entry["status"] = "unknown"
+		}
+		out = append(out, entry)
 	}
 	return out
 }

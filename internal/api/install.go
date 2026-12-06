@@ -34,7 +34,7 @@ func (s *Server) PreviewInstall(ctx context.Context, req PreviewInstallRequestOb
 	if b.Repository != nil {
 		repository = string(*b.Repository)
 	}
-	params, err := s.Machines.InstallParametersFor(ctx, req.Machine, session(ctx).PersonID, b.Release, b.Disk, b.Name, b.Subnet, repository)
+	params, err := s.Machines.InstallParametersFor(ctx, req.Machine, session(ctx).PersonID, b.Release, b.Disk, value(b.Mirror), b.Name, b.Subnet, repository)
 	if err != nil {
 		return nil, previewError(err)
 	}

@@ -143,24 +143,46 @@ systemctl restart chrony
 sync`
 
 // consoleOnScript sends the console to serial from the next start, through
-// a GRUB setting of Lanvoy's own, and starts a login prompt there now, as
+// a GRUB setting of Lanvoy's own, and, on a machine that boots through
+// proxmox-boot-tool, whose systemd-boot reads /etc/kernel/cmdline instead,
+// there too, noting what it added; then starts a login prompt there now, as
 // root. It holds no single quote.
 const consoleOnScript = `set -eu
 file=/etc/default/grub.d/90-lanvoy-console.cfg
 install -d -m 755 /etc/default/grub.d
 printf "# Lanvoy sends the console to serial.\nGRUB_CMDLINE_LINUX=\"\$GRUB_CMDLINE_LINUX console=tty0 console=ttyS0,115200\"\n" > "$file.new"
 mv "$file.new" "$file"
-update-grub 2>&1
+if command -v update-grub >/dev/null; then
+	update-grub 2>&1
+fi
+if [ -s /etc/kernel/proxmox-boot-uuids ]; then
+	if [ -f /etc/kernel/cmdline ] && ! grep -q "console=ttyS0" /etc/kernel/cmdline; then
+		printf "%s console=tty0 console=ttyS0,115200\n" "$(cat /etc/kernel/cmdline)" > /etc/kernel/cmdline.new
+		mv /etc/kernel/cmdline.new /etc/kernel/cmdline
+		printf "console=tty0 console=ttyS0,115200\n" > /etc/kernel/lanvoy-console
+	fi
+	proxmox-boot-tool refresh 2>&1
+fi
 systemctl enable --now serial-getty@ttyS0.service 2>&1
 sync`
 
 // consoleOffScript removes what Lanvoy added to send the console to serial,
-// as root; the machine's own settings stay. It holds no single quote.
+// as root: its GRUB setting, and what it noted adding to
+// /etc/kernel/cmdline; the machine's own settings stay. It holds no single
+// quote.
 const consoleOffScript = `set -eu
 file=/etc/default/grub.d/90-lanvoy-console.cfg
-[ -f "$file" ] || exit 0
+noted=/etc/kernel/lanvoy-console
+[ -f "$file" ] || [ -f "$noted" ] || exit 0
 rm -f "$file"
-update-grub 2>&1
+if command -v update-grub >/dev/null; then
+	update-grub 2>&1
+fi
+if [ -f "$noted" ]; then
+	sed -i "s| $(cat "$noted")||" /etc/kernel/cmdline
+	rm -f "$noted"
+	proxmox-boot-tool refresh 2>&1
+fi
 systemctl disable serial-getty@ttyS0.service 2>&1 || true
 sync`
 
@@ -540,11 +562,8 @@ func (a *setConsole) Steps(ctx context.Context) ([]changes.Step, error) {
 		if err != nil {
 			return nil, err
 		}
-		switch {
-		case facts.Settings == nil:
+		if facts.Settings == nil {
 			return nil, fmt.Errorf("the settings of %s cannot be read", m.HostName)
-		case facts.Settings.Console.Boot != "grub":
-			return nil, fmt.Errorf("%s boots through %s; Lanvoy sets the console through GRUB alone", m.HostName, facts.Settings.Console.Boot)
 		}
 		steps = append(steps, &consoleStep{s: a.s, m: m, on: a.p.On})
 	}

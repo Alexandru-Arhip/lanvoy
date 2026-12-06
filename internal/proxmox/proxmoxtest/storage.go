@@ -113,6 +113,7 @@ func (c *Cluster) serveStorage(w http.ResponseWriter, path string) bool {
 			refuse(w, http.StatusInternalServerError, "cannot open '"+match[2]+"': no such pool")
 			return true
 		}
+		c.advanceRebuild(&m.Pools[i])
 		p := m.Pools[i]
 		out := map[string]any{"name": p.Name, "state": p.Health, "errors": p.Errors, "leaf": 0, "children": devices(p.Devices)}
 		for key, value := range map[string]string{"status": p.Status, "action": p.Action, "scan": p.Scan} {

@@ -253,6 +253,12 @@ func (c *Cluster) serveWrite(w http.ResponseWriter, r *http.Request, path string
 	}
 	c.sent = append(c.sent, Sent{Method: r.Method, Path: path, Form: form})
 	switch {
+	case storagePath.MatchString(path) && r.Method == http.MethodPut && form.Has("nodes"):
+		if !c.setStorageNodes(storagePath.FindStringSubmatch(path)[1], list(form.Get("nodes"))) {
+			refuse(w, http.StatusInternalServerError, "storage '"+storagePath.FindStringSubmatch(path)[1]+"' does not exist")
+			return
+		}
+		answer(w, nil)
 	case storagePath.MatchString(path) && r.Method == http.MethodPut:
 		name := storagePath.FindStringSubmatch(path)[1]
 		if c.state.StorageContent == nil {
@@ -301,6 +307,7 @@ func (c *Cluster) serveWrite(w http.ResponseWriter, r *http.Request, path string
 		default:
 			refuse(w, http.StatusNotImplemented, "Method '"+r.Method+" "+path+"' not implemented")
 		}
+	case c.servePoolWrite(w, r.Method, path, form):
 	default:
 		refuse(w, http.StatusNotImplemented, "Method '"+r.Method+" "+path+"' not implemented")
 	}

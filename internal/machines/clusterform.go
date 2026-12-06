@@ -36,7 +36,8 @@ const memberRelease = "proxmox-ve-9"
 var clusterNamePattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,15}$`)
 
 // MemberSpec is one member to install: the machine, what Lanvoy called it
-// when the change was made, its disk, its host name and its address on the
+// when the change was made, its disk, and the second one its system is
+// mirrored onto, if any, its host name and its address on the
 // main subnet, and, on a cluster's own subnet, the card its bridge goes
 // over, when that subnet has no VLAN, and its address there, with its
 // prefix length.
@@ -44,6 +45,7 @@ type MemberSpec struct {
 	Machine        int64      `json:"machine"`
 	Label          string     `json:"label,omitempty"`
 	Disk           string     `json:"disk"`
+	Mirror         string     `json:"mirror,omitempty"`
 	Name           string     `json:"name"`
 	Address        netip.Addr `json:"address"`
 	ClusterCard    string     `json:"clusterCard,omitempty"`
@@ -86,6 +88,7 @@ type RemoveMemberParameters struct {
 type MemberChoice struct {
 	Machine int64
 	Disk    string
+	Mirror  string // Empty for none.
 	Name    string
 	Card    string
 }
@@ -116,7 +119,7 @@ func (s *Service) offerMembers(ctx context.Context, subnet, clusterSubnet int64,
 		if err != nil {
 			return nil, err
 		}
-		specs[i] = MemberSpec{Machine: c.Machine, Label: m.HostName, Disk: c.Disk, Name: c.Name, Address: address}
+		specs[i] = MemberSpec{Machine: c.Machine, Label: m.HostName, Disk: c.Disk, Mirror: c.Mirror, Name: c.Name, Address: address}
 		if clusterSubnet == 0 {
 			continue
 		}
@@ -181,6 +184,8 @@ func checkMember(m MemberSpec, clusterSubnet int64) error {
 	switch {
 	case m.Machine == 0 || m.Disk == "" || !m.Address.IsValid():
 		return errors.New("a member needs its machine, a disk and its address")
+	case m.Mirror == m.Disk:
+		return fmt.Errorf("the disk %s is chosen twice", m.Disk)
 	case !hostNamePattern.MatchString(m.Name):
 		return fmt.Errorf("%q is no host name: small letters, digits and hyphens, at most 63", m.Name)
 	case clusterSubnet != 0 && m.ClusterAddress == "":
@@ -261,7 +266,7 @@ func (a *formCluster) Steps(ctx context.Context) ([]changes.Step, error) {
 // subnet, if any.
 func (s *Service) memberSteps(ctx context.Context, subnet, clusterSubnet int64, repository string, person int64, m MemberSpec) ([]changes.Step, error) {
 	install := &memberInstallStep{s: s, spec: m, inst: &installation{s: s, p: InstallParameters{
-		Machine: m.Machine, Release: memberRelease, Disk: m.Disk, Name: m.Name, Subnet: subnet, Address: m.Address,
+		Machine: m.Machine, Release: memberRelease, Disk: m.Disk, Mirror: m.Mirror, Name: m.Name, Subnet: subnet, Address: m.Address,
 		Repository: repository, RequestedBy: person,
 	}}}
 	// What the installation needs is checked now, unless the member runs
@@ -316,8 +321,17 @@ type memberInstallStep struct {
 }
 
 func (st *memberInstallStep) Name() string {
-	return fmt.Sprintf("Install Proxmox VE 9 on %s's disk %s, as %s at %s, as installing a machine does, unless it runs Proxmox VE so already",
-		st.machineName(), st.spec.Disk, st.spec.Name, st.spec.Address)
+	return fmt.Sprintf("Install Proxmox VE 9 on %s's %s, as %s at %s, as installing a machine does, unless it runs Proxmox VE so already",
+		st.machineName(), st.spec.onDisks(), st.spec.Name, st.spec.Address)
+}
+
+// onDisks names where a member's system goes: on ZFS, mirrored when a
+// second disk is chosen.
+func (m MemberSpec) onDisks() string {
+	if m.Mirror != "" {
+		return fmt.Sprintf("disks %s and %s, as a ZFS mirror", m.Disk, m.Mirror)
+	}
+	return fmt.Sprintf("disk %s, on ZFS", m.Disk)
 }
 
 // machineName is what Lanvoy called the machine when the change was made,
@@ -334,8 +348,17 @@ func (st *memberInstallStep) machineName() string {
 func (st *memberInstallStep) Effects() changes.Effects {
 	return changes.Effects{
 		Stops:    []string{"whatever runs on " + st.machineName()},
-		Destroys: []string{fmt.Sprintf("everything on %s's disk %s, unless it is empty", st.machineName(), st.spec.Disk)},
+		Destroys: st.spec.destroys(st.machineName()),
 	}
+}
+
+// destroys is what installing a member destroys: what each disk holds.
+func (m MemberSpec) destroys(machine string) []string {
+	out := []string{fmt.Sprintf("everything on %s's disk %s, unless it is empty", machine, m.Disk)}
+	if m.Mirror != "" {
+		out = append(out, fmt.Sprintf("everything on %s's disk %s, unless it is empty", machine, m.Mirror))
+	}
+	return out
 }
 
 // Done reports whether the member runs Proxmox VE as planned: built, under

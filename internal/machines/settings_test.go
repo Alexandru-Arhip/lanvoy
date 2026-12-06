@@ -1,6 +1,9 @@
 package machines
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -164,9 +167,17 @@ func TestTheConsoleGoesToSerialAndLanvoysPartComesOff(t *testing.T) {
 	if settings := f.lab1.now(); !settings.Console.On() {
 		t.Error("taking Lanvoy's part off turned off the machine's own console")
 	}
-	f.lab1.setTo(func(p *pretendMachine) { p.settings.Console.Boot = "proxmox-boot-tool" })
-	if _, err := f.engine.Preview(t.Context(), f.grace, ConsoleKind, ConsoleParameters{Machines: []int64{lab1.ID}, On: true}); err == nil || !strings.Contains(err.Error(), "GRUB alone") {
-		t.Errorf("a machine booting through proxmox-boot-tool: %v", err)
+
+	// A machine booting through proxmox-boot-tool, as Proxmox on ZFS does
+	// with systemd-boot, takes it too.
+	f.lab1.setTo(func(p *pretendMachine) {
+		p.imageConsole, p.settings.Console = false, Console{Boot: "proxmox-boot-tool"}
+	})
+	if report := f.run(t, ConsoleKind, ConsoleParameters{Machines: []int64{lab1.ID}, On: true}); report.State != changes.Succeeded {
+		t.Fatalf("console on through proxmox-boot-tool: %s %+v", report.State, report.Steps)
+	}
+	if got := f.lab1.now().Console; !got.On() || !got.Lanvoy {
+		t.Errorf("through proxmox-boot-tool the console is %+v", got)
 	}
 }
 
@@ -184,5 +195,73 @@ func TestSettingsChangedByHandAreOutsideChanges(t *testing.T) {
 		if !slices.Contains(got, want) {
 			t.Errorf("the outside changes are %q, want %q among them", got, want)
 		}
+	}
+}
+
+func TestTheConsoleScriptsChangeOnlyLanvoysPartOfTheKernelsCommandLine(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	for _, dir := range []string{bin, filepath.Join(root, "etc", "kernel")} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := filepath.Join(root, "calls")
+	for _, tool := range []string{"proxmox-boot-tool", "update-grub", "systemctl"} {
+		stub := "#!/bin/sh\necho \"" + tool + " $*\" >>" + calls + "\n"
+		if err := os.WriteFile(filepath.Join(bin, tool), []byte(stub), 0o755); err != nil { //nolint:gosec // A test's stub runs.
+			t.Fatal(err)
+		}
+	}
+	file := func(name string) string { return filepath.Join(root, "etc", name) }
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(file(name), []byte(text), 0o644); err != nil { //nolint:gosec // A test's file.
+			t.Fatal(err)
+		}
+	}
+	read := func(name string) string {
+		data, _ := os.ReadFile(file(name))
+		return string(data)
+	}
+	run := func(script string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", strings.ReplaceAll(script, "/etc/", root+"/etc/"))
+		cmd.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	write("kernel/proxmox-boot-uuids", "1234-ABCD\n")
+	const own = "root=ZFS=rpool/ROOT/pve-1 boot=zfs\n"
+	write("kernel/cmdline", own)
+
+	run(consoleOnScript)
+	run(consoleOnScript)
+	if got := read("kernel/cmdline"); got != "root=ZFS=rpool/ROOT/pve-1 boot=zfs console=tty0 console=ttyS0,115200\n" {
+		t.Errorf("the command line on: %q", got)
+	}
+	if read("kernel/lanvoy-console") == "" || !strings.Contains(read("default/grub.d/90-lanvoy-console.cfg"), "console=ttyS0,115200") {
+		t.Error("what Lanvoy added is not noted, or GRUB's setting is missing")
+	}
+	run(consoleOffScript)
+	if got := read("kernel/cmdline"); got != own {
+		t.Errorf("the command line off: %q", got)
+	}
+	if read("kernel/lanvoy-console") != "" || read("default/grub.d/90-lanvoy-console.cfg") != "" {
+		t.Error("Lanvoy's part stays")
+	}
+	if got, _ := os.ReadFile(calls); strings.Count(string(got), "proxmox-boot-tool refresh") != 3 {
+		t.Errorf("the boot partitions were refreshed as %q", got)
+	}
+
+	// A console the machine's own command line sends to serial stays.
+	const serial = "root=ZFS=rpool/ROOT/pve-1 boot=zfs console=ttyS0,57600\n"
+	write("kernel/cmdline", serial)
+	run(consoleOnScript)
+	run(consoleOffScript)
+	if got := read("kernel/cmdline"); got != serial {
+		t.Errorf("the machine's own console: %q", got)
 	}
 }
