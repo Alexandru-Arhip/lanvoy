@@ -39,7 +39,7 @@ type Cluster struct {
 // member, whether it holds a majority, the Proxmox VE version its members
 // run, its members and its storage: each storage as each member lists it,
 // the storage configuration, what each member's storage held when last read,
-// and the health of its own Ceph, nil when it uses none.
+// the health of its own Ceph, nil when it uses none, and its backup jobs.
 type ClusterStatus struct {
 	Standalone    bool                        `json:"standalone"`
 	Majority      bool                        `json:"majority"`
@@ -49,6 +49,8 @@ type ClusterStatus struct {
 	Definitions   []proxmox.StorageDefinition `json:"definitions"`
 	MemberStorage []MemberStorage             `json:"memberStorage"`
 	Ceph          *CephRead                   `json:"ceph,omitempty"`
+	// BackupJobs are its backup jobs, Lanvoy's and those made outside it.
+	BackupJobs []proxmox.BackupJob `json:"backupJobs,omitempty"`
 }
 
 // MemberStatus is one member as its cluster reports it: its name and

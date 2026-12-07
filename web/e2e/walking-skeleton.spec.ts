@@ -999,8 +999,9 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // that template, and signs in to it. lab-pve's storage, a folder, takes no
   // container snapshots, so a snapshot is refused with why; lab-pve's
   // maintenance is previewed; a copy of the container, shut down, is
-  // previewed; then the container is deleted. make lab-cluster runs every
-  // action on storage that takes snapshots, and maintenance on three members.
+  // previewed; the container stays, stopped, for the backups below. make
+  // lab-cluster runs every action on storage that takes snapshots, and
+  // maintenance on three members.
   await page.getByRole("link", { name: "Catalog", exact: true }).click();
   const debianTemplate = page.getByTestId("image-debian-13-template");
   if (!(await debianTemplate.textContent())?.includes("checked")) {
@@ -1092,12 +1093,6 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
       /Copy the container web-ct whole as web-ct2 on lab-pve, while it is stopped: its disk onto local/,
     ),
   ).toBeVisible({ timeout: 30_000 });
-  await webCT();
-  await page
-    .getByRole("button", { name: "Preview deleting web-ct with its disks" })
-    .click();
-  await approveOwn(page);
-  await startAndSucceed(page, 180_000);
 
   // A ZFS pool on lab-pve's two empty disks: Lanvoy suggests a mirror, with
   // its reason, creates it and adds it to the cluster; the page shows it
@@ -1230,6 +1225,79 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(
     page.getByRole("button", { name: "Open the printable copy of the key" }),
   ).toHaveCount(0);
+
+  // web-ct, in no job, gets a job of its own, which backs it up at once,
+  // encrypted; its page lists the backup, and restoring it over itself
+  // needs approval. Deleting web-ct takes it out of the job, which goes, and
+  // its backup stays. make lab-cluster runs a job on its schedule, verifies
+  // its backups and restores a guest as new.
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  await expect(page.getByTestId("unprotected-guests")).toContainText("web-ct");
+  const job = page.getByTestId("set-up-job");
+  await job.getByLabel("Name").fill("walk");
+  await job
+    .getByRole("combobox", { name: "Guests", exact: true })
+    .selectOption("guests");
+  await job.getByLabel("web-ct").check();
+  await job.getByRole("button", { name: "Preview setting up" }).click();
+  await expect(
+    page.getByText(
+      /Set up the backup job walk on lab-pve: back up web-ct to the storage lab-pve, on lab-pve, every day at 01:00 \(/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  await expect(page.getByTestId("backup-job-walk")).toContainText(
+    "every day at 01:00",
+  );
+  await page
+    .getByRole("button", { name: "Preview backing up walk now" })
+    .click();
+  await expect(
+    page.getByText(/Back up web-ct on lab-pve now, as the job walk does/),
+  ).toBeVisible({ timeout: 30_000 });
+  await startAndSucceed(page, 300_000);
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  await expect(page.getByTestId("backup-runs")).toContainText(
+    "walklab-pveLanvoy, at onceweb-ct backed up",
+    { timeout: 60_000 },
+  );
+  await webCT();
+  const backups = page.locator('[data-testid^="guest-backups-"]');
+  await expect(backups.getByRole("row").nth(1)).toContainText(
+    "lab-pve, on lab-pvewalk",
+    { timeout: 60_000 },
+  );
+  await expect(backups.getByRole("row").nth(1)).toContainText("yes");
+  await backups
+    .getByRole("button", {
+      name: /^Preview restoring web-ct over itself from /,
+    })
+    .click();
+  await expect(
+    page.getByText(
+      /Restore the container web-ct over itself from its backup of .* on lab-pve, its disks onto local/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await approveOwn(page);
+  await startAndSucceed(page, 300_000);
+  await webCT();
+  await page
+    .getByRole("button", { name: "Preview deleting web-ct with its disks" })
+    .click();
+  await approveOwn(page);
+  await startAndSucceed(page, 180_000);
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "lab-pve", exact: true }).click();
+  await expect(page.getByTestId("backup-job-walk")).toHaveCount(0);
+  await expect(page.getByTestId("backed-up-web-ct")).toContainText(
+    "web-ct, deleted",
+    { timeout: 60_000 },
+  );
 
   // The history, filtered by person: Grace's changes, approvals and runs.
   await page.getByRole("link", { name: "History" }).click();

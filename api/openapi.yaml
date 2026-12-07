@@ -616,6 +616,197 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/backups:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+    get:
+      operationId: getClusterBackups
+      summary: Get a cluster's backups
+      description: |
+        What each attached backup server keeps of each guest, the cluster's
+        backup jobs with the guests each covers, their latest runs with each
+        guest's result, the guests in no job of Lanvoy's, the jobs made
+        outside Lanvoy, which it shows and does not change, and the guests
+        with backups, those deleted since included.
+      responses:
+        "200":
+          description: The cluster's backups.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClusterBackups"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /clusters/{cluster}/backups/jobs:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+    post:
+      operationId: previewSetUpBackupJob
+      summary: Preview setting up a backup job
+      description: |
+        The cluster runs the job on each member for its own guests, on the
+        days and at the time given, in its members' time zone, to the
+        attached backup server's storage, encrypted, while the guests run.
+        Each backup's notes name the job; the cluster prunes nothing, since
+        the backup server keeps the retention.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupJobRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/backups/jobs/{job}:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/BackupJobID"
+    post:
+      operationId: previewChangeBackupJob
+      summary: Preview changing a backup job
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupJobRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/backups/jobs/{job}/delete:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/BackupJobID"
+    post:
+      operationId: previewDeleteBackupJob
+      summary: Preview deleting a backup job
+      description: Its backups stay on the backup server until the retention prunes them.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/backups/jobs/{job}/run:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/BackupJobID"
+    post:
+      operationId: previewBackUpNow
+      summary: Preview backing up a job's guests at once
+      description: |
+        Backs up each guest the job covers on an online member, with the
+        job's settings; the change fails naming each guest whose backup
+        failed.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/backups/retention:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+    post:
+      operationId: previewSetRetention
+      summary: Preview changing what a backup server keeps of each of the cluster's guests
+      description: |
+        The backup server's prune job keeps, of each guest, the last backup
+        of so many days, weeks and months; backups past it go at its next
+        run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetentionRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /clusters/{cluster}/backups/guests/{machine}:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      operationId: getGuestBackups
+      summary: List a guest's backups, the newest first
+      description: The guest may have been deleted since.
+      responses:
+        "200":
+          description: The guest's backups.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GuestBackup"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /clusters/{cluster}/backups/guests/{machine}/restore:
+    parameters:
+      - $ref: "#/components/parameters/ClusterID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewRestoreGuest
+      summary: Preview restoring a guest from one of its backups
+      description: |
+        Over the guest itself, which shuts it down, destroys everything it
+        took since the backup and needs approval; a restore that fails
+        leaves it stopped, and a retry restores it again. Or as a new guest,
+        for guests Lanvoy built, deleted ones included: it takes a name, an
+        address from the plan and a host key of its own, as a copy does.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /clusters/{cluster}/update:
     parameters:
       - $ref: "#/components/parameters/ClusterID"
@@ -3061,6 +3252,13 @@ components:
       required: true
       schema:
         type: string
+    BackupJobID:
+      name: job
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
     SnapshotName:
       name: snapshot
       in: path
@@ -6212,6 +6410,349 @@ components:
           format: int64
         pool:
           description: The ZFS pool the datastore lives on; the one the server runs from when absent.
+          type: string
+        keepDaily:
+          description: How many daily backups of each guest the datastore keeps; with the weekly and monthly, 7, 4 and 6 when none is given.
+          type: integer
+          minimum: 0
+        keepWeekly:
+          type: integer
+          minimum: 0
+        keepMonthly:
+          type: integer
+          minimum: 0
+    ClusterBackups:
+      type: object
+      required: [retention, jobs, runs, unprotected, outsideJobs, guests]
+      properties:
+        retention:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupRetention"
+        jobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupJob"
+        runs:
+          description: The latest runs, the newest first.
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupRun"
+        unprotected:
+          description: The guests no job of Lanvoy's covers, templates left out.
+          type: array
+          items:
+            $ref: "#/components/schemas/UnprotectedGuest"
+        outsideJobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/OutsideBackupJob"
+        guests:
+          description: The guests with backups, those deleted since included.
+          type: array
+          items:
+            $ref: "#/components/schemas/BackedUpGuest"
+    BackupRetention:
+      type: object
+      description: What an attached backup server keeps of each of the cluster's guests.
+      required: [server, serverName, storage, datastore, keepDaily, keepWeekly, keepMonthly]
+      properties:
+        server:
+          type: integer
+          format: int64
+        serverName:
+          type: string
+        storage:
+          type: string
+        datastore:
+          type: string
+        keepDaily:
+          type: integer
+        keepWeekly:
+          type: integer
+        keepMonthly:
+          type: integer
+    BackupJob:
+      type: object
+      required: [id, name, server, serverName, storage, days, at, timeZone, schedule, covers, guests, coverText, covered]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        server:
+          type: integer
+          format: int64
+        serverName:
+          type: string
+        storage:
+          type: string
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/Weekday"
+        at:
+          description: The time of day it runs, in its members' time zone.
+          type: string
+        timeZone:
+          type: string
+        schedule:
+          description: When it runs, as people say it.
+          type: string
+        covers:
+          type: string
+          enum: [all, member, guests]
+        member:
+          type: string
+        guests:
+          description: The guests it covers when it covers the guests chosen, by their IDs in the cluster.
+          type: array
+          items:
+            type: integer
+        coverText:
+          type: string
+        covered:
+          description: The guests it covers now, by name.
+          type: array
+          items:
+            type: string
+        nextRun:
+          type: string
+          format: date-time
+        writtenAt:
+          description: When Lanvoy last wrote it to the cluster; absent until it has.
+          type: string
+          format: date-time
+        missedAt:
+          description: A run no member started, or that came while Lanvoy could not reach the backup server; absent once a run backed up every guest.
+          type: string
+          format: date-time
+        missedWhy:
+          type: string
+    Weekday:
+      type: string
+      enum: [mon, tue, wed, thu, fri, sat, sun]
+    BackupRun:
+      type: object
+      required: [id, job, jobName, member, byLanvoy, startedAt, status, guests]
+      properties:
+        id:
+          type: integer
+          format: int64
+        job:
+          type: integer
+          format: int64
+        jobName:
+          type: string
+        member:
+          type: string
+        byLanvoy:
+          description: Started by Lanvoy at once, rather than by the member's scheduler.
+          type: boolean
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          description: Absent while it runs.
+          type: string
+          format: date-time
+        status:
+          description: Its exit status, as Proxmox VE gives it; empty while it runs.
+          type: string
+        error:
+          description: The error it ended with outside any guest.
+          type: string
+        guests:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupRunGuest"
+    BackupRunGuest:
+      type: object
+      required: [guestId, name, ok]
+      properties:
+        guestId:
+          type: integer
+        machine:
+          type: integer
+          format: int64
+        name:
+          type: string
+        ok:
+          type: boolean
+        reason:
+          type: string
+    UnprotectedGuest:
+      type: object
+      required: [machine, name, outsideJobs]
+      properties:
+        machine:
+          type: integer
+          format: int64
+        name:
+          type: string
+        outsideJobs:
+          description: The jobs made outside Lanvoy that cover it.
+          type: array
+          items:
+            type: string
+    OutsideBackupJob:
+      type: object
+      description: A backup job made outside Lanvoy, which Lanvoy shows and does not change.
+      required: [id, schedule, storage, covers, enabled]
+      properties:
+        id:
+          type: string
+        schedule:
+          type: string
+        storage:
+          type: string
+        covers:
+          type: string
+        enabled:
+          type: boolean
+    BackedUpGuest:
+      type: object
+      required: [machine, name, kind, exists, built, count, latest, failedVerification]
+      properties:
+        machine:
+          type: integer
+          format: int64
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [qemu, lxc]
+        exists:
+          description: False for a guest deleted since.
+          type: boolean
+        built:
+          description: Whether Lanvoy built it, so it can be restored as new.
+          type: boolean
+        count:
+          type: integer
+        latest:
+          type: string
+          format: date-time
+        failedVerification:
+          type: integer
+    GuestBackup:
+      type: object
+      required: [server, serverName, storage, kind, guestId, guestName, takenAt, size, encrypted, verified, notes, built]
+      properties:
+        server:
+          type: integer
+          format: int64
+        serverName:
+          type: string
+        storage:
+          type: string
+        kind:
+          type: string
+          enum: [qemu, lxc]
+        guestId:
+          type: integer
+        guestName:
+          type: string
+        built:
+          type: boolean
+        takenAt:
+          type: string
+          format: date-time
+        job:
+          type: integer
+          format: int64
+        jobName:
+          type: string
+        notes:
+          type: string
+        size:
+          type: integer
+          format: int64
+        encrypted:
+          type: boolean
+        keyFingerprint:
+          type: string
+        verified:
+          description: ok or failed once the backup server verified it; empty before.
+          type: string
+        verifiedAt:
+          type: string
+          format: date-time
+    BackupJobRequest:
+      type: object
+      additionalProperties: false
+      required: [name, covers]
+      properties:
+        name:
+          type: string
+        server:
+          description: The backup server's machine; the one attached to the cluster when absent.
+          type: integer
+          format: int64
+        days:
+          description: Every day when absent.
+          type: array
+          items:
+            $ref: "#/components/schemas/Weekday"
+        at:
+          description: The time of day, 01:00 when absent.
+          type: string
+        covers:
+          type: string
+          enum: [all, member, guests]
+        member:
+          type: string
+        guests:
+          description: The guests' machines, when it covers the guests chosen.
+          type: array
+          items:
+            type: integer
+            format: int64
+    RetentionRequest:
+      type: object
+      additionalProperties: false
+      required: [server, keepDaily, keepWeekly, keepMonthly]
+      properties:
+        server:
+          type: integer
+          format: int64
+        keepDaily:
+          type: integer
+          minimum: 0
+        keepWeekly:
+          type: integer
+          minimum: 0
+        keepMonthly:
+          type: integer
+          minimum: 0
+    RestoreRequest:
+      type: object
+      additionalProperties: false
+      required: [server, takenAt]
+      properties:
+        server:
+          description: The backup server holding the backup.
+          type: integer
+          format: int64
+        takenAt:
+          type: string
+          format: date-time
+        asNew:
+          description: Restore as a new guest rather than over the guest itself.
+          type: boolean
+        name:
+          description: The new guest's name.
+          type: string
+        subnet:
+          description: The plan subnet of the new guest's address.
+          type: integer
+          format: int64
+        member:
+          description: The new guest's member; the original's when absent.
+          type: string
+        storage:
+          description: The storage of the new guest's disks; the original's when absent.
           type: string
     BackupKey:
       type: object

@@ -541,6 +541,200 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/clusters/{cluster}/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a cluster's backups
+         * @description What each attached backup server keeps of each guest, the cluster's
+         *     backup jobs with the guests each covers, their latest runs with each
+         *     guest's result, the guests in no job of Lanvoy's, the jobs made
+         *     outside Lanvoy, which it shows and does not change, and the guests
+         *     with backups, those deleted since included.
+         */
+        get: operations["getClusterBackups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/backups/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview setting up a backup job
+         * @description The cluster runs the job on each member for its own guests, on the
+         *     days and at the time given, in its members' time zone, to the
+         *     attached backup server's storage, encrypted, while the guests run.
+         *     Each backup's notes name the job; the cluster prunes nothing, since
+         *     the backup server keeps the retention.
+         */
+        post: operations["previewSetUpBackupJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/backups/jobs/{job}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                job: components["parameters"]["BackupJobID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview changing a backup job */
+        post: operations["previewChangeBackupJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/backups/jobs/{job}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                job: components["parameters"]["BackupJobID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview deleting a backup job
+         * @description Its backups stay on the backup server until the retention prunes them.
+         */
+        post: operations["previewDeleteBackupJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/backups/jobs/{job}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                job: components["parameters"]["BackupJobID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview backing up a job's guests at once
+         * @description Backs up each guest the job covers on an online member, with the
+         *     job's settings; the change fails naming each guest whose backup
+         *     failed.
+         */
+        post: operations["previewBackUpNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/backups/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview changing what a backup server keeps of each of the cluster's guests
+         * @description The backup server's prune job keeps, of each guest, the last backup
+         *     of so many days, weeks and months; backups past it go at its next
+         *     run.
+         */
+        post: operations["previewSetRetention"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/backups/guests/{machine}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a guest's backups, the newest first
+         * @description The guest may have been deleted since.
+         */
+        get: operations["getGuestBackups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/clusters/{cluster}/backups/guests/{machine}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview restoring a guest from one of its backups
+         * @description Over the guest itself, which shuts it down, destroys everything it
+         *     took since the backup and needs approval; a restore that fails
+         *     leaves it stopped, and a retry restores it again. Or as a new guest,
+         *     for guests Lanvoy built, deleted ones included: it takes a name, an
+         *     address from the plan and a host key of its own, as a copy does.
+         */
+        post: operations["previewRestoreGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/clusters/{cluster}/update": {
         parameters: {
             query?: never;
@@ -4428,6 +4622,201 @@ export interface components {
             cluster: number;
             /** @description The ZFS pool the datastore lives on; the one the server runs from when absent. */
             pool?: string;
+            /** @description How many daily backups of each guest the datastore keeps; with the weekly and monthly, 7, 4 and 6 when none is given. */
+            keepDaily?: number;
+            keepWeekly?: number;
+            keepMonthly?: number;
+        };
+        ClusterBackups: {
+            retention: components["schemas"]["BackupRetention"][];
+            jobs: components["schemas"]["BackupJob"][];
+            /** @description The latest runs, the newest first. */
+            runs: components["schemas"]["BackupRun"][];
+            /** @description The guests no job of Lanvoy's covers, templates left out. */
+            unprotected: components["schemas"]["UnprotectedGuest"][];
+            outsideJobs: components["schemas"]["OutsideBackupJob"][];
+            /** @description The guests with backups, those deleted since included. */
+            guests: components["schemas"]["BackedUpGuest"][];
+        };
+        /** @description What an attached backup server keeps of each of the cluster's guests. */
+        BackupRetention: {
+            /** Format: int64 */
+            server: number;
+            serverName: string;
+            storage: string;
+            datastore: string;
+            keepDaily: number;
+            keepWeekly: number;
+            keepMonthly: number;
+        };
+        BackupJob: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** Format: int64 */
+            server: number;
+            serverName: string;
+            storage: string;
+            days: components["schemas"]["Weekday"][];
+            /** @description The time of day it runs, in its members' time zone. */
+            at: string;
+            timeZone: string;
+            /** @description When it runs, as people say it. */
+            schedule: string;
+            /** @enum {string} */
+            covers: "all" | "member" | "guests";
+            member?: string;
+            /** @description The guests it covers when it covers the guests chosen, by their IDs in the cluster. */
+            guests: number[];
+            coverText: string;
+            /** @description The guests it covers now, by name. */
+            covered: string[];
+            /** Format: date-time */
+            nextRun?: string;
+            /**
+             * Format: date-time
+             * @description When Lanvoy last wrote it to the cluster; absent until it has.
+             */
+            writtenAt?: string;
+            /**
+             * Format: date-time
+             * @description A run no member started, or that came while Lanvoy could not reach the backup server; absent once a run backed up every guest.
+             */
+            missedAt?: string;
+            missedWhy?: string;
+        };
+        /** @enum {string} */
+        Weekday: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+        BackupRun: {
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            job: number;
+            jobName: string;
+            member: string;
+            /** @description Started by Lanvoy at once, rather than by the member's scheduler. */
+            byLanvoy: boolean;
+            /** Format: date-time */
+            startedAt: string;
+            /**
+             * Format: date-time
+             * @description Absent while it runs.
+             */
+            endedAt?: string;
+            /** @description Its exit status, as Proxmox VE gives it; empty while it runs. */
+            status: string;
+            /** @description The error it ended with outside any guest. */
+            error?: string;
+            guests: components["schemas"]["BackupRunGuest"][];
+        };
+        BackupRunGuest: {
+            guestId: number;
+            /** Format: int64 */
+            machine?: number;
+            name: string;
+            ok: boolean;
+            reason?: string;
+        };
+        UnprotectedGuest: {
+            /** Format: int64 */
+            machine: number;
+            name: string;
+            /** @description The jobs made outside Lanvoy that cover it. */
+            outsideJobs: string[];
+        };
+        /** @description A backup job made outside Lanvoy, which Lanvoy shows and does not change. */
+        OutsideBackupJob: {
+            id: string;
+            schedule: string;
+            storage: string;
+            covers: string;
+            enabled: boolean;
+        };
+        BackedUpGuest: {
+            /** Format: int64 */
+            machine: number;
+            name: string;
+            /** @enum {string} */
+            kind: "qemu" | "lxc";
+            /** @description False for a guest deleted since. */
+            exists: boolean;
+            /** @description Whether Lanvoy built it, so it can be restored as new. */
+            built: boolean;
+            count: number;
+            /** Format: date-time */
+            latest: string;
+            failedVerification: number;
+        };
+        GuestBackup: {
+            /** Format: int64 */
+            server: number;
+            serverName: string;
+            storage: string;
+            /** @enum {string} */
+            kind: "qemu" | "lxc";
+            guestId: number;
+            guestName: string;
+            built: boolean;
+            /** Format: date-time */
+            takenAt: string;
+            /** Format: int64 */
+            job?: number;
+            jobName?: string;
+            notes: string;
+            /** Format: int64 */
+            size: number;
+            encrypted: boolean;
+            keyFingerprint?: string;
+            /** @description ok or failed once the backup server verified it; empty before. */
+            verified: string;
+            /** Format: date-time */
+            verifiedAt?: string;
+        };
+        BackupJobRequest: {
+            name: string;
+            /**
+             * Format: int64
+             * @description The backup server's machine; the one attached to the cluster when absent.
+             */
+            server?: number;
+            /** @description Every day when absent. */
+            days?: components["schemas"]["Weekday"][];
+            /** @description The time of day, 01:00 when absent. */
+            at?: string;
+            /** @enum {string} */
+            covers: "all" | "member" | "guests";
+            member?: string;
+            /** @description The guests' machines, when it covers the guests chosen. */
+            guests?: number[];
+        };
+        RetentionRequest: {
+            /** Format: int64 */
+            server: number;
+            keepDaily: number;
+            keepWeekly: number;
+            keepMonthly: number;
+        };
+        RestoreRequest: {
+            /**
+             * Format: int64
+             * @description The backup server holding the backup.
+             */
+            server: number;
+            /** Format: date-time */
+            takenAt: string;
+            /** @description Restore as a new guest rather than over the guest itself. */
+            asNew?: boolean;
+            /** @description The new guest's name. */
+            name?: string;
+            /**
+             * Format: int64
+             * @description The plan subnet of the new guest's address.
+             */
+            subnet?: number;
+            /** @description The new guest's member; the original's when absent. */
+            member?: string;
+            /** @description The storage of the new guest's disks; the original's when absent. */
+            storage?: string;
         };
         /** @description The printable copy of the key that encrypts a cluster's backups, shown once. */
         BackupKey: {
@@ -4532,6 +4921,7 @@ export interface components {
         LocalUsername: string;
         MachineID: number;
         PoolName: string;
+        BackupJobID: number;
         /** @description The snapshot's name. */
         SnapshotName: string;
         ClusterID: number;
@@ -5088,6 +5478,181 @@ export interface operations {
         requestBody?: never;
         responses: {
             201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getClusterBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster's backups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterBackups"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewSetUpBackupJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupJobRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewChangeBackupJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                job: components["parameters"]["BackupJobID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupJobRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewDeleteBackupJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                job: components["parameters"]["BackupJobID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewBackUpNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                job: components["parameters"]["BackupJobID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewSetRetention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getGuestBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The guest's backups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestBackup"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewRestoreGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster: components["parameters"]["ClusterID"];
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];

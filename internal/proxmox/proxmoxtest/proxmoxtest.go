@@ -82,6 +82,34 @@ type State struct {
 	// BackupSpace is the size each member reports of a backup server's
 	// storage once it is added.
 	BackupSpace int64
+	// BackupJobs are the cluster's backup jobs.
+	BackupJobs []proxmox.BackupJob
+	// BackupTo sends a member's backup of a guest to the backup server it
+	// names, as the server at that address would take it; nil when none
+	// answers. It may not call the cluster.
+	BackupTo func(BackupWrite) error
+	// FailBackups has the backups of the guests it holds, by ID, fail with
+	// the reason it gives.
+	FailBackups map[int]string
+}
+
+// BackupWrite is one guest's backup a member sends a backup server: where,
+// signed in how, trusting which certificate, to which datastore; the guest,
+// by kind, vm or ct, and ID; its notes, the fingerprint of the key that
+// encrypts it, its size and when it was taken.
+type BackupWrite struct {
+	Server         string
+	Port           int
+	Username       string
+	Password       string
+	Fingerprint    string
+	Datastore      string
+	Kind           string
+	ID             string
+	Notes          string
+	KeyFingerprint string
+	Size           int64
+	At             time.Time
 }
 
 // Member is one member of the pretend cluster.
@@ -166,6 +194,12 @@ type Cluster struct {
 	started func(Guest)
 	// snapshotted and rolledBack are told of each snapshot and rollback.
 	snapshotted, rolledBack func(g Guest, name string)
+	// logins are how each backup server's storage signs in, by its name;
+	// backups, each backup taken, by its volume, with the guest as it was.
+	logins  map[string]backupLogin
+	backups map[string]Guest
+	// clock tells the time tasks start and end at; nil for the time now.
+	clock func() time.Time
 }
 
 // New starts a pretend cluster in state. It stops when the test ends.
@@ -346,7 +380,7 @@ func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 		c.serveWrite(w, r, path)
 		return
 	}
-	if c.serveRead(w, r, path) || c.serveStorage(w, path) || c.servePoolRead(w, path) || c.serveBackupScan(w, r, path) {
+	if c.serveRead(w, r, path) || c.serveStorage(w, path) || c.servePoolRead(w, path) || c.serveBackupScan(w, r, path) || c.serveBackupRead(w, path) {
 		return
 	}
 	switch path {

@@ -185,7 +185,7 @@ func TestLabTheMembersFormACluster(t *testing.T) {
 		return
 	}
 	t.Run("members", func(t *testing.T) { labChangeMembers(t, svc, engine, grace, members, c) })
-	t.Run("backups", func(t *testing.T) { labBackups(t, svc, engine, grace, c) })
+	t.Run("backups", func(t *testing.T) { labBackups(t, svc, engine, grace, plan, c) })
 }
 
 // labFormCluster forms the cluster lab of the three members, and checks

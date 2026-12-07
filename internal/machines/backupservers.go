@@ -471,6 +471,11 @@ func (s *Service) observeBackupServer(ctx context.Context, id int64) error {
 					"Lanvoy does not reach it until an engineer connects it again.", before.Name, cert.Shown))
 		}
 		s.flagBackupAttachments(ctx, "a.server_id = $1", id)
+		// Its jobs whose time comes now are flagged as not run.
+		for _, a := range before.Attachments {
+			s.flagBackups(ctx, a.Cluster)
+			s.notifyCluster(a.Cluster)
+		}
 		return nil
 	}
 	if _, err := s.db.Exec(ctx, "UPDATE live.backup_servers SET status = $2, read_at = $3, missed_reads = 0, read_error = '' WHERE machine_id = $1",
@@ -482,6 +487,9 @@ func (s *Service) observeBackupServer(ctx context.Context, id int64) error {
 		s.flagDatastores(ctx, before, status.Datastores)
 	}
 	s.flagBackupAttachments(ctx, "a.server_id = $1", id)
+	readCtx, cancel = context.WithTimeout(ctx, s.readTimeout)
+	defer cancel()
+	s.readServerBackups(readCtx, client, id)
 	return nil
 }
 

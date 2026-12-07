@@ -135,6 +135,9 @@ function AttachForm({ b }: { b: BackupServerData }) {
   );
   const [cluster, setCluster] = useState<number | undefined>();
   const [pool, setPool] = useState("");
+  const [daily, setDaily] = useState(7);
+  const [weekly, setWeekly] = useState(4);
+  const [monthly, setMonthly] = useState(6);
   const attached = new Set(
     b.attachments.filter((a) => a.attached).map((a) => a.cluster),
   );
@@ -150,7 +153,13 @@ function AttachForm({ b }: { b: BackupServerData }) {
     }
     attach.mutate({
       ...path,
-      body: { cluster: chosen, ...(pool ? { pool } : {}) },
+      body: {
+        cluster: chosen,
+        ...(pool ? { pool } : {}),
+        keepDaily: daily,
+        keepWeekly: weekly,
+        keepMonthly: monthly,
+      },
     });
   };
   return (
@@ -201,6 +210,28 @@ function AttachForm({ b }: { b: BackupServerData }) {
           </select>
         </label>
         {pools.isError && <p role="alert">{message(pools.error)}</p>}
+        <fieldset>
+          <legend>Backups kept of each guest</legend>
+          {(
+            [
+              ["Daily", daily, setDaily],
+              ["Weekly", weekly, setWeekly],
+              ["Monthly", monthly, setMonthly],
+            ] as const
+          ).map(([label, value, set]) => (
+            <label key={label}>
+              {label}{" "}
+              <input
+                type="number"
+                min={0}
+                value={value}
+                onChange={(e) => {
+                  set(Number(e.target.value));
+                }}
+              />
+            </label>
+          ))}
+        </fieldset>
         <button type="submit" disabled={attach.isPending}>
           Preview attaching
         </button>

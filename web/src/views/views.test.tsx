@@ -3691,8 +3691,24 @@ describe("clusters", () => {
       session,
       { method: "GET", path: "/clusters/4", status: 200, body: office },
       { method: "GET", path: "/machines", status: 200, body: [guestMachine] },
+      {
+        method: "GET",
+        path: "/clusters/4/backups",
+        status: 200,
+        body: {
+          retention: [],
+          jobs: [],
+          runs: [],
+          unprotected: [],
+          outsideJobs: [],
+          guests: [],
+        },
+      },
     ]);
     expect((await screen.findByTestId("majority")).textContent).toBe("lost");
+    expect((await screen.findByTestId("cluster-backups")).textContent).toBe(
+      "BackupsNo backup server is attached to office. Attach one from its machine's page.",
+    );
     expect(screen.getByRole("alert").textContent).toContain(
       "office has lost its majority",
     );
@@ -4978,7 +4994,13 @@ describe("a backup server", () => {
             r.method === "POST" &&
             r.path === "/api/v1/machines/13/backup-server/attachments",
         )?.body,
-      ).toEqual({ cluster: 3, pool: "tank" });
+      ).toEqual({
+        cluster: 3,
+        pool: "tank",
+        keepDaily: 7,
+        keepWeekly: 4,
+        keepMonthly: 6,
+      });
     });
   });
 
@@ -5067,5 +5089,448 @@ describe("a backup server", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(
       "the printable copy of this key was opened already; no one sees the key again",
     );
+  });
+});
+
+describe("a cluster's backups", () => {
+  const lab: Schemas["Cluster"] = {
+    id: 5,
+    platformId: "zqkfwcxmnvbydjhgrtsl",
+    name: "lab",
+    connectedAt: "2026-12-01T10:00:00Z",
+    readAt: "2026-12-06T10:05:00Z",
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+    status: {
+      standalone: false,
+      majority: true,
+      version: "9.3.1",
+      members: [
+        {
+          name: "lab-m1",
+          address: "192.168.150.17",
+          online: true,
+          cpus: 2,
+          cpuUsed: 0.1,
+          memory: 4 * 2 ** 30,
+          memoryUsed: 2 ** 30,
+          disk: 20 * 2 ** 30,
+          diskUsed: 5 * 2 ** 30,
+          machine: 17,
+        },
+      ],
+      storage: [],
+      pools: [],
+      volumeGroups: [],
+      thinPools: [],
+      storageReads: [],
+    },
+  };
+  const guest = (id: number, name: string, guestId: number) => ({
+    id,
+    systemUuid: `6f1c2a9e-0000-4000-8000-0000000001${String(guestId).slice(-2)}`,
+    serialNumber: "",
+    osReached: true,
+    address: "10.20.0.5",
+    state: "built",
+    connectedAt: "2026-12-02T10:00:00Z",
+    hostName: name,
+    distribution: "debian",
+    version: "13",
+    kernel: "6.12",
+    timeZone: "Etc/UTC",
+    products: [],
+    approvalForEveryChange: false,
+    localUsers: [],
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+    cluster: {
+      id: 5,
+      name: "lab",
+      host: 17,
+      majority: true,
+      guest: {
+        kind: "qemu",
+        id: guestId,
+        name,
+        node: "lab-m1",
+        state: "running",
+        template: false,
+        cpus: 1,
+        memory: 512 * 2 ** 20,
+        disks: [],
+        cards: [],
+        snapshots: [],
+        interfaces: [],
+        readAt: "2026-12-06T10:05:00Z",
+      },
+    },
+  });
+  const backups: Schemas["ClusterBackups"] = {
+    retention: [
+      {
+        server: 13,
+        serverName: "lab-metal",
+        storage: "metal-pbs",
+        datastore: "lab",
+        keepDaily: 7,
+        keepWeekly: 4,
+        keepMonthly: 6,
+      },
+    ],
+    jobs: [
+      {
+        id: 3,
+        name: "nightly",
+        server: 13,
+        serverName: "lab-metal",
+        storage: "metal-pbs",
+        days: ["mon", "tue", "wed", "thu", "fri"],
+        at: "01:00",
+        timeZone: "Etc/UTC",
+        schedule: "on Monday to Friday at 01:00 (Etc/UTC)",
+        covers: "all",
+        guests: [],
+        coverText: "every guest of lab",
+        covered: ["lab-vm", "lab-ct"],
+        nextRun: "2026-12-07T01:00:00Z",
+        writtenAt: "2026-12-06T10:00:00Z",
+        missedAt: "2026-12-04T01:00:00Z",
+        missedWhy: "no member started it within an hour",
+      },
+    ],
+    runs: [
+      {
+        id: 8,
+        job: 3,
+        jobName: "nightly",
+        member: "lab-m1",
+        byLanvoy: false,
+        startedAt: "2026-12-05T01:00:00Z",
+        endedAt: "2026-12-05T01:03:00Z",
+        status: "job errors",
+        guests: [
+          { guestId: 100, machine: 21, name: "lab-vm", ok: true },
+          {
+            guestId: 101,
+            machine: 22,
+            name: "lab-ct",
+            ok: false,
+            reason: "guest is locked",
+          },
+        ],
+      },
+    ],
+    unprotected: [
+      { machine: 23, name: "scratch", outsideJobs: ["backup-7f3a"] },
+    ],
+    outsideJobs: [
+      {
+        id: "backup-7f3a",
+        schedule: "sun 03:00",
+        storage: "local",
+        covers: "scratch",
+        enabled: true,
+      },
+    ],
+    guests: [
+      {
+        machine: 21,
+        name: "lab-vm",
+        kind: "qemu",
+        exists: true,
+        built: true,
+        count: 2,
+        latest: "2026-12-05T01:01:00Z",
+        failedVerification: 0,
+      },
+      {
+        machine: 24,
+        name: "old-app",
+        kind: "qemu",
+        exists: false,
+        built: true,
+        count: 1,
+        latest: "2026-11-30T01:01:00Z",
+        failedVerification: 1,
+      },
+    ],
+  };
+  const vmBackups: Schemas["GuestBackup"][] = [
+    {
+      server: 13,
+      serverName: "lab-metal",
+      storage: "metal-pbs",
+      kind: "qemu",
+      guestId: 100,
+      guestName: "lab-vm",
+      built: true,
+      takenAt: "2026-12-05T01:01:00Z",
+      job: 3,
+      jobName: "nightly",
+      notes: "lab-vm, Lanvoy backup job 3",
+      size: 3.2e9,
+      encrypted: true,
+      keyFingerprint: "09:1e:cf:ae",
+      verified: "ok",
+      verifiedAt: "2026-12-05T05:00:00Z",
+    },
+  ];
+  const plan = {
+    vlans: [],
+    subnets: [
+      {
+        id: 7,
+        network: "10.20.0.0/24",
+        purpose: "Guests",
+        dnsServers: [],
+        reserved: [],
+        assignments: [],
+      },
+    ],
+  };
+  const answers = [
+    session,
+    { method: "GET", path: "/clusters/5", status: 200, body: lab },
+    {
+      method: "GET",
+      path: "/machines",
+      status: 200,
+      body: [guest(21, "lab-vm", 100), guest(22, "lab-ct", 101)],
+    },
+    { method: "GET", path: "/clusters/5/backups", status: 200, body: backups },
+    { method: "GET", path: "/plan", status: 200, body: plan },
+    {
+      method: "POST",
+      path: "/clusters/5/backups/jobs",
+      status: 201,
+      body: report,
+    },
+    {
+      method: "POST",
+      path: "/clusters/5/backups/jobs/3/run",
+      status: 201,
+      body: report,
+    },
+    {
+      method: "POST",
+      path: "/clusters/5/backups/jobs/3/delete",
+      status: 201,
+      body: report,
+    },
+    {
+      method: "POST",
+      path: "/clusters/5/backups/retention",
+      status: 201,
+      body: report,
+    },
+    { method: "GET", path: "/changes/7", status: 200, body: report },
+  ];
+
+  test("its retention, jobs, runs, guests in no job, outside jobs and guests with backups show", async () => {
+    renderApp("/clusters/5", answers);
+    const section = await screen.findByTestId("cluster-backups");
+    expect(section.textContent).toContain(
+      "keeps the cluster's backups in the datastore lab, as the storage metal-pbs: 7 daily, 4 weekly, 6 monthly backups of each guest.",
+    );
+    const job = await within(section).findByTestId("backup-job-nightly");
+    expect(job.textContent).toContain(
+      `nightly did not run at ${when("2026-12-04T01:00:00Z")}: no member started it within an hour`,
+    );
+    expect(job.textContent).toContain(
+      "on Monday to Friday at 01:00 (Etc/UTC)every guest of lab: lab-vm, lab-ctmetal-pbs, on lab-metal",
+    );
+    expect(within(section).getByTestId("backup-runs").textContent).toContain(
+      "nightlylab-m1its schedulelab-vm backed up; lab-ct failed: guest is locked",
+    );
+    expect(within(section).getByTestId("unprotected-guests").textContent).toBe(
+      "scratch, backed up only by backup-7f3a, made outside Lanvoy",
+    );
+    expect(within(section).getByTestId("outside-jobs").textContent).toContain(
+      "backup-7f3asun 03:00scratchlocalyes",
+    );
+    expect(
+      within(section).getByTestId("backed-up-old-app").textContent,
+    ).toContain("old-app, deleted1");
+  });
+
+  test("a job is set up, backed up at once and deleted, and the retention changed", async () => {
+    const requests = renderApp("/clusters/5", answers);
+    const form = await screen.findByTestId("set-up-job");
+    fireEvent.change(within(form).getByLabelText("Name"), {
+      target: { value: "web" },
+    });
+    fireEvent.click(within(form).getByLabelText("Saturday"));
+    fireEvent.click(within(form).getByLabelText("Sunday"));
+    fireEvent.change(within(form).getByLabelText(/^Time/), {
+      target: { value: "02:30" },
+    });
+    fireEvent.change(within(form).getByLabelText("Guests"), {
+      target: { value: "guests" },
+    });
+    fireEvent.click(await within(form).findByLabelText("lab-ct"));
+    fireEvent.click(
+      within(form).getByRole("button", { name: "Preview setting up" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (r) =>
+            r.method === "POST" && r.path === "/api/v1/clusters/5/backups/jobs",
+        )?.body,
+      ).toEqual({
+        name: "web",
+        server: 13,
+        days: ["mon", "tue", "wed", "thu", "fri"],
+        at: "02:30",
+        covers: "guests",
+        guests: [22],
+      });
+    });
+    cleanup();
+
+    const again = renderApp("/clusters/5", answers);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Preview backing up nightly now",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        again.some((r) => r.path === "/api/v1/clusters/5/backups/jobs/3/run"),
+      ).toBe(true);
+    });
+    cleanup();
+
+    const third = renderApp("/clusters/5", answers);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Preview deleting nightly" }),
+    );
+    await waitFor(() => {
+      expect(
+        third.some(
+          (r) => r.path === "/api/v1/clusters/5/backups/jobs/3/delete",
+        ),
+      ).toBe(true);
+    });
+    cleanup();
+
+    const fourth = renderApp("/clusters/5", answers);
+    const retention = await screen.findByTestId("retention-lab-metal");
+    fireEvent.change(within(retention).getByLabelText("Daily"), {
+      target: { value: "14" },
+    });
+    fireEvent.click(
+      within(retention).getByRole("button", {
+        name: "Preview changing the retention",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        fourth.find((r) => r.path === "/api/v1/clusters/5/backups/retention")
+          ?.body,
+      ).toEqual({ server: 13, keepDaily: 14, keepWeekly: 4, keepMonthly: 6 });
+    });
+  });
+
+  test("a guest's backups restore over it from its page, or as a new guest", async () => {
+    const requests = renderApp("/machines/21", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/21",
+        status: 200,
+        body: guest(21, "lab-vm", 100),
+      },
+      { method: "GET", path: "/history", status: 200, body: [] },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      {
+        method: "GET",
+        path: "/clusters/5/backups/guests/21",
+        status: 200,
+        body: vmBackups,
+      },
+      {
+        method: "POST",
+        path: "/clusters/5/backups/guests/21/restore",
+        status: 201,
+        body: report,
+      },
+      { method: "GET", path: "/changes/7", status: 200, body: report },
+    ]);
+    const table = await screen.findByTestId("guest-backups-21");
+    expect(within(table).getAllByRole("row")[1]?.textContent).toContain(
+      `${when("2026-12-05T01:01:00Z")}metal-pbs, on lab-metalnightly3.2 GByesok, ${when("2026-12-05T05:00:00Z")}`,
+    );
+    fireEvent.click(
+      within(table).getByRole("button", {
+        name: `Preview restoring lab-vm over itself from ${when("2026-12-05T01:01:00Z")}`,
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (r) => r.path === "/api/v1/clusters/5/backups/guests/21/restore",
+        )?.body,
+      ).toEqual({ server: 13, takenAt: "2026-12-05T01:01:00Z" });
+    });
+    cleanup();
+
+    const again = renderApp("/machines/21", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/21",
+        status: 200,
+        body: guest(21, "lab-vm", 100),
+      },
+      { method: "GET", path: "/history", status: 200, body: [] },
+      { method: "GET", path: "/plan", status: 200, body: plan },
+      {
+        method: "GET",
+        path: "/clusters/5/backups/guests/21",
+        status: 200,
+        body: vmBackups,
+      },
+      {
+        method: "POST",
+        path: "/clusters/5/backups/guests/21/restore",
+        status: 201,
+        body: report,
+      },
+      { method: "GET", path: "/changes/7", status: 200, body: report },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: `Restore lab-vm as a new guest from ${when("2026-12-05T01:01:00Z")}`,
+      }),
+    );
+    const form = await screen.findByTestId("restore-as-new");
+    fireEvent.change(within(form).getByLabelText("New guest's name"), {
+      target: { value: "lab-vm2" },
+    });
+    await waitFor(() => {
+      expect(within(form).getAllByRole("option")).toHaveLength(1);
+    });
+    fireEvent.click(
+      within(form).getByRole("button", {
+        name: "Preview restoring lab-vm as a new guest",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        again.find(
+          (r) => r.path === "/api/v1/clusters/5/backups/guests/21/restore",
+        )?.body,
+      ).toEqual({
+        server: 13,
+        takenAt: "2026-12-05T01:01:00Z",
+        asNew: true,
+        name: "lab-vm2",
+        subnet: 7,
+      });
+    });
   });
 });

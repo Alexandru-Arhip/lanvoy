@@ -99,6 +99,9 @@ type clusterRead struct {
 	ceph        *CephRead
 	guests      []Guest
 	uuids       map[int]string // Each virtual machine's system UUID, by ID.
+	// backupJobs are the cluster's backup jobs, when jobsRead.
+	backupJobs []proxmox.BackupJob
+	jobsRead   bool
 }
 
 // readCluster reads a cluster through its API: its status, then its
@@ -129,6 +132,10 @@ func (s *Service) readCluster(ctx context.Context, client *proxmox.Client, c Clu
 	}
 	if r.definitions, err = client.StorageDefinitions(ctx); err != nil {
 		return clusterRead{}, err
+	}
+	// A cluster whose backup jobs cannot be read keeps those read before.
+	if jobs, err := client.BackupJobs(ctx); err == nil {
+		r.backupJobs, r.jobsRead = jobs, true
 	}
 	storageRead := make(chan struct{})
 	go func() {
@@ -352,6 +359,7 @@ func (s *Service) observeCluster(ctx context.Context, id int64) error {
 	s.flagCluster(ctx, id)
 	// A backup server's machine may have moved onto the cluster.
 	s.flagBackupAttachments(ctx, "a.cluster_id = $1", id)
+	s.observeBackups(ctx, client, id, read)
 	for _, m := range touched {
 		s.notify(m)
 	}
@@ -363,7 +371,10 @@ func (s *Service) observeCluster(ctx context.Context, id int64) error {
 // kept of the one before.
 func clusterStatus(r clusterRead, before *ClusterStatus) ClusterStatus {
 	st := ClusterStatus{Standalone: r.status.Standalone, Majority: r.status.Quorate, Version: r.version, Storage: r.resources.Storage,
-		Definitions: r.definitions}
+		Definitions: r.definitions, BackupJobs: r.backupJobs}
+	if !r.jobsRead && before != nil {
+		st.BackupJobs = before.BackupJobs
+	}
 	st.MemberStorage, st.Ceph = keptStorage(r.storage, r.ceph, before)
 	for _, m := range r.status.Members {
 		ms := MemberStatus{Name: m.Name, Address: m.Address, Online: m.Online}

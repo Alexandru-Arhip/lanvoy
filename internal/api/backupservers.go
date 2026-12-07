@@ -81,7 +81,11 @@ func (s *Server) PreviewAttachBackupServer(ctx context.Context, req PreviewAttac
 	if err := s.foundCluster(ctx, req.Body.Cluster); err != nil {
 		return nil, err
 	}
-	params, err := s.Machines.AttachBackupServerParametersFor(ctx, req.Machine, req.Body.Cluster, value(req.Body.Pool))
+	daily, weekly, monthly := value(req.Body.KeepDaily), value(req.Body.KeepWeekly), value(req.Body.KeepMonthly)
+	if req.Body.KeepDaily == nil && req.Body.KeepWeekly == nil && req.Body.KeepMonthly == nil {
+		daily, weekly, monthly = machines.SuggestedDaily, machines.SuggestedWeekly, machines.SuggestedMonthly
+	}
+	params, err := s.Machines.AttachBackupServerParametersFor(ctx, req.Machine, req.Body.Cluster, value(req.Body.Pool), daily, weekly, monthly)
 	if err != nil {
 		return nil, backupServerError(err)
 	}

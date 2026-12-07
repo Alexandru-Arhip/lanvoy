@@ -1,7 +1,7 @@
 // Package pbstest is a pretend Proxmox Backup Server for tests: its API over
 // HTTPS, with a certificate it signed itself, that keeps API tokens, users,
-// permissions, datastores and verification jobs, as a test gives them or
-// Lanvoy creates them.
+// permissions, datastores, verification and prune jobs, as a test gives them
+// or Lanvoy creates them, and the backups members send it.
 package pbstest
 
 import (
@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -48,10 +49,38 @@ type ACL struct {
 	Role   string
 }
 
+// Snapshot is one backup a datastore of the pretend server holds: of a
+// guest, by kind, vm or ct, and ID, taken at a time, with its notes and
+// size, encrypted with the key of Fingerprint, empty for none, by Owner, the
+// token that made it; Verified is ok or failed once a verification read it,
+// at VerifiedAt.
+type Snapshot struct {
+	Store       string
+	Kind        string
+	ID          string
+	Taken       time.Time
+	Notes       string
+	Size        int64
+	Fingerprint string
+	Owner       string
+	Verified    string
+	VerifiedAt  time.Time
+}
+
+// Key names a backup: its datastore, kind, guest and time.
+func (s Snapshot) Key() string {
+	return s.Store + ":" + s.Kind + "/" + s.ID + "/" + strconv.FormatInt(s.Taken.Unix(), 10)
+}
+
 // State is what the pretend server is now.
 type State struct {
 	Datastores []Datastore
 	VerifyJobs []pbs.VerifyJob
+	PruneJobs  []pbs.PruneJob
+	Snapshots  []Snapshot
+	// VerifyFails lists the backups, by Snapshot.Key, a verification finds
+	// damaged.
+	VerifyFails map[string]bool
 	// Users are the users' IDs; Tokens, each user's tokens' names.
 	Users  []string
 	Tokens map[string][]string
@@ -283,11 +312,147 @@ func (s *Server) Scan(tokenID, secret, fingerprint string) ([]string, error) {
 	return s.visible(tokenID), nil
 }
 
+// Backup takes a backup of a guest, as a Proxmox VE member's backup client
+// sends one: it reaches the server, checks its certificate against
+// fingerprint, signs in with the token, which may back up to store or is
+// refused, and keeps the backup, of kind vm or ct, taken at a time,
+// encrypted with the key of keyFingerprint, empty for none.
+func (s *Server) Backup(tokenID, secret, fingerprint, store, kind, id, notes, keyFingerprint string, size int64, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.state.Down:
+		return fmt.Errorf("connect to %s failed: no route to host", s.Address())
+	case !strings.EqualFold(fingerprint, s.fingerprint):
+		return fmt.Errorf("certificate validation failed - fingerprint '%s' not verified", s.fingerprint)
+	case s.secrets[tokenID] == "" || s.secrets[tokenID] != secret:
+		return errors.New("authentication failed - invalid credentials")
+	case !slices.ContainsFunc(s.state.Datastores, func(d Datastore) bool { return d.Name == store }):
+		return fmt.Errorf("datastore '%s' does not exist", store)
+	case !s.mayToken(tokenID, "/datastore/"+store, pbs.BackupRole):
+		return fmt.Errorf("permission check failed - missing Datastore.Backup on /datastore/%s", store)
+	}
+	s.state.Snapshots = append(s.state.Snapshots, Snapshot{Store: store, Kind: kind, ID: id, Taken: at.Truncate(time.Second), Notes: notes, Size: size,
+		Fingerprint: keyFingerprint, Owner: tokenID})
+	return nil
+}
+
 var (
-	tokenPath = regexp.MustCompile(`^/access/users/([^/]+)/token(?:/([^/]+))?$`)
-	taskPath  = regexp.MustCompile(`^/nodes/localhost/tasks/([^/]+)/status$`)
-	verifyOne = regexp.MustCompile(`^/config/verify/([^/]+)$`)
+	tokenPath     = regexp.MustCompile(`^/access/users/([^/]+)/token(?:/([^/]+))?$`)
+	taskPath      = regexp.MustCompile(`^/nodes/localhost/tasks/([^/]+)/status$`)
+	verifyOne     = regexp.MustCompile(`^/config/verify/([^/]+)$`)
+	verifyRun     = regexp.MustCompile(`^/admin/verify/([^/]+)/run$`)
+	pruneOne      = regexp.MustCompile(`^/config/prune/([^/]+)$`)
+	snapshotsPath = regexp.MustCompile(`^/admin/datastore/([^/]+)/snapshots$`)
 )
+
+// snapshots answers a datastore's backups, as the server lists them.
+func (s *Server) snapshots(store string) []map[string]any {
+	out := []map[string]any{}
+	for _, sn := range s.state.Snapshots {
+		if sn.Store != store {
+			continue
+		}
+		mode := "none"
+		if sn.Fingerprint != "" {
+			mode = "encrypt"
+		}
+		archive := "root.pxar.didx"
+		config := "pct.conf.blob"
+		if sn.Kind == pbs.VirtualMachineBackup {
+			archive, config = "drive-scsi0.img.fidx", "qemu-server.conf.blob"
+		}
+		entry := map[string]any{
+			"backup-type": sn.Kind, "backup-id": sn.ID, "backup-time": sn.Taken.Unix(), "comment": sn.Notes, "size": sn.Size, "owner": sn.Owner,
+			"protected": false,
+			"files": []map[string]any{
+				{"filename": config, "crypt-mode": mode, "size": 260}, {"filename": archive, "crypt-mode": mode, "size": sn.Size},
+				{"filename": "index.json.blob", "crypt-mode": "sign-only", "size": 577}, {"filename": "client.log.blob"},
+			},
+		}
+		if sn.Fingerprint != "" {
+			entry["fingerprint"] = sn.Fingerprint
+		}
+		if sn.Verified != "" {
+			entry["verification"] = map[string]any{"state": sn.Verified,
+				"upid": fmt.Sprintf("UPID:pbs:00000390:00000296:00000002:%08X:verificationjob:%s:root@pam:", sn.VerifiedAt.Unix(), store)}
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// verify runs a verification job: it reads the backups of its datastore not
+// verified yet, or every one when the job rereads verified ones, and marks
+// each ok or failed, as VerifyFails says.
+func (s *Server) verify(w http.ResponseWriter, id string) {
+	i := slices.IndexFunc(s.state.VerifyJobs, func(j pbs.VerifyJob) bool { return j.ID == id })
+	if i < 0 {
+		refuse(w, http.StatusBadRequest, "job '"+id+"' does not exist.")
+		return
+	}
+	j := s.state.VerifyJobs[i]
+	now := time.Now()
+	for k, sn := range s.state.Snapshots {
+		if sn.Store != j.Store || (sn.Verified != "" && j.IgnoreVerified != nil && *j.IgnoreVerified) {
+			continue
+		}
+		s.state.Snapshots[k].Verified, s.state.Snapshots[k].VerifiedAt = "ok", now
+		if s.state.VerifyFails[sn.Key()] {
+			s.state.Snapshots[k].Verified = "failed"
+		}
+	}
+	answer(w, fmt.Sprintf("UPID:pbs:00000390:00000296:00000003:%08X:verificationjob:%s:lanvoy@pam!lanvoy:", now.Unix(), id))
+}
+
+// prune creates or changes a prune job from its form.
+func (s *Server) prune(w http.ResponseWriter, id string, form url.Values, create bool) {
+	i := slices.IndexFunc(s.state.PruneJobs, func(j pbs.PruneJob) bool { return j.ID == id })
+	switch {
+	case create && i >= 0:
+		refuse(w, http.StatusBadRequest, "job '"+id+"' already exists.")
+		return
+	case !create && i < 0:
+		refuse(w, http.StatusBadRequest, "job '"+id+"' does not exist.")
+		return
+	case create && !slices.ContainsFunc(s.state.Datastores, func(d Datastore) bool { return d.Name == form.Get("store") }):
+		refuse(w, http.StatusBadRequest, "datastore '"+form.Get("store")+"' does not exist.")
+		return
+	}
+	var j pbs.PruneJob
+	if create {
+		j = pbs.PruneJob{ID: id, Store: form.Get("store")}
+	} else {
+		j = s.state.PruneJobs[i]
+	}
+	for _, d := range form["delete"] {
+		switch d {
+		case "keep-daily":
+			j.KeepDaily = 0
+		case "keep-weekly":
+			j.KeepWeekly = 0
+		case "keep-monthly":
+			j.KeepMonthly = 0
+		}
+	}
+	if v := form.Get("schedule"); v != "" {
+		j.Schedule = v
+	}
+	if v := form.Get("comment"); v != "" {
+		j.Comment = v
+	}
+	for name, keep := range map[string]*int{"keep-daily": &j.KeepDaily, "keep-weekly": &j.KeepWeekly, "keep-monthly": &j.KeepMonthly} {
+		if v := form.Get(name); v != "" {
+			*keep, _ = strconv.Atoi(v)
+		}
+	}
+	if create {
+		s.state.PruneJobs = append(s.state.PruneJobs, j)
+	} else {
+		s.state.PruneJobs[i] = j
+	}
+	answer(w, nil)
+}
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
@@ -371,6 +536,25 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		answer(w, s.state.VerifyJobs)
 	case path == "/config/verify" && r.Method == http.MethodPost:
 		s.createVerifyJob(w, form)
+	case verifyRun.MatchString(path) && r.Method == http.MethodPost:
+		s.verify(w, verifyRun.FindStringSubmatch(path)[1])
+	case path == "/config/prune" && r.Method == http.MethodGet:
+		out := s.state.PruneJobs
+		if out == nil {
+			out = []pbs.PruneJob{}
+		}
+		answer(w, out)
+	case path == "/config/prune" && r.Method == http.MethodPost:
+		s.prune(w, form.Get("id"), form, true)
+	case pruneOne.MatchString(path) && r.Method == http.MethodPut:
+		s.prune(w, pruneOne.FindStringSubmatch(path)[1], form, false)
+	case snapshotsPath.MatchString(path) && r.Method == http.MethodGet:
+		store := snapshotsPath.FindStringSubmatch(path)[1]
+		if !slices.ContainsFunc(s.state.Datastores, func(d Datastore) bool { return d.Name == store }) {
+			refuse(w, http.StatusBadRequest, "datastore '"+store+"' does not exist.")
+			return
+		}
+		answer(w, s.snapshots(store))
 	case verifyOne.MatchString(path) && r.Method == http.MethodGet:
 		id := verifyOne.FindStringSubmatch(path)[1]
 		i := slices.IndexFunc(s.state.VerifyJobs, func(j pbs.VerifyJob) bool { return j.ID == id })

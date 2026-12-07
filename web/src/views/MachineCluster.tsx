@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 
 import type { Schemas } from "../api/client";
 import { addressesText, binary, guestKind, when } from "../format";
+import { GuestBackups } from "./ClusterBackups";
 import { GuestActions } from "./GuestForms";
 
 /** How a machine belongs to a cluster: as a member, or as a guest with what the cluster reads of it. */
@@ -107,6 +108,8 @@ export function MachineCluster({ m }: { m: Schemas["Machine"] }) {
           The cluster has lost its majority, so it refuses every change.
         </p>
       )}
+      <h3>Backups</h3>
+      <GuestBackups cluster={c.id} machine={m.id} exists={true} />
     </section>
   );
 }

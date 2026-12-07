@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { $api, message } from "../api/client";
 import { addressesText, binary, guestKind, when } from "../format";
 import { clusterRoute } from "../router";
+import { ClusterBackups } from "./ClusterBackups";
 import { AddMember, MemberMaintenance, UpdateCluster } from "./ClusterForms";
 import { ClusterStorage } from "./ClusterStorage";
 import { CreateGuest } from "./GuestForms";
@@ -156,6 +157,7 @@ export function Cluster() {
           </table>
           {remove.isError && <p role="alert">{message(remove.error)}</p>}
           <ClusterStorage cluster={c} status={c.status} />
+          <ClusterBackups cluster={c} />
         </>
       )}
       <h2>Guests</h2>

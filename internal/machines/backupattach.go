@@ -98,7 +98,8 @@ func (s *Service) BackupPools(ctx context.Context, server int64) ([]string, stri
 // previewed: the pool its datastore lives on, the datastore, named after
 // the cluster, the storage the cluster knows it by, named after the server,
 // and how the server runs on the cluster, "guest" or "member", which is
-// flagged; empty when it runs elsewhere. RequestedBy is whose the key's
+// flagged; empty when it runs elsewhere; how many daily, weekly and monthly
+// backups of each guest the datastore keeps. RequestedBy is whose the key's
 // printable copy is.
 type AttachBackupServerParameters struct {
 	Server      int64  `json:"server"`
@@ -109,6 +110,9 @@ type AttachBackupServerParameters struct {
 	Datastore   string `json:"datastore"`
 	Storage     string `json:"storage"`
 	Placement   string `json:"placement,omitempty"`
+	KeepDaily   int    `json:"keepDaily"`
+	KeepWeekly  int    `json:"keepWeekly"`
+	KeepMonthly int    `json:"keepMonthly"`
 	RequestedBy int64  `json:"requestedBy,omitempty"`
 }
 
@@ -139,9 +143,12 @@ func (s *Service) pendingAttachment(ctx context.Context, server, cluster int64) 
 
 // AttachBackupServerParametersFor checks that a backup server can be
 // attached to a cluster, its datastore on pool, empty for the pool it runs
-// from.
-func (s *Service) AttachBackupServerParametersFor(ctx context.Context, server, cluster int64, pool string) (AttachBackupServerParameters, error) {
-	p := AttachBackupServerParameters{Server: server, Cluster: cluster, Pool: pool}
+// from, keeping so many daily, weekly and monthly backups of each guest.
+func (s *Service) AttachBackupServerParametersFor(ctx context.Context, server, cluster int64, pool string, daily, weekly, monthly int) (AttachBackupServerParameters, error) {
+	p := AttachBackupServerParameters{Server: server, Cluster: cluster, Pool: pool, KeepDaily: daily, KeepWeekly: weekly, KeepMonthly: monthly}
+	if err := checkKeeps(daily, weekly, monthly); err != nil {
+		return p, err
+	}
 	b, err := s.BackupServer(ctx, server)
 	if err != nil {
 		return p, err
@@ -222,6 +229,13 @@ func (s *Service) backupNamesFree(ctx context.Context, p AttachBackupServerParam
 	if slices.ContainsFunc(jobs, func(j pbs.VerifyJob) bool { return j.ID == p.Datastore }) {
 		return fmt.Errorf("%s has a verification job %s already, the name the cluster's would take", p.ServerName, p.Datastore)
 	}
+	prunes, err := client.PruneJobs(ctx)
+	if err != nil {
+		return fmt.Errorf("read the prune jobs of %s: %w", p.ServerName, err)
+	}
+	if slices.ContainsFunc(prunes, func(j pbs.PruneJob) bool { return j.ID == p.Datastore }) {
+		return fmt.Errorf("%s has a prune job %s already, the name the cluster's would take", p.ServerName, p.Datastore)
+	}
 	users, err := client.Users(ctx)
 	if err != nil {
 		return fmt.Errorf("read the users of %s: %w", p.ServerName, err)
@@ -239,6 +253,12 @@ func (s *Service) attachBackupServerAction(raw json.RawMessage) (changes.Action,
 	}
 	if p.Server == 0 || p.Cluster == 0 || p.Pool == "" || p.Datastore == "" || p.Storage == "" {
 		return nil, errors.New("attaching a backup server needs the server, the cluster, the pool, the datastore and the storage")
+	}
+	if p.KeepDaily == 0 && p.KeepWeekly == 0 && p.KeepMonthly == 0 {
+		p.KeepDaily, p.KeepWeekly, p.KeepMonthly = SuggestedDaily, SuggestedWeekly, SuggestedMonthly
+	}
+	if err := checkKeeps(p.KeepDaily, p.KeepWeekly, p.KeepMonthly); err != nil {
+		return nil, err
 	}
 	return &attachBackupServer{s: s, p: p}, nil
 }
@@ -277,6 +297,8 @@ func (a *attachBackupServer) Steps(ctx context.Context) ([]changes.Step, error) 
 		&datasetStep{s: a.s, m: m, p: a.p},
 		&datastoreStep{s: a.s, p: a.p},
 		&verifyJobStep{s: a.s, p: a.p},
+		&pruneJobStep{s: a.s, server: a.p.Server, serverName: a.p.ServerName, cluster: a.p.ClusterName, store: a.p.Datastore,
+			daily: a.p.KeepDaily, weekly: a.p.KeepWeekly, monthly: a.p.KeepMonthly},
 		&backupKeyStep{s: a.s, p: a.p},
 		&clusterAccountStep{s: a.s, p: a.p},
 		&reachStep{s: a.s, p: a.p, fingerprint: b.Fingerprint},
@@ -454,9 +476,11 @@ func (st *backupKeyStep) Do(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, st.s.db, func(tx pgx.Tx) error {
 		var id int64
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO live.backup_attachments (server_id, cluster_id, datastore, storage, encryption_key, key_fingerprint, key_created_at, key_for)
-			VALUES ($1, $2, $3, $4, '\x', $5, $6, $7) RETURNING id`,
-			st.p.Server, st.p.Cluster, st.p.Datastore, st.p.Storage, key.Fingerprint, key.Created, keyFor).Scan(&id); err != nil {
+			INSERT INTO live.backup_attachments (server_id, cluster_id, datastore, storage, encryption_key, key_fingerprint, key_created_at, key_for,
+			                                     keep_daily, keep_weekly, keep_monthly)
+			VALUES ($1, $2, $3, $4, '\x', $5, $6, $7, $8, $9, $10) RETURNING id`,
+			st.p.Server, st.p.Cluster, st.p.Datastore, st.p.Storage, key.Fingerprint, key.Created, keyFor,
+			st.p.KeepDaily, st.p.KeepWeekly, st.p.KeepMonthly).Scan(&id); err != nil {
 			return fmt.Errorf("keep the key: %w", err)
 		}
 		_, err := tx.Exec(ctx, "UPDATE live.backup_attachments SET encryption_key = $2 WHERE id = $1", id, st.s.box.Seal(key.JSON, backupKeyPlace(id)))

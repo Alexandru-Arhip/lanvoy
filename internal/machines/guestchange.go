@@ -642,7 +642,11 @@ func (st *destroyGuestStep) Do(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return client.Destroy(ctx, res.Node, res.Kind, res.ID)
+	if err := client.Destroy(ctx, res.Node, res.Kind, res.ID); err != nil {
+		return err
+	}
+	// Proxmox VE took it out of the backup jobs that named it.
+	return st.s.dropGuestFromJobs(ctx, st.cluster, res.ID)
 }
 
 func (st *destroyGuestStep) Check(ctx context.Context) error {
