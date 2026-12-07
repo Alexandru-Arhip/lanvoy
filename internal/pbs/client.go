@@ -401,6 +401,170 @@ func (c *Client) CreateVerifyJob(ctx context.Context, j VerifyJob) error {
 	return c.send(ctx, http.MethodPost, "/config/verify", form, nil)
 }
 
+// RunVerifyJob starts a verification job at once, and waits until it ends.
+func (c *Client) RunVerifyJob(ctx context.Context, id string) error {
+	return c.send(ctx, http.MethodPost, "/admin/verify/"+url.PathEscape(id)+"/run", url.Values{}, nil)
+}
+
+// PruneJob is a job that prunes a datastore's backups on a schedule,
+// keeping, for each guest, the last backup of each of so many days, weeks
+// and months.
+type PruneJob struct {
+	ID          string `json:"id"`
+	Store       string `json:"store"`
+	Schedule    string `json:"schedule"`
+	KeepDaily   int    `json:"keep-daily,omitempty"`
+	KeepWeekly  int    `json:"keep-weekly,omitempty"`
+	KeepMonthly int    `json:"keep-monthly,omitempty"`
+	Comment     string `json:"comment,omitempty"`
+}
+
+// PruneJobs reads the server's prune jobs.
+func (c *Client) PruneJobs(ctx context.Context) ([]PruneJob, error) {
+	var out []PruneJob
+	err := c.get(ctx, "/config/prune", &out)
+	return out, err
+}
+
+// pruneForm is what a prune job is created or changed with; a count of
+// zero is left out, or deleted when changing.
+func pruneForm(j PruneJob, changing bool) url.Values {
+	form := url.Values{"schedule": {j.Schedule}}
+	if j.Comment != "" {
+		form.Set("comment", j.Comment)
+	}
+	var deleted []string
+	for _, keep := range []struct {
+		name string
+		n    int
+	}{{"keep-daily", j.KeepDaily}, {"keep-weekly", j.KeepWeekly}, {"keep-monthly", j.KeepMonthly}} {
+		if keep.n > 0 {
+			form.Set(keep.name, strconv.Itoa(keep.n))
+		} else {
+			deleted = append(deleted, keep.name)
+		}
+	}
+	if changing {
+		for _, d := range deleted {
+			form.Add("delete", d)
+		}
+	}
+	return form
+}
+
+// CreatePruneJob creates a prune job.
+func (c *Client) CreatePruneJob(ctx context.Context, j PruneJob) error {
+	form := pruneForm(j, false)
+	form.Set("id", j.ID)
+	form.Set("store", j.Store)
+	return c.send(ctx, http.MethodPost, "/config/prune", form, nil)
+}
+
+// UpdatePruneJob changes a prune job's schedule and what it keeps.
+func (c *Client) UpdatePruneJob(ctx context.Context, j PruneJob) error {
+	return c.send(ctx, http.MethodPut, "/config/prune/"+url.PathEscape(j.ID), pruneForm(j, true), nil)
+}
+
+// The kinds of backup a datastore holds, as the server names them.
+const (
+	VirtualMachineBackup = "vm"
+	ContainerBackup      = "ct"
+)
+
+// Verification is the result of a backup's last verification: ok or
+// failed, by the task that verified it, at the time that task started.
+type Verification struct {
+	State string
+	UPID  string
+	At    time.Time
+}
+
+// Snapshot is one backup a datastore holds: of a guest, by its kind, vm or
+// ct, and ID, taken at a time, with its notes and size. Encrypted says
+// whether its data is encrypted, with the key of Fingerprint; Verification
+// is nil until it is verified.
+type Snapshot struct {
+	Kind         string
+	ID           string
+	Taken        time.Time
+	Notes        string
+	Size         int64
+	Encrypted    bool
+	Fingerprint  string
+	Owner        string
+	Verification *Verification
+}
+
+// Snapshots reads the backups a datastore holds.
+func (c *Client) Snapshots(ctx context.Context, store string) ([]Snapshot, error) {
+	var entries []struct {
+		Type        string `json:"backup-type"`
+		ID          string `json:"backup-id"`
+		Time        int64  `json:"backup-time"`
+		Comment     string `json:"comment"`
+		Size        int64  `json:"size"`
+		Fingerprint string `json:"fingerprint"`
+		Owner       string `json:"owner"`
+		Files       []struct {
+			Filename  string `json:"filename"`
+			CryptMode string `json:"crypt-mode"`
+		} `json:"files"`
+		Verification *struct {
+			State string `json:"state"`
+			UPID  string `json:"upid"`
+		} `json:"verification"`
+	}
+	if err := c.get(ctx, "/admin/datastore/"+url.PathEscape(store)+"/snapshots", &entries); err != nil {
+		return nil, err
+	}
+	out := make([]Snapshot, 0, len(entries))
+	for _, e := range entries {
+		s := Snapshot{Kind: e.Type, ID: e.ID, Taken: time.Unix(e.Time, 0), Notes: e.Comment, Size: e.Size, Fingerprint: e.Fingerprint, Owner: e.Owner}
+		// Its data is encrypted when every archive is; the index is signed
+		// only, and the client's log not at all.
+		data := 0
+		s.Encrypted = true
+		for _, f := range e.Files {
+			if strings.HasSuffix(f.Filename, ".didx") || strings.HasSuffix(f.Filename, ".fidx") || (strings.HasSuffix(f.Filename, ".blob") &&
+				f.Filename != "index.json.blob" && f.Filename != "client.log.blob") {
+				data++
+				if f.CryptMode != "encrypt" {
+					s.Encrypted = false
+				}
+			}
+		}
+		if data == 0 {
+			s.Encrypted = false
+		}
+		if v := e.Verification; v != nil {
+			s.Verification = &Verification{State: v.State, UPID: v.UPID, At: upidStart(v.UPID)}
+		}
+		out = append(out, s)
+	}
+	slices.SortFunc(out, func(a, b Snapshot) int {
+		if a.Kind != b.Kind || a.ID != b.ID {
+			return strings.Compare(a.Kind+"/"+a.ID, b.Kind+"/"+b.ID)
+		}
+		return a.Taken.Compare(b.Taken)
+	})
+	return out, nil
+}
+
+// upidStart reads when a task started from its UPID, where the server
+// writes it in hexadecimal: UPID:node:pid:pstart:task:start:...; zero when
+// it cannot.
+func upidStart(upid string) time.Time {
+	fields := strings.Split(upid, ":")
+	if len(fields) < 6 {
+		return time.Time{}
+	}
+	n, err := strconv.ParseInt(fields[5], 16, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(n, 0)
+}
+
 // Users reads the IDs of the server's users.
 func (c *Client) Users(ctx context.Context) ([]string, error) {
 	var entries []struct {

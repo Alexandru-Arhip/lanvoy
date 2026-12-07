@@ -189,6 +189,66 @@ func (e AssetState) Valid() bool {
 	}
 }
 
+// Defines values for BackedUpGuestKind.
+const (
+	BackedUpGuestKindLxc  BackedUpGuestKind = "lxc"
+	BackedUpGuestKindQemu BackedUpGuestKind = "qemu"
+)
+
+// Valid indicates whether the value is a known member of the BackedUpGuestKind enum.
+func (e BackedUpGuestKind) Valid() bool {
+	switch e {
+	case BackedUpGuestKindLxc:
+		return true
+	case BackedUpGuestKindQemu:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BackupJobCovers.
+const (
+	BackupJobCoversAll    BackupJobCovers = "all"
+	BackupJobCoversGuests BackupJobCovers = "guests"
+	BackupJobCoversMember BackupJobCovers = "member"
+)
+
+// Valid indicates whether the value is a known member of the BackupJobCovers enum.
+func (e BackupJobCovers) Valid() bool {
+	switch e {
+	case BackupJobCoversAll:
+		return true
+	case BackupJobCoversGuests:
+		return true
+	case BackupJobCoversMember:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BackupJobRequestCovers.
+const (
+	BackupJobRequestCoversAll    BackupJobRequestCovers = "all"
+	BackupJobRequestCoversGuests BackupJobRequestCovers = "guests"
+	BackupJobRequestCoversMember BackupJobRequestCovers = "member"
+)
+
+// Valid indicates whether the value is a known member of the BackupJobRequestCovers enum.
+func (e BackupJobRequestCovers) Valid() bool {
+	switch e {
+	case BackupJobRequestCoversAll:
+		return true
+	case BackupJobRequestCoversGuests:
+		return true
+	case BackupJobRequestCoversMember:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ChosenPackageOrigin.
 const (
 	ChosenPackageOriginOfficial ChosenPackageOrigin = "official"
@@ -453,6 +513,24 @@ func (e GuestKind) Valid() bool {
 	case GuestKindLxc:
 		return true
 	case GuestKindQemu:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GuestBackupKind.
+const (
+	GuestBackupKindLxc  GuestBackupKind = "lxc"
+	GuestBackupKindQemu GuestBackupKind = "qemu"
+)
+
+// Valid indicates whether the value is a known member of the GuestBackupKind enum.
+func (e GuestBackupKind) Valid() bool {
+	switch e {
+	case GuestBackupKindLxc:
+		return true
+	case GuestBackupKindQemu:
 		return true
 	default:
 		return false
@@ -942,6 +1020,39 @@ func (e UpdatesKind) Valid() bool {
 	}
 }
 
+// Defines values for Weekday.
+const (
+	Fri Weekday = "fri"
+	Mon Weekday = "mon"
+	Sat Weekday = "sat"
+	Sun Weekday = "sun"
+	Thu Weekday = "thu"
+	Tue Weekday = "tue"
+	Wed Weekday = "wed"
+)
+
+// Valid indicates whether the value is a known member of the Weekday enum.
+func (e Weekday) Valid() bool {
+	switch e {
+	case Fri:
+		return true
+	case Mon:
+		return true
+	case Sat:
+		return true
+	case Sun:
+		return true
+	case Thu:
+		return true
+	case Tue:
+		return true
+	case Wed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetClusterRoomParamsKind.
 const (
 	GetClusterRoomParamsKindLxc  GetClusterRoomParamsKind = "lxc"
@@ -1215,9 +1326,32 @@ type Assignment struct {
 type AttachBackupServerRequest struct {
 	Cluster int64 `json:"cluster"`
 
+	// KeepDaily How many daily backups of each guest the datastore keeps; with the weekly and monthly, 7, 4 and 6 when none is given.
+	KeepDaily   *int `json:"keepDaily,omitempty"`
+	KeepMonthly *int `json:"keepMonthly,omitempty"`
+	KeepWeekly  *int `json:"keepWeekly,omitempty"`
+
 	// Pool The ZFS pool the datastore lives on; the one the server runs from when absent.
 	Pool *string `json:"pool,omitempty"`
 }
+
+// BackedUpGuest defines model for BackedUpGuest.
+type BackedUpGuest struct {
+	// Built Whether Lanvoy built it, so it can be restored as new.
+	Built bool `json:"built"`
+	Count int  `json:"count"`
+
+	// Exists False for a guest deleted since.
+	Exists             bool              `json:"exists"`
+	FailedVerification int               `json:"failedVerification"`
+	Kind               BackedUpGuestKind `json:"kind"`
+	Latest             time.Time         `json:"latest"`
+	Machine            int64             `json:"machine"`
+	Name               string            `json:"name"`
+}
+
+// BackedUpGuestKind defines model for BackedUpGuest.Kind.
+type BackedUpGuestKind string
 
 // Backup defines model for Backup.
 type Backup struct {
@@ -1264,6 +1398,63 @@ type BackupAttachment struct {
 	Storage string `json:"storage"`
 }
 
+// BackupJob defines model for BackupJob.
+type BackupJob struct {
+	// At The time of day it runs, in its members' time zone.
+	At        string `json:"at"`
+	CoverText string `json:"coverText"`
+
+	// Covered The guests it covers now, by name.
+	Covered []string        `json:"covered"`
+	Covers  BackupJobCovers `json:"covers"`
+	Days    []Weekday       `json:"days"`
+
+	// Guests The guests it covers when it covers the guests chosen, by their IDs in the cluster.
+	Guests []int   `json:"guests"`
+	Id     int64   `json:"id"`
+	Member *string `json:"member,omitempty"`
+
+	// MissedAt A run no member started, or that came while Lanvoy could not reach the backup server; absent once a run backed up every guest.
+	MissedAt  *time.Time `json:"missedAt,omitempty"`
+	MissedWhy *string    `json:"missedWhy,omitempty"`
+	Name      string     `json:"name"`
+	NextRun   *time.Time `json:"nextRun,omitempty"`
+
+	// Schedule When it runs, as people say it.
+	Schedule   string `json:"schedule"`
+	Server     int64  `json:"server"`
+	ServerName string `json:"serverName"`
+	Storage    string `json:"storage"`
+	TimeZone   string `json:"timeZone"`
+
+	// WrittenAt When Lanvoy last wrote it to the cluster; absent until it has.
+	WrittenAt *time.Time `json:"writtenAt,omitempty"`
+}
+
+// BackupJobCovers defines model for BackupJob.Covers.
+type BackupJobCovers string
+
+// BackupJobRequest defines model for BackupJobRequest.
+type BackupJobRequest struct {
+	// At The time of day, 01:00 when absent.
+	At     *string                `json:"at,omitempty"`
+	Covers BackupJobRequestCovers `json:"covers"`
+
+	// Days Every day when absent.
+	Days *[]Weekday `json:"days,omitempty"`
+
+	// Guests The guests' machines, when it covers the guests chosen.
+	Guests *[]int64 `json:"guests,omitempty"`
+	Member *string  `json:"member,omitempty"`
+	Name   string   `json:"name"`
+
+	// Server The backup server's machine; the one attached to the cluster when absent.
+	Server *int64 `json:"server,omitempty"`
+}
+
+// BackupJobRequestCovers defines model for BackupJobRequest.Covers.
+type BackupJobRequestCovers string
+
 // BackupKey The printable copy of the key that encrypts a cluster's backups, shown once.
 type BackupKey struct {
 	Cluster     string    `json:"cluster"`
@@ -1278,6 +1469,47 @@ type BackupKey struct {
 
 	// Text The key file, as Proxmox Backup Server writes one, without a passphrase.
 	Text string `json:"text"`
+}
+
+// BackupRetention What an attached backup server keeps of each of the cluster's guests.
+type BackupRetention struct {
+	Datastore   string `json:"datastore"`
+	KeepDaily   int    `json:"keepDaily"`
+	KeepMonthly int    `json:"keepMonthly"`
+	KeepWeekly  int    `json:"keepWeekly"`
+	Server      int64  `json:"server"`
+	ServerName  string `json:"serverName"`
+	Storage     string `json:"storage"`
+}
+
+// BackupRun defines model for BackupRun.
+type BackupRun struct {
+	// ByLanvoy Started by Lanvoy at once, rather than by the member's scheduler.
+	ByLanvoy bool `json:"byLanvoy"`
+
+	// EndedAt Absent while it runs.
+	EndedAt *time.Time `json:"endedAt,omitempty"`
+
+	// Error The error it ended with outside any guest.
+	Error     *string          `json:"error,omitempty"`
+	Guests    []BackupRunGuest `json:"guests"`
+	Id        int64            `json:"id"`
+	Job       int64            `json:"job"`
+	JobName   string           `json:"jobName"`
+	Member    string           `json:"member"`
+	StartedAt time.Time        `json:"startedAt"`
+
+	// Status Its exit status, as Proxmox VE gives it; empty while it runs.
+	Status string `json:"status"`
+}
+
+// BackupRunGuest defines model for BackupRunGuest.
+type BackupRunGuest struct {
+	GuestId int     `json:"guestId"`
+	Machine *int64  `json:"machine,omitempty"`
+	Name    string  `json:"name"`
+	Ok      bool    `json:"ok"`
+	Reason  *string `json:"reason,omitempty"`
 }
 
 // BackupServer A machine connected as a backup server.
@@ -1439,6 +1671,21 @@ type Cluster struct {
 
 	// Status What the cluster said of itself when last read.
 	Status *ClusterStatus `json:"status,omitempty"`
+}
+
+// ClusterBackups defines model for ClusterBackups.
+type ClusterBackups struct {
+	// Guests The guests with backups, those deleted since included.
+	Guests      []BackedUpGuest    `json:"guests"`
+	Jobs        []BackupJob        `json:"jobs"`
+	OutsideJobs []OutsideBackupJob `json:"outsideJobs"`
+	Retention   []BackupRetention  `json:"retention"`
+
+	// Runs The latest runs, the newest first.
+	Runs []BackupRun `json:"runs"`
+
+	// Unprotected The guests no job of Lanvoy's covers, templates left out.
+	Unprotected []UnprotectedGuest `json:"unprotected"`
 }
 
 // ClusterMember defines model for ClusterMember.
@@ -1828,6 +2075,31 @@ type Guest struct {
 
 // GuestKind A virtual machine, qemu, or a container, lxc, as Proxmox VE names them.
 type GuestKind string
+
+// GuestBackup defines model for GuestBackup.
+type GuestBackup struct {
+	Built          bool            `json:"built"`
+	Encrypted      bool            `json:"encrypted"`
+	GuestId        int             `json:"guestId"`
+	GuestName      string          `json:"guestName"`
+	Job            *int64          `json:"job,omitempty"`
+	JobName        *string         `json:"jobName,omitempty"`
+	KeyFingerprint *string         `json:"keyFingerprint,omitempty"`
+	Kind           GuestBackupKind `json:"kind"`
+	Notes          string          `json:"notes"`
+	Server         int64           `json:"server"`
+	ServerName     string          `json:"serverName"`
+	Size           int64           `json:"size"`
+	Storage        string          `json:"storage"`
+	TakenAt        time.Time       `json:"takenAt"`
+
+	// Verified ok or failed once the backup server verified it; empty before.
+	Verified   string     `json:"verified"`
+	VerifiedAt *time.Time `json:"verifiedAt,omitempty"`
+}
+
+// GuestBackupKind defines model for GuestBackup.Kind.
+type GuestBackupKind string
 
 // GuestCard defines model for GuestCard.
 type GuestCard struct {
@@ -2547,6 +2819,15 @@ type Notice struct {
 // NoticeKind defines model for Notice.Kind.
 type NoticeKind string
 
+// OutsideBackupJob A backup job made outside Lanvoy, which Lanvoy shows and does not change.
+type OutsideBackupJob struct {
+	Covers   string `json:"covers"`
+	Enabled  bool   `json:"enabled"`
+	Id       string `json:"id"`
+	Schedule string `json:"schedule"`
+	Storage  string `json:"storage"`
+}
+
 // Packages The packages installed by choice, once read.
 type Packages struct {
 	Chosen []ChosenPackage `json:"chosen"`
@@ -2778,6 +3059,36 @@ type ResolversRequest struct {
 // RestartRequest defines model for RestartRequest.
 type RestartRequest struct {
 	Machines []int64 `json:"machines"`
+}
+
+// RestoreRequest defines model for RestoreRequest.
+type RestoreRequest struct {
+	// AsNew Restore as a new guest rather than over the guest itself.
+	AsNew *bool `json:"asNew,omitempty"`
+
+	// Member The new guest's member; the original's when absent.
+	Member *string `json:"member,omitempty"`
+
+	// Name The new guest's name.
+	Name *string `json:"name,omitempty"`
+
+	// Server The backup server holding the backup.
+	Server int64 `json:"server"`
+
+	// Storage The storage of the new guest's disks; the original's when absent.
+	Storage *string `json:"storage,omitempty"`
+
+	// Subnet The plan subnet of the new guest's address.
+	Subnet  *int64    `json:"subnet,omitempty"`
+	TakenAt time.Time `json:"takenAt"`
+}
+
+// RetentionRequest defines model for RetentionRequest.
+type RetentionRequest struct {
+	KeepDaily   int   `json:"keepDaily"`
+	KeepMonthly int   `json:"keepMonthly"`
+	KeepWeekly  int   `json:"keepWeekly"`
+	Server      int64 `json:"server"`
 }
 
 // ReturnMemberRequest defines model for ReturnMemberRequest.
@@ -3065,6 +3376,15 @@ type UnknownAddress struct {
 	SeenBy string `json:"seenBy"`
 }
 
+// UnprotectedGuest defines model for UnprotectedGuest.
+type UnprotectedGuest struct {
+	Machine int64  `json:"machine"`
+	Name    string `json:"name"`
+
+	// OutsideJobs The jobs made outside Lanvoy that cover it.
+	OutsideJobs []string `json:"outsideJobs"`
+}
+
 // Update defines model for Update.
 type Update struct {
 	At      time.Time     `json:"at"`
@@ -3145,11 +3465,17 @@ type VolumeGroup struct {
 	Size   int64  `json:"size"`
 }
 
+// Weekday defines model for Weekday.
+type Weekday string
+
 // WipeRequest defines model for WipeRequest.
 type WipeRequest struct {
 	// Subnet The plan's subnet whose next free address the boot image takes; a USB stick waiting on the machine brings its own.
 	Subnet int64 `json:"subnet"`
 }
+
+// BackupJobID defines model for BackupJobID.
+type BackupJobID = int64
 
 // ChangeID defines model for ChangeID.
 type ChangeID = int64
@@ -3260,6 +3586,18 @@ type PreviewConnectClusterJSONRequestBody = ConnectClusterRequest
 
 // PreviewFormClusterJSONRequestBody defines body for PreviewFormCluster for application/json ContentType.
 type PreviewFormClusterJSONRequestBody = FormClusterRequest
+
+// PreviewRestoreGuestJSONRequestBody defines body for PreviewRestoreGuest for application/json ContentType.
+type PreviewRestoreGuestJSONRequestBody = RestoreRequest
+
+// PreviewSetUpBackupJobJSONRequestBody defines body for PreviewSetUpBackupJob for application/json ContentType.
+type PreviewSetUpBackupJobJSONRequestBody = BackupJobRequest
+
+// PreviewChangeBackupJobJSONRequestBody defines body for PreviewChangeBackupJob for application/json ContentType.
+type PreviewChangeBackupJobJSONRequestBody = BackupJobRequest
+
+// PreviewSetRetentionJSONRequestBody defines body for PreviewSetRetention for application/json ContentType.
+type PreviewSetRetentionJSONRequestBody = RetentionRequest
 
 // PreviewCreateGuestJSONRequestBody defines body for PreviewCreateGuest for application/json ContentType.
 type PreviewCreateGuestJSONRequestBody = CreateGuestRequest
@@ -3503,6 +3841,30 @@ type ServerInterface interface {
 	// GetCluster One cluster
 	// (GET /clusters/{cluster})
 	GetCluster(w http.ResponseWriter, r *http.Request, cluster ClusterID)
+	// GetClusterBackups Get a cluster's backups
+	// (GET /clusters/{cluster}/backups)
+	GetClusterBackups(w http.ResponseWriter, r *http.Request, cluster ClusterID)
+	// GetGuestBackups List a guest's backups, the newest first
+	// (GET /clusters/{cluster}/backups/guests/{machine})
+	GetGuestBackups(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID)
+	// PreviewRestoreGuest Preview restoring a guest from one of its backups
+	// (POST /clusters/{cluster}/backups/guests/{machine}/restore)
+	PreviewRestoreGuest(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID)
+	// PreviewSetUpBackupJob Preview setting up a backup job
+	// (POST /clusters/{cluster}/backups/jobs)
+	PreviewSetUpBackupJob(w http.ResponseWriter, r *http.Request, cluster ClusterID)
+	// PreviewChangeBackupJob Preview changing a backup job
+	// (POST /clusters/{cluster}/backups/jobs/{job})
+	PreviewChangeBackupJob(w http.ResponseWriter, r *http.Request, cluster ClusterID, job BackupJobID)
+	// PreviewDeleteBackupJob Preview deleting a backup job
+	// (POST /clusters/{cluster}/backups/jobs/{job}/delete)
+	PreviewDeleteBackupJob(w http.ResponseWriter, r *http.Request, cluster ClusterID, job BackupJobID)
+	// PreviewBackUpNow Preview backing up a job's guests at once
+	// (POST /clusters/{cluster}/backups/jobs/{job}/run)
+	PreviewBackUpNow(w http.ResponseWriter, r *http.Request, cluster ClusterID, job BackupJobID)
+	// PreviewSetRetention Preview changing what a backup server keeps of each of the cluster's guests
+	// (POST /clusters/{cluster}/backups/retention)
+	PreviewSetRetention(w http.ResponseWriter, r *http.Request, cluster ClusterID)
 	// PreviewCreateGuest Preview creating a virtual machine or an LXC container on a cluster
 	// (POST /clusters/{cluster}/guests)
 	PreviewCreateGuest(w http.ResponseWriter, r *http.Request, cluster ClusterID)
@@ -4169,6 +4531,259 @@ func (siw *ServerInterfaceWrapper) GetCluster(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCluster(w, r, cluster)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetClusterBackups operation middleware
+func (siw *ServerInterfaceWrapper) GetClusterBackups(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetClusterBackups(w, r, cluster)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetGuestBackups operation middleware
+func (siw *ServerInterfaceWrapper) GetGuestBackups(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGuestBackups(w, r, cluster, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRestoreGuest operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRestoreGuest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRestoreGuest(w, r, cluster, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewSetUpBackupJob operation middleware
+func (siw *ServerInterfaceWrapper) PreviewSetUpBackupJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewSetUpBackupJob(w, r, cluster)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewChangeBackupJob operation middleware
+func (siw *ServerInterfaceWrapper) PreviewChangeBackupJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "job" -------------
+	var job BackupJobID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "job", r.PathValue("job"), &job, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "job", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewChangeBackupJob(w, r, cluster, job)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewDeleteBackupJob operation middleware
+func (siw *ServerInterfaceWrapper) PreviewDeleteBackupJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "job" -------------
+	var job BackupJobID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "job", r.PathValue("job"), &job, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "job", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewDeleteBackupJob(w, r, cluster, job)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewBackUpNow operation middleware
+func (siw *ServerInterfaceWrapper) PreviewBackUpNow(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "job" -------------
+	var job BackupJobID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "job", r.PathValue("job"), &job, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "job", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewBackUpNow(w, r, cluster, job)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewSetRetention operation middleware
+func (siw *ServerInterfaceWrapper) PreviewSetRetention(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cluster" -------------
+	var cluster ClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cluster", r.PathValue("cluster"), &cluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cluster", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewSetRetention(w, r, cluster)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7088,6 +7703,14 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/pools/{machine}/{pool}/storage", wrapper.PreviewAddPool)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/pools/{machine}/{pool}/replace", wrapper.PreviewReplaceDisk)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/pools/{machine}/{pool}/destroy", wrapper.PreviewDestroyPool)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/clusters/{cluster}/backups", wrapper.GetClusterBackups)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/backups/jobs", wrapper.PreviewSetUpBackupJob)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/backups/jobs/{job}", wrapper.PreviewChangeBackupJob)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/backups/jobs/{job}/delete", wrapper.PreviewDeleteBackupJob)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/backups/jobs/{job}/run", wrapper.PreviewBackUpNow)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/backups/retention", wrapper.PreviewSetRetention)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/clusters/{cluster}/backups/guests/{machine}", wrapper.GetGuestBackups)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/backups/guests/{machine}/restore", wrapper.PreviewRestoreGuest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/{cluster}/update", wrapper.PreviewUpdateCluster)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}", wrapper.GetMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/resources", wrapper.PreviewChangeGuest)
@@ -8224,6 +8847,555 @@ func (response GetCluster404JSONResponse) VisitGetClusterResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetClusterBackupsRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+}
+
+type GetClusterBackupsResponseObject interface {
+	VisitGetClusterBackupsResponse(w http.ResponseWriter) error
+}
+
+type GetClusterBackups200JSONResponse ClusterBackups
+
+func (response GetClusterBackups200JSONResponse) VisitGetClusterBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetClusterBackups401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetClusterBackups401JSONResponse) VisitGetClusterBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetClusterBackups404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetClusterBackups404JSONResponse) VisitGetClusterBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGuestBackupsRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+	Machine MachineID `json:"machine"`
+}
+
+type GetGuestBackupsResponseObject interface {
+	VisitGetGuestBackupsResponse(w http.ResponseWriter) error
+}
+
+type GetGuestBackups200JSONResponse []GuestBackup
+
+func (response GetGuestBackups200JSONResponse) VisitGetGuestBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGuestBackups401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetGuestBackups401JSONResponse) VisitGetGuestBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGuestBackups404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetGuestBackups404JSONResponse) VisitGetGuestBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestoreGuestRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+	Machine MachineID `json:"machine"`
+	Body    *PreviewRestoreGuestJSONRequestBody
+}
+
+type PreviewRestoreGuestResponseObject interface {
+	VisitPreviewRestoreGuestResponse(w http.ResponseWriter) error
+}
+
+type PreviewRestoreGuest201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRestoreGuest201JSONResponse) VisitPreviewRestoreGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestoreGuest400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewRestoreGuest400JSONResponse) VisitPreviewRestoreGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestoreGuest401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRestoreGuest401JSONResponse) VisitPreviewRestoreGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestoreGuest404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRestoreGuest404JSONResponse) VisitPreviewRestoreGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestoreGuest422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRestoreGuest422JSONResponse) VisitPreviewRestoreGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetUpBackupJobRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+	Body    *PreviewSetUpBackupJobJSONRequestBody
+}
+
+type PreviewSetUpBackupJobResponseObject interface {
+	VisitPreviewSetUpBackupJobResponse(w http.ResponseWriter) error
+}
+
+type PreviewSetUpBackupJob201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewSetUpBackupJob201JSONResponse) VisitPreviewSetUpBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetUpBackupJob400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewSetUpBackupJob400JSONResponse) VisitPreviewSetUpBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetUpBackupJob401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewSetUpBackupJob401JSONResponse) VisitPreviewSetUpBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetUpBackupJob404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewSetUpBackupJob404JSONResponse) VisitPreviewSetUpBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetUpBackupJob422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewSetUpBackupJob422JSONResponse) VisitPreviewSetUpBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewChangeBackupJobRequestObject struct {
+	Cluster ClusterID   `json:"cluster"`
+	Job     BackupJobID `json:"job"`
+	Body    *PreviewChangeBackupJobJSONRequestBody
+}
+
+type PreviewChangeBackupJobResponseObject interface {
+	VisitPreviewChangeBackupJobResponse(w http.ResponseWriter) error
+}
+
+type PreviewChangeBackupJob201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewChangeBackupJob201JSONResponse) VisitPreviewChangeBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewChangeBackupJob400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewChangeBackupJob400JSONResponse) VisitPreviewChangeBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewChangeBackupJob401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewChangeBackupJob401JSONResponse) VisitPreviewChangeBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewChangeBackupJob404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewChangeBackupJob404JSONResponse) VisitPreviewChangeBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewChangeBackupJob422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewChangeBackupJob422JSONResponse) VisitPreviewChangeBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDeleteBackupJobRequestObject struct {
+	Cluster ClusterID   `json:"cluster"`
+	Job     BackupJobID `json:"job"`
+}
+
+type PreviewDeleteBackupJobResponseObject interface {
+	VisitPreviewDeleteBackupJobResponse(w http.ResponseWriter) error
+}
+
+type PreviewDeleteBackupJob201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewDeleteBackupJob201JSONResponse) VisitPreviewDeleteBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDeleteBackupJob401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewDeleteBackupJob401JSONResponse) VisitPreviewDeleteBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDeleteBackupJob404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewDeleteBackupJob404JSONResponse) VisitPreviewDeleteBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDeleteBackupJob422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewDeleteBackupJob422JSONResponse) VisitPreviewDeleteBackupJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBackUpNowRequestObject struct {
+	Cluster ClusterID   `json:"cluster"`
+	Job     BackupJobID `json:"job"`
+}
+
+type PreviewBackUpNowResponseObject interface {
+	VisitPreviewBackUpNowResponse(w http.ResponseWriter) error
+}
+
+type PreviewBackUpNow201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewBackUpNow201JSONResponse) VisitPreviewBackUpNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBackUpNow401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewBackUpNow401JSONResponse) VisitPreviewBackUpNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBackUpNow404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewBackUpNow404JSONResponse) VisitPreviewBackUpNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewBackUpNow422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewBackUpNow422JSONResponse) VisitPreviewBackUpNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetRetentionRequestObject struct {
+	Cluster ClusterID `json:"cluster"`
+	Body    *PreviewSetRetentionJSONRequestBody
+}
+
+type PreviewSetRetentionResponseObject interface {
+	VisitPreviewSetRetentionResponse(w http.ResponseWriter) error
+}
+
+type PreviewSetRetention201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewSetRetention201JSONResponse) VisitPreviewSetRetentionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetRetention400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewSetRetention400JSONResponse) VisitPreviewSetRetentionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetRetention401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewSetRetention401JSONResponse) VisitPreviewSetRetentionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetRetention404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewSetRetention404JSONResponse) VisitPreviewSetRetentionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSetRetention422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewSetRetention422JSONResponse) VisitPreviewSetRetentionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -15856,6 +17028,30 @@ type StrictServerInterface interface {
 	// GetCluster One cluster
 	// (GET /clusters/{cluster})
 	GetCluster(ctx context.Context, request GetClusterRequestObject) (GetClusterResponseObject, error)
+	// GetClusterBackups Get a cluster's backups
+	// (GET /clusters/{cluster}/backups)
+	GetClusterBackups(ctx context.Context, request GetClusterBackupsRequestObject) (GetClusterBackupsResponseObject, error)
+	// GetGuestBackups List a guest's backups, the newest first
+	// (GET /clusters/{cluster}/backups/guests/{machine})
+	GetGuestBackups(ctx context.Context, request GetGuestBackupsRequestObject) (GetGuestBackupsResponseObject, error)
+	// PreviewRestoreGuest Preview restoring a guest from one of its backups
+	// (POST /clusters/{cluster}/backups/guests/{machine}/restore)
+	PreviewRestoreGuest(ctx context.Context, request PreviewRestoreGuestRequestObject) (PreviewRestoreGuestResponseObject, error)
+	// PreviewSetUpBackupJob Preview setting up a backup job
+	// (POST /clusters/{cluster}/backups/jobs)
+	PreviewSetUpBackupJob(ctx context.Context, request PreviewSetUpBackupJobRequestObject) (PreviewSetUpBackupJobResponseObject, error)
+	// PreviewChangeBackupJob Preview changing a backup job
+	// (POST /clusters/{cluster}/backups/jobs/{job})
+	PreviewChangeBackupJob(ctx context.Context, request PreviewChangeBackupJobRequestObject) (PreviewChangeBackupJobResponseObject, error)
+	// PreviewDeleteBackupJob Preview deleting a backup job
+	// (POST /clusters/{cluster}/backups/jobs/{job}/delete)
+	PreviewDeleteBackupJob(ctx context.Context, request PreviewDeleteBackupJobRequestObject) (PreviewDeleteBackupJobResponseObject, error)
+	// PreviewBackUpNow Preview backing up a job's guests at once
+	// (POST /clusters/{cluster}/backups/jobs/{job}/run)
+	PreviewBackUpNow(ctx context.Context, request PreviewBackUpNowRequestObject) (PreviewBackUpNowResponseObject, error)
+	// PreviewSetRetention Preview changing what a backup server keeps of each of the cluster's guests
+	// (POST /clusters/{cluster}/backups/retention)
+	PreviewSetRetention(ctx context.Context, request PreviewSetRetentionRequestObject) (PreviewSetRetentionResponseObject, error)
 	// PreviewCreateGuest Preview creating a virtual machine or an LXC container on a cluster
 	// (POST /clusters/{cluster}/guests)
 	PreviewCreateGuest(ctx context.Context, request PreviewCreateGuestRequestObject) (PreviewCreateGuestResponseObject, error)
@@ -16699,6 +17895,247 @@ func (sh *strictHandler) GetCluster(w http.ResponseWriter, r *http.Request, clus
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetClusterResponseObject); ok {
 		if err := validResponse.VisitGetClusterResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetClusterBackups operation middleware
+func (sh *strictHandler) GetClusterBackups(w http.ResponseWriter, r *http.Request, cluster ClusterID) {
+	var request GetClusterBackupsRequestObject
+
+	request.Cluster = cluster
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetClusterBackups(ctx, request.(GetClusterBackupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetClusterBackups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetClusterBackupsResponseObject); ok {
+		if err := validResponse.VisitGetClusterBackupsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetGuestBackups operation middleware
+func (sh *strictHandler) GetGuestBackups(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID) {
+	var request GetGuestBackupsRequestObject
+
+	request.Cluster = cluster
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetGuestBackups(ctx, request.(GetGuestBackupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetGuestBackups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetGuestBackupsResponseObject); ok {
+		if err := validResponse.VisitGetGuestBackupsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRestoreGuest operation middleware
+func (sh *strictHandler) PreviewRestoreGuest(w http.ResponseWriter, r *http.Request, cluster ClusterID, machine MachineID) {
+	var request PreviewRestoreGuestRequestObject
+
+	request.Cluster = cluster
+	request.Machine = machine
+
+	var body PreviewRestoreGuestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRestoreGuest(ctx, request.(PreviewRestoreGuestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRestoreGuest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRestoreGuestResponseObject); ok {
+		if err := validResponse.VisitPreviewRestoreGuestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewSetUpBackupJob operation middleware
+func (sh *strictHandler) PreviewSetUpBackupJob(w http.ResponseWriter, r *http.Request, cluster ClusterID) {
+	var request PreviewSetUpBackupJobRequestObject
+
+	request.Cluster = cluster
+
+	var body PreviewSetUpBackupJobJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewSetUpBackupJob(ctx, request.(PreviewSetUpBackupJobRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewSetUpBackupJob")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewSetUpBackupJobResponseObject); ok {
+		if err := validResponse.VisitPreviewSetUpBackupJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewChangeBackupJob operation middleware
+func (sh *strictHandler) PreviewChangeBackupJob(w http.ResponseWriter, r *http.Request, cluster ClusterID, job BackupJobID) {
+	var request PreviewChangeBackupJobRequestObject
+
+	request.Cluster = cluster
+	request.Job = job
+
+	var body PreviewChangeBackupJobJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewChangeBackupJob(ctx, request.(PreviewChangeBackupJobRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewChangeBackupJob")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewChangeBackupJobResponseObject); ok {
+		if err := validResponse.VisitPreviewChangeBackupJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewDeleteBackupJob operation middleware
+func (sh *strictHandler) PreviewDeleteBackupJob(w http.ResponseWriter, r *http.Request, cluster ClusterID, job BackupJobID) {
+	var request PreviewDeleteBackupJobRequestObject
+
+	request.Cluster = cluster
+	request.Job = job
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewDeleteBackupJob(ctx, request.(PreviewDeleteBackupJobRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewDeleteBackupJob")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewDeleteBackupJobResponseObject); ok {
+		if err := validResponse.VisitPreviewDeleteBackupJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewBackUpNow operation middleware
+func (sh *strictHandler) PreviewBackUpNow(w http.ResponseWriter, r *http.Request, cluster ClusterID, job BackupJobID) {
+	var request PreviewBackUpNowRequestObject
+
+	request.Cluster = cluster
+	request.Job = job
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewBackUpNow(ctx, request.(PreviewBackUpNowRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewBackUpNow")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewBackUpNowResponseObject); ok {
+		if err := validResponse.VisitPreviewBackUpNowResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewSetRetention operation middleware
+func (sh *strictHandler) PreviewSetRetention(w http.ResponseWriter, r *http.Request, cluster ClusterID) {
+	var request PreviewSetRetentionRequestObject
+
+	request.Cluster = cluster
+
+	var body PreviewSetRetentionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewSetRetention(ctx, request.(PreviewSetRetentionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewSetRetention")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewSetRetentionResponseObject); ok {
+		if err := validResponse.VisitPreviewSetRetentionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

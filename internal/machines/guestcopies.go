@@ -380,8 +380,17 @@ func (st *cloneGuestStep) Do(ctx context.Context) error {
 		}
 		res.ID = id
 	}
-	// The copy's card takes its own address before it ever starts.
-	raw, err := client.RawConfig(ctx, g.p.Member, g.p.Kind, res.ID)
+	if err := g.setCopyCard(ctx, client, res.ID); err != nil {
+		return err
+	}
+	return s.recordNewGuest(ctx, client, g, res.ID)
+}
+
+// setCopyCard gives a copy's card its own address, with its subnet's VLAN,
+// and a container its subnet's DNS servers and domain, before it ever
+// starts.
+func (g *guestPlan) setCopyCard(ctx context.Context, client *proxmox.Client, id int) error {
+	raw, err := client.RawConfig(ctx, g.p.Member, g.p.Kind, id)
 	if err != nil {
 		return err
 	}
@@ -406,10 +415,10 @@ func (st *cloneGuestStep) Do(ctx context.Context) error {
 			settings.Set("delete", strings.Join(deleted, ","))
 		}
 	}
-	if err := client.SetConfig(ctx, g.p.Member, g.p.Kind, res.ID, settings); err != nil {
+	if err := client.SetConfig(ctx, g.p.Member, g.p.Kind, id, settings); err != nil {
 		return fmt.Errorf("give %s's card its address: %w", g.p.Name, err)
 	}
-	return s.recordNewGuest(ctx, client, g, res.ID)
+	return nil
 }
 
 // clone copies the original as id: a running container from a snapshot
@@ -694,7 +703,7 @@ func (a *rollbackGuest) Steps(ctx context.Context) ([]changes.Step, error) {
 		steps = append(steps, &guestPowerStep{s: s, m: m, guest: g, cluster: m.Cluster.ID, action: proxmox.Start, why: " from the snapshot " + sn.Name})
 	}
 	if m.OSReached {
-		steps = append(steps, &accountsInLineStep{s: s, m: m, snapshot: sn.Name, running: running})
+		steps = append(steps, &accountsInLineStep{s: s, m: m, from: "the snapshot " + sn.Name, what: "rollback", running: running})
 	}
 	return steps, nil
 }
@@ -760,28 +769,29 @@ func (st *rollbackStep) Check(ctx context.Context) error {
 }
 
 // accountsInLineStep brings a guest's accounts in line with access as it
-// stands, after a rollback: every account the record keeps there is owed
-// anew, then put in place, with the emergency keys and the terminal's
-// trust; Lanvoy then reads the guest, and records what it finds as the
-// rollback's result. A guest that stays stopped owes them until it
-// answers, flagged meanwhile.
+// stands, after a rollback or a restore, from what holds them as they were:
+// every account the record keeps there is owed anew, then put in place,
+// with the emergency keys and the terminal's trust; Lanvoy then reads the
+// guest, and records what it finds as the change's result. A guest that
+// stays stopped owes them until it answers, flagged meanwhile.
 type accountsInLineStep struct {
-	s        *Service
-	m        Machine
-	snapshot string
-	running  bool
+	s       *Service
+	m       Machine
+	from    string // Such as "the snapshot before-upgrade".
+	what    string // Such as "rollback".
+	running bool
 }
 
 func (st *accountsInLineStep) Name() string {
 	if !st.running {
-		return fmt.Sprintf("Owe %s its accounts as access stands, since the snapshot %s holds them as they were then: "+
+		return fmt.Sprintf("Owe %s its accounts as access stands, since %s holds them as they were then: "+
 			"%s stays stopped, so they are put in line when it answers again, and a flag says so meanwhile",
-			st.m.HostName, st.snapshot, st.m.HostName)
+			st.m.HostName, st.from, st.m.HostName)
 	}
-	return fmt.Sprintf("Bring the accounts on %s in line with access as it stands, since the snapshot %s holds them as they were then: "+
+	return fmt.Sprintf("Bring the accounts on %s in line with access as it stands, since %s holds them as they were then: "+
 		"lock those of people who have lost access, put back those given since with the keys of their profiles, "+
-		"and set the company's emergency keys; then read %s, and record what it finds as the rollback's result",
-		st.m.HostName, st.snapshot, st.m.HostName)
+		"and set the company's emergency keys; then read %s, and record what it finds as the %s's result",
+		st.m.HostName, st.from, st.m.HostName, st.what)
 }
 
 func (st *accountsInLineStep) Effects() changes.Effects { return changes.Effects{} }

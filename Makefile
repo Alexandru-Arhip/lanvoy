@@ -136,7 +136,7 @@ lab-up: ## Create the lab machines in libvirt and their management interfaces; t
 lab-pve-base: ## Build again the disk lab-pve is made from, from today's Proxmox packages; run make lab-down first
 	lab/lab.sh pve-base
 
-lab-down: ## Destroy the lab machines and their management interfaces; the verified images and the Proxmox disk stay
+lab-down: ## Destroy the lab machines, their management interfaces and the copies of virtual media left in the pool; the verified images and the Proxmox disk stay
 	lab/lab.sh down
 
 lab-test: db-up repository ## Prove the connector, people's accounts, the package and the repository on the lab machines, one package at a time; run make lab-up first
@@ -159,7 +159,7 @@ lab-install: $(BOOT_IMAGE) ## Install each system of the catalog on lab-metal ov
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 180m -v \
 		-run '^TestLab(LabMetalGetsEachSystem|AnInstallationThatDoesNotFinish|LabMetalGetsDebianFromAUSBStick|LabMetalIsWipedOverRedfish)' ./internal/machines/
 
-lab-cluster: $(BOOT_IMAGE) ## Form a cluster of lab-m1, lab-m2 and lab-m3 over Redfish, run guests on it, remove a member and add it back, attach a backup server on lab-metal; run make lab-up first
+lab-cluster: $(BOOT_IMAGE) ## Form a cluster of lab-m1, lab-m2 and lab-m3 over Redfish, run guests on it, remove a member and add it back, attach a backup server on lab-metal, back guests up and restore them; run make lab-up first
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 120m -v \
 		-run '^TestLabTheMembersFormACluster$$' ./internal/machines/
 

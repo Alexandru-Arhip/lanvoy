@@ -156,6 +156,9 @@ type Service struct {
 	// own.
 	backupAddress  func(address string) string
 	backupTaskPoll time.Duration
+	// foreignTasks are the backup tasks of members, by UPID, that no job
+	// of Lanvoy's ran, so their logs are read once.
+	foreignTasks sync.Map
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it
@@ -248,6 +251,12 @@ func (s *Service) Kinds() map[string]changes.Kind {
 
 		ConnectBackupServerKind: s.connectBackupServerAction,
 		AttachBackupServerKind:  s.attachBackupServerAction,
+		SetBackupJobKind:        s.setBackupJobAction,
+		DeleteBackupJobKind:     s.deleteBackupJobAction,
+		BackUpNowKind:           s.backUpNowAction,
+		SetRetentionKind:        s.setRetentionAction,
+		RestoreGuestKind:        s.restoreGuestAction,
+		RestoreAsNewKind:        s.restoreAsNewAction,
 	}
 }
 

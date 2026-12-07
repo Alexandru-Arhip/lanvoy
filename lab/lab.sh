@@ -15,8 +15,9 @@
 #   lab.sh image-up    create the image's machine from bin/image/lanvoy.qcow2,
 #                      without starting it; its test starts it
 #   lab.sh image-down  destroy the image's machine
-#   lab.sh down        destroy every machine; the verified images and the
-#                      Proxmox disk stay
+#   lab.sh down        destroy every machine and the copies of virtual media
+#                      left in the pool; the verified images and the Proxmox
+#                      disk stay
 
 set -euo pipefail
 
@@ -645,6 +646,19 @@ down() {
 	while read -r name mac address; do
 		destroy "lanvoy-$name"
 	done < <(hosts)
+
+	# sushy-tools copies each CD inserted as virtual media into the pool, as
+	# the image's name followed by a UUID, and keeps the copy after ejecting
+	# it. With every machine gone, none is in use.
+	local volume copies=0
+	while read -r volume; do
+		virsh -q vol-delete --pool "$POOL" "$volume" >/dev/null
+		copies=$((copies + 1))
+	done < <(virsh -q vol-list --pool "$POOL" 2>/dev/null | awk '{print $1}' |
+		grep -E -- '-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.img$' || true)
+	if ((copies > 0)); then
+		say "removed $copies copies of virtual media from the pool $POOL"
+	fi
 
 	local network
 	for network in "$NETWORK" "$DATA_NETWORK"; do

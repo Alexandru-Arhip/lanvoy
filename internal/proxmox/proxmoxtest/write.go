@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 )
@@ -25,10 +26,28 @@ type Sent struct {
 }
 
 // task is a task the pretend cluster ran: it ends at once, with its exit
-// status and log.
+// status and log. It ran on a member, of a kind, naming an ID, started by a
+// user at a time.
 type task struct {
-	exit string
-	log  []string
+	exit       string
+	log        []string
+	node, kind string
+	id, user   string
+	start, end time.Time
+}
+
+// SetClock has the cluster's tasks start and end at the time now tells.
+func (c *Cluster) SetClock(now func() time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.clock = now
+}
+
+func (c *Cluster) now() time.Time {
+	if c.clock != nil {
+		return c.clock()
+	}
+	return time.Now()
 }
 
 // OnDownload has the cluster fetch what a member downloads through f,
@@ -77,13 +96,20 @@ func (c *Cluster) Volume(node, volid string) ([]byte, bool) {
 // newTask records a task that ended with exit, as a member's UPID names
 // it.
 func (c *Cluster) newTask(node, kind, id, exit string, log ...string) string {
+	now := c.now()
+	return c.newTaskBy(node, kind, id, "lanvoy@pam!lanvoy", now, now, exit, log...)
+}
+
+// newTaskBy records a task a user started at a time, which ended at
+// another.
+func (c *Cluster) newTaskBy(node, kind, id, user string, start, end time.Time, exit string, log ...string) string {
 	if c.tasks == nil {
 		c.tasks = map[string]task{}
 	}
 	var b [4]byte
 	_, _ = rand.Read(b[:])
-	upid := fmt.Sprintf("UPID:%s:%08X:%08X:%08X:%s:%s:lanvoy@pam!lanvoy:", node, len(c.tasks)+1000, b, len(c.tasks), kind, id)
-	c.tasks[upid] = task{exit: exit, log: log}
+	upid := fmt.Sprintf("UPID:%s:%08X:%08X:%08X:%s:%s:%s:", node, len(c.tasks)+1000, b, start.Unix(), kind, id, user)
+	c.tasks[upid] = task{exit: exit, log: log, node: node, kind: kind, id: id, user: user, start: start, end: end}
 	return upid
 }
 
@@ -95,6 +121,7 @@ func (c *Cluster) failed(path string) string {
 
 var (
 	taskPath    = regexp.MustCompile(`^/nodes/([^/]+)/tasks/([^/]+)/(status|log)$`)
+	tasksPath   = regexp.MustCompile(`^/nodes/([^/]+)/tasks$`)
 	volumesPath = regexp.MustCompile(`^/nodes/([^/]+)/storage/([^/]+)/content$`)
 	storagePath = regexp.MustCompile(`^/storage/([^/]+)$`)
 	bridgesPath = regexp.MustCompile(`^/nodes/([^/]+)/network$`)
@@ -130,11 +157,20 @@ func (c *Cluster) serveRead(w http.ResponseWriter, r *http.Request, path string)
 			answer(w, map[string]any{"status": "stopped", "exitstatus": t.exit, "upid": upid})
 			return true
 		}
-		var lines []map[string]any
+		start, _ := strconv.Atoi(r.URL.Query().Get("start"))
+		limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
+		if err != nil {
+			limit = 50
+		}
+		lines := []map[string]any{}
 		for i, l := range t.log {
-			lines = append(lines, map[string]any{"n": i + 1, "t": l})
+			if i >= start && i < start+limit {
+				lines = append(lines, map[string]any{"n": i + 1, "t": l})
+			}
 		}
 		answer(w, lines)
+	case tasksPath.MatchString(path):
+		c.listTasks(w, tasksPath.FindStringSubmatch(path)[1], r.URL.Query())
 	case volumesPath.MatchString(path):
 		m := volumesPath.FindStringSubmatch(path)
 		content := r.URL.Query().Get("content")
@@ -287,7 +323,7 @@ func (c *Cluster) serveWrite(w http.ResponseWriter, r *http.Request, path string
 		}
 		switch {
 		case m[4] == "" && r.Method == http.MethodDelete:
-			c.destroy(w, path, g)
+			c.destroy(w, path, g, form.Get("purge") == "1")
 		case m[4] == "/config" && r.Method == http.MethodPut:
 			c.configure(w, g, form)
 		case m[4] == "/resize" && r.Method == http.MethodPut:
@@ -308,6 +344,7 @@ func (c *Cluster) serveWrite(w http.ResponseWriter, r *http.Request, path string
 			refuse(w, http.StatusNotImplemented, "Method '"+r.Method+" "+path+"' not implemented")
 		}
 	case c.servePoolWrite(w, r.Method, path, form):
+	case c.serveBackupWrite(w, r.Method, path, form):
 	default:
 		refuse(w, http.StatusNotImplemented, "Method '"+r.Method+" "+path+"' not implemented")
 	}
@@ -389,6 +426,10 @@ func (c *Cluster) create(w http.ResponseWriter, path, node, kind string, form ur
 	id, err := strconv.Atoi(form.Get("vmid"))
 	if err != nil {
 		refuse(w, http.StatusBadRequest, "vmid: value must be an integer")
+		return
+	}
+	if form.Get("archive") != "" || form.Get("restore") == "1" {
+		c.restore(w, path, node, kind, id, form)
 		return
 	}
 	if slices.ContainsFunc(c.state.Guests, func(g Guest) bool { return g.ID == id }) {
@@ -487,6 +528,8 @@ func apply(g *Guest, k, v string) {
 	}
 	g.Settings[k] = v
 	switch k {
+	case "name", "hostname":
+		g.Name = v
 	case "memory":
 		mib, _ := strconv.ParseInt(v, 10, 64)
 		g.Memory = mib << 20
@@ -557,8 +600,9 @@ func (c *Cluster) power(w http.ResponseWriter, path string, g *Guest, action str
 	answer(w, c.newTask(g.Node, "qm"+action, strconv.Itoa(g.ID), "OK"))
 }
 
-// destroy deletes a stopped guest and its disks.
-func (c *Cluster) destroy(w http.ResponseWriter, path string, g *Guest) {
+// destroy deletes a stopped guest and its disks and, when purged, its place
+// in backup jobs: a job that named it alone goes with it.
+func (c *Cluster) destroy(w http.ResponseWriter, path string, g *Guest, purge bool) {
 	if g.State == "running" {
 		answer(w, c.newTask(g.Node, "qmdestroy", strconv.Itoa(g.ID), "VM is running - destroy failed"))
 		return
@@ -569,5 +613,8 @@ func (c *Cluster) destroy(w http.ResponseWriter, path string, g *Guest) {
 	}
 	id, node := g.ID, g.Node
 	c.state.Guests = slices.DeleteFunc(c.state.Guests, func(x Guest) bool { return x.ID == id })
+	if purge {
+		c.purgeFromJobs(id)
+	}
 	answer(w, c.newTask(node, "qmdestroy", strconv.Itoa(id), "OK"))
 }

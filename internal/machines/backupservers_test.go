@@ -152,7 +152,7 @@ func (b *backupFixture) connectBackup(t *testing.T) changes.Preview {
 // attach previews attaching lab-metal to office, as Grace asks, and runs it.
 func (b *backupFixture) attach(t *testing.T) (changes.Preview, changes.Report) {
 	t.Helper()
-	params, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, "")
+	params, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, "", 7, 4, 6)
 	if err != nil {
 		t.Fatalf("attach: %v", err)
 	}
@@ -239,6 +239,8 @@ func TestABackupServerIsAttachedWithAVerifiedDatastoreAsEncryptedStorageEveryMem
 		"Create the ZFS dataset rpool/datastore/office on lab-metal, mounted at /mnt/datastore/office",
 		"Create the datastore office on lab-metal at /mnt/datastore/office, with garbage collection daily",
 		"Have lab-metal verify the backups in office daily: each not verified yet, and each again 30 days after its last verification",
+		"Have lab-metal prune the datastore office daily, keeping 7 daily, 4 weekly and 6 monthly backups of each guest of office; " +
+			"the cluster's own token cannot delete backups",
 		"Create a key that encrypts the backups of office before they leave the cluster, and seal it among Lanvoy's secrets",
 		"Create the cluster's own account on lab-metal, lanvoy-office@pbs, which may back up to the datastore office and restore its own backups, and nothing else",
 		"Check that every online member of office reaches lab-metal and trusts its certificate, through an API token made for the check and removed after it",
@@ -418,7 +420,7 @@ func TestAMemberThatDoesNotReachTheBackupServerStopsTheAttachBeforeTheClusterCha
 	if report.State != changes.Failed {
 		t.Fatalf("attach: %s", report.State)
 	}
-	failed := report.Steps[5]
+	failed := report.Steps[6]
 	if failed.Result != changes.StepFailed || !strings.HasPrefix(failed.Reason, "not every online member of office reaches lab-metal: lab-2: ") ||
 		!strings.Contains(failed.Reason, "No route to host") {
 		t.Fatalf("the check: %s %q", failed.Result, failed.Reason)
@@ -447,7 +449,7 @@ func TestAMemberThatDoesNotReachTheBackupServerStopsTheAttachBeforeTheClusterCha
 	if got := pbsKeyOf(t, b.sentStorage(t)); got != kept {
 		t.Fatalf("the storage's key %s; Lanvoy kept %s", got, kept)
 	}
-	if _, err := b.machines.AttachBackupServerParametersFor(ctx, b.server, b.cluster, ""); err == nil ||
+	if _, err := b.machines.AttachBackupServerParametersFor(ctx, b.server, b.cluster, "", 7, 4, 6); err == nil ||
 		err.Error() != "lab-metal is attached to the cluster office already" {
 		t.Fatalf("attaching twice: %v", err)
 	}
@@ -464,7 +466,7 @@ func TestAStorageAMemberCannotUseFailsTheAttach(t *testing.T) {
 	if report.State != changes.Failed {
 		t.Fatalf("attach: %s", report.State)
 	}
-	if s := report.Steps[6]; s.Result != changes.StepFailed || s.Reason != "check after acting: lab-2 does not report the storage lab-metal active after 2s" {
+	if s := report.Steps[7]; s.Result != changes.StepFailed || s.Reason != "check after acting: lab-2 does not report the storage lab-metal active after 2s" {
 		t.Fatalf("the storage: %s %q", s.Result, s.Reason)
 	}
 }
@@ -476,18 +478,18 @@ func TestAServerWithoutAZFSPoolIsNotAttached(t *testing.T) {
 	b.metal.mu.Lock()
 	b.metal.zfsPools, b.metal.rootFS = nil, "ext4 /dev/vda1"
 	b.metal.mu.Unlock()
-	if _, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, ""); err == nil ||
+	if _, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, "", 7, 4, 6); err == nil ||
 		err.Error() != "lab-metal has no ZFS pool, which a datastore Lanvoy creates needs; create one on its disks first" {
 		t.Fatalf("a server without ZFS: %v", err)
 	}
 	b.metal.mu.Lock()
 	b.metal.zfsPools = []string{"tank"}
 	b.metal.mu.Unlock()
-	p, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, "")
+	p, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, "", 7, 4, 6)
 	if err != nil || p.Pool != "tank" {
 		t.Fatalf("a server with a pool beside its system: %+v %v", p, err)
 	}
-	if _, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, "rpool"); err == nil ||
+	if _, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, "rpool", 7, 4, 6); err == nil ||
 		err.Error() != "lab-metal has no ZFS pool rpool; it has tank" {
 		t.Fatalf("a pool it does not have: %v", err)
 	}
@@ -500,7 +502,7 @@ func TestNamesTakenOnTheServerOrTheClusterAreRefused(t *testing.T) {
 	b.srv.Update(func(s *pbstest.State) {
 		s.Datastores = []pbstest.Datastore{{Name: "office", Path: "/mnt/datastore/office"}}
 	})
-	if _, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, ""); err == nil ||
+	if _, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, "", 7, 4, 6); err == nil ||
 		err.Error() != "lab-metal has a datastore office already, the name the cluster's would take" {
 		t.Fatalf("a datastore taken: %v", err)
 	}
@@ -509,7 +511,7 @@ func TestNamesTakenOnTheServerOrTheClusterAreRefused(t *testing.T) {
 		s.Definitions = append(s.Definitions, proxmox.StorageDefinition{Name: "lab-metal", Type: "dir", Path: "/srv/backups"})
 	})
 	b.observeOnce(t)
-	if _, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, ""); err == nil ||
+	if _, err := b.machines.AttachBackupServerParametersFor(t.Context(), b.server, b.cluster, "", 7, 4, 6); err == nil ||
 		err.Error() != "the cluster office has a storage lab-metal already, the name the backup server's would take" {
 		t.Fatalf("a storage taken: %v", err)
 	}
@@ -648,7 +650,7 @@ func checkPlacementFlag(t *testing.T, f *fixture, server int64, step, flag strin
 	if err != nil || len(clusters) != 1 {
 		t.Fatalf("clusters: %v", err)
 	}
-	params, err := f.machines.AttachBackupServerParametersFor(t.Context(), server, clusters[0].ID, "")
+	params, err := f.machines.AttachBackupServerParametersFor(t.Context(), server, clusters[0].ID, "", 7, 4, 6)
 	if err != nil {
 		t.Fatal(err)
 	}
