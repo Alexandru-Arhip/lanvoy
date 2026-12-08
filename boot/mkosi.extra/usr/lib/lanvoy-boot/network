@@ -31,6 +31,13 @@ answers() {
 	esac
 }
 
+# udev gives a card its name only while the card is down: one brought up
+# sooner keeps the name the kernel gave it, eth0, for as long as the image
+# runs, which no installed system calls it. The journal keeps when the names
+# were ready.
+udevadm settle --timeout=30 || true
+echo "udev has named the network cards"
+
 say "looking for a network card that reaches ${probe}"
 said=$(uptime)
 while :; do
