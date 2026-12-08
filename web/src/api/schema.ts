@@ -1291,6 +1291,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/services/{unit}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A system service's unit, such as ssh.service. */
+                unit: components["parameters"]["UnitName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A system service's logs, as a WebSocket
+         * @description Upgrades to a WebSocket carrying the service's log, read through
+         *     Lanvoy's own account: binary messages carry its latest 200 lines,
+         *     then each new one; what the page sends is ignored. It opens for a
+         *     service the machine's last read found, on an adopted machine that
+         *     answers and that one's scopes cover at any level, and closes once
+         *     they no longer do. Each reading enters the history, without its
+         *     lines. From the same origin only.
+         */
+        get: operations["serviceLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/services/{unit}/logs/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A system service's unit, such as ssh.service. */
+                unit: components["parameters"]["UnitName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether one may read a service's logs now
+         * @description A browser's WebSocket cannot read why an upgrade was refused; the page asks here first.
+         */
+        get: operations["checkServiceLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/services/{unit}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A system service's unit, such as ssh.service. */
+                unit: components["parameters"]["UnitName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview restarting a system service, or running a failed job again
+         * @description A change: Lanvoy restarts the unit and checks a daemon is still
+         *     running 5 seconds later, or a job ends successfully. It is risky only
+         *     when other running units restart along with it. A scope on the
+         *     machine at any level covers it.
+         */
+        post: operations["previewRestartService"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}/inspect": {
         parameters: {
             query?: never;
@@ -3722,6 +3803,7 @@ export interface components {
             packages?: components["schemas"]["Packages"];
             updates?: components["schemas"]["MachineUpdates"];
             network?: components["schemas"]["MachineNetwork"];
+            services?: components["schemas"]["MachineServices"];
             reachable: boolean;
             missedReads: number;
             readError: string;
@@ -3746,6 +3828,34 @@ export interface components {
              */
             goneAt?: string;
             cluster?: components["schemas"]["MachineCluster"];
+        };
+        /**
+         * @description What the last read found of a machine's system services: its daemons,
+         *     those that run, start or stop or start at boot, and every unit that
+         *     failed; those that need attention first, then by name. Absent until
+         *     read.
+         */
+        MachineServices: {
+            /** @description The system's state, as systemctl is-system-running tells it, such as starting, running or degraded. */
+            state: string;
+            units: components["schemas"]["SystemService"][];
+        };
+        SystemService: {
+            unit: string;
+            description: string;
+            /**
+             * @description Ended, when a daemon that starts at boot ended on its own; skipped, when systemd did not start it, since its conditions are not met.
+             * @enum {string}
+             */
+            state: "running" | "starting" | "stopping" | "stopped" | "ended" | "failed" | "skipped";
+            /** @description Whether it starts at boot, as people say it. */
+            atBoot: string;
+            /** @description It keeps running; otherwise it is a job that runs once. */
+            daemon: boolean;
+            /** @description Lanvoy offers to restart it, or to run a failed job again. */
+            restartable: boolean;
+            /** @description How it last ended, as systemd says it, such as success, exit-code or timeout. */
+            result: string;
         };
         /**
          * @description How a machine belongs to a cluster: as a member, under the name the
@@ -4538,7 +4648,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "plan edit" | "USB stick" | "inventory edit" | "identity change" | "machine gone" | "encryption key shown";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "log reading" | "plan edit" | "USB stick" | "inventory edit" | "identity change" | "machine gone" | "encryption key shown";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -4920,6 +5030,8 @@ export interface components {
         /** @description The local user's name. */
         LocalUsername: string;
         MachineID: number;
+        /** @description A system service's unit, such as ssh.service. */
+        UnitName: string;
         PoolName: string;
         BackupJobID: number;
         /** @description The snapshot's name. */
@@ -6196,6 +6308,75 @@ export interface operations {
             header?: never;
             path: {
                 machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    serviceLogs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A system service's unit, such as ssh.service. */
+                unit: components["parameters"]["UnitName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    checkServiceLogs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A system service's unit, such as ssh.service. */
+                unit: components["parameters"]["UnitName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the logs open, or may not, and why. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalCheck"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewRestartService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A system service's unit, such as ssh.service. */
+                unit: components["parameters"]["UnitName"];
             };
             cookie?: never;
         };

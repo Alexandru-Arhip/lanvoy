@@ -95,19 +95,19 @@ func (e AnsweredIdentityThrough) Valid() bool {
 
 // Defines values for AssetWarranty.
 const (
-	Empty    AssetWarranty = ""
-	Ended    AssetWarranty = "ended"
-	EndsSoon AssetWarranty = "ends soon"
+	AssetWarrantyEmpty    AssetWarranty = ""
+	AssetWarrantyEnded    AssetWarranty = "ended"
+	AssetWarrantyEndsSoon AssetWarranty = "ends soon"
 )
 
 // Valid indicates whether the value is a known member of the AssetWarranty enum.
 func (e AssetWarranty) Valid() bool {
 	switch e {
-	case Empty:
+	case AssetWarrantyEmpty:
 		return true
-	case Ended:
+	case AssetWarrantyEnded:
 		return true
-	case EndsSoon:
+	case AssetWarrantyEndsSoon:
 		return true
 	default:
 		return false
@@ -346,6 +346,7 @@ const (
 	EntryKindEncryptionKeyShown       EntryKind = "encryption key shown"
 	EntryKindIdentityChange           EntryKind = "identity change"
 	EntryKindInventoryEdit            EntryKind = "inventory edit"
+	EntryKindLogReading               EntryKind = "log reading"
 	EntryKindMachineGone              EntryKind = "machine gone"
 	EntryKindMachineInterfaceLost     EntryKind = "machine interface lost"
 	EntryKindMachineInterfaceRegained EntryKind = "machine interface regained"
@@ -388,6 +389,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindIdentityChange:
 		return true
 	case EntryKindInventoryEdit:
+		return true
+	case EntryKindLogReading:
 		return true
 	case EntryKindMachineGone:
 		return true
@@ -903,6 +906,39 @@ func (e StorageOnMemberState) Valid() bool {
 	case StorageUnavailable:
 		return true
 	case StorageUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SystemServiceState.
+const (
+	SystemServiceStateEnded    SystemServiceState = "ended"
+	SystemServiceStateFailed   SystemServiceState = "failed"
+	SystemServiceStateRunning  SystemServiceState = "running"
+	SystemServiceStateSkipped  SystemServiceState = "skipped"
+	SystemServiceStateStarting SystemServiceState = "starting"
+	SystemServiceStateStopped  SystemServiceState = "stopped"
+	SystemServiceStateStopping SystemServiceState = "stopping"
+)
+
+// Valid indicates whether the value is a known member of the SystemServiceState enum.
+func (e SystemServiceState) Valid() bool {
+	switch e {
+	case SystemServiceStateEnded:
+		return true
+	case SystemServiceStateFailed:
+		return true
+	case SystemServiceStateRunning:
+		return true
+	case SystemServiceStateSkipped:
+		return true
+	case SystemServiceStateStarting:
+		return true
+	case SystemServiceStateStopped:
+		return true
+	case SystemServiceStateStopping:
 		return true
 	default:
 		return false
@@ -2404,6 +2440,12 @@ type Machine struct {
 	ReadError    string     `json:"readError"`
 	SerialNumber string     `json:"serialNumber"`
 
+	// Services What the last read found of a machine's system services: its daemons,
+	// those that run, start or stop or start at boot, and every unit that
+	// failed; those that need attention first, then by name. Absent until
+	// read.
+	Services *MachineServices `json:"services,omitempty"`
+
 	// Settings The time servers, the console and the DNS servers, once read.
 	Settings *Settings `json:"settings,omitempty"`
 
@@ -2469,6 +2511,16 @@ type MachineNetwork struct {
 
 	// Tool What sets the network up: netplan, ifupdown, ifupdown2, NetworkManager, or none Lanvoy knows.
 	Tool string `json:"tool"`
+}
+
+// MachineServices What the last read found of a machine's system services: its daemons,
+// those that run, start or stop or start at boot, and every unit that
+// failed; those that need attention first, then by name. Absent until
+// read.
+type MachineServices struct {
+	// State The system's state, as systemctl is-system-running tells it, such as starting, running or degraded.
+	State string          `json:"state"`
+	Units []SystemService `json:"units"`
 }
 
 // MachineUpdates The machine's updates, once read.
@@ -3329,6 +3381,29 @@ type SubnetFields struct {
 	Vlan int64 `json:"vlan"`
 }
 
+// SystemService defines model for SystemService.
+type SystemService struct {
+	// AtBoot Whether it starts at boot, as people say it.
+	AtBoot string `json:"atBoot"`
+
+	// Daemon It keeps running; otherwise it is a job that runs once.
+	Daemon      bool   `json:"daemon"`
+	Description string `json:"description"`
+
+	// Restartable Lanvoy offers to restart it, or to run a failed job again.
+	Restartable bool `json:"restartable"`
+
+	// Result How it last ended, as systemd says it, such as success, exit-code or timeout.
+	Result string `json:"result"`
+
+	// State Ended, when a daemon that starts at boot ended on its own; skipped, when systemd did not start it, since its conditions are not met.
+	State SystemServiceState `json:"state"`
+	Unit  string             `json:"unit"`
+}
+
+// SystemServiceState Ended, when a daemon that starts at boot ended on its own; skipped, when systemd did not start it, since its conditions are not met.
+type SystemServiceState string
+
 // TerminalCheck defines model for TerminalCheck.
 type TerminalCheck struct {
 	Reason string             `json:"reason"`
@@ -3500,6 +3575,9 @@ type SnapshotName = string
 
 // StickID defines model for StickID.
 type StickID = int64
+
+// UnitName defines model for UnitName.
+type UnitName = string
 
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
@@ -4045,6 +4123,12 @@ type ServerInterface interface {
 	// PreviewChangeGuest Preview giving a guest processors, memory and a larger disk
 	// (POST /machines/{machine}/resources)
 	PreviewChangeGuest(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// CheckServiceLogs Whether one may read a service's logs now
+	// (GET /machines/{machine}/services/{unit}/logs/check)
+	CheckServiceLogs(w http.ResponseWriter, r *http.Request, machine MachineID, unit UnitName)
+	// PreviewRestartService Preview restarting a system service, or running a failed job again
+	// (POST /machines/{machine}/services/{unit}/restart)
+	PreviewRestartService(w http.ResponseWriter, r *http.Request, machine MachineID, unit UnitName)
 	// PreviewSnapshotGuest Preview taking a snapshot of a guest's disks
 	// (POST /machines/{machine}/snapshots)
 	PreviewSnapshotGuest(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -6454,6 +6538,76 @@ func (siw *ServerInterfaceWrapper) PreviewChangeGuest(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// CheckServiceLogs operation middleware
+func (siw *ServerInterfaceWrapper) CheckServiceLogs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "unit" -------------
+	var unit UnitName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "unit", r.PathValue("unit"), &unit, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "unit", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckServiceLogs(w, r, machine, unit)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRestartService operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRestartService(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "unit" -------------
+	var unit UnitName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "unit", r.PathValue("unit"), &unit, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "unit", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRestartService(w, r, machine, unit)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewSnapshotGuest operation middleware
 func (siw *ServerInterfaceWrapper) PreviewSnapshotGuest(w http.ResponseWriter, r *http.Request) {
 
@@ -7733,6 +7887,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/terminal/grant", wrapper.PreviewTerminalGrant)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/console/check", wrapper.CheckConsole)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/console/grant", wrapper.PreviewConsoleGrant)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/services/{unit}/logs/check", wrapper.CheckServiceLogs)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/services/{unit}/restart", wrapper.PreviewRestartService)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/inspect", wrapper.PreviewInspect)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/install", wrapper.PreviewInstall)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/time-zone", wrapper.PreviewTimeZone)
@@ -13334,6 +13490,122 @@ func (response PreviewChangeGuest422JSONResponse) VisitPreviewChangeGuestRespons
 	return err
 }
 
+type CheckServiceLogsRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Unit    UnitName  `json:"unit"`
+}
+
+type CheckServiceLogsResponseObject interface {
+	VisitCheckServiceLogsResponse(w http.ResponseWriter) error
+}
+
+type CheckServiceLogs200JSONResponse TerminalCheck
+
+func (response CheckServiceLogs200JSONResponse) VisitCheckServiceLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckServiceLogs401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CheckServiceLogs401JSONResponse) VisitCheckServiceLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckServiceLogs404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CheckServiceLogs404JSONResponse) VisitCheckServiceLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartServiceRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Unit    UnitName  `json:"unit"`
+}
+
+type PreviewRestartServiceResponseObject interface {
+	VisitPreviewRestartServiceResponse(w http.ResponseWriter) error
+}
+
+type PreviewRestartService201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRestartService201JSONResponse) VisitPreviewRestartServiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartService401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRestartService401JSONResponse) VisitPreviewRestartServiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartService404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRestartService404JSONResponse) VisitPreviewRestartServiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartService422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRestartService422JSONResponse) VisitPreviewRestartServiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewSnapshotGuestRequestObject struct {
 	Machine MachineID `json:"machine"`
 	Body    *PreviewSnapshotGuestJSONRequestBody
@@ -17232,6 +17504,12 @@ type StrictServerInterface interface {
 	// PreviewChangeGuest Preview giving a guest processors, memory and a larger disk
 	// (POST /machines/{machine}/resources)
 	PreviewChangeGuest(ctx context.Context, request PreviewChangeGuestRequestObject) (PreviewChangeGuestResponseObject, error)
+	// CheckServiceLogs Whether one may read a service's logs now
+	// (GET /machines/{machine}/services/{unit}/logs/check)
+	CheckServiceLogs(ctx context.Context, request CheckServiceLogsRequestObject) (CheckServiceLogsResponseObject, error)
+	// PreviewRestartService Preview restarting a system service, or running a failed job again
+	// (POST /machines/{machine}/services/{unit}/restart)
+	PreviewRestartService(ctx context.Context, request PreviewRestartServiceRequestObject) (PreviewRestartServiceResponseObject, error)
 	// PreviewSnapshotGuest Preview taking a snapshot of a guest's disks
 	// (POST /machines/{machine}/snapshots)
 	PreviewSnapshotGuest(ctx context.Context, request PreviewSnapshotGuestRequestObject) (PreviewSnapshotGuestResponseObject, error)
@@ -19905,6 +20183,60 @@ func (sh *strictHandler) PreviewChangeGuest(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewChangeGuestResponseObject); ok {
 		if err := validResponse.VisitPreviewChangeGuestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckServiceLogs operation middleware
+func (sh *strictHandler) CheckServiceLogs(w http.ResponseWriter, r *http.Request, machine MachineID, unit UnitName) {
+	var request CheckServiceLogsRequestObject
+
+	request.Machine = machine
+	request.Unit = unit
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckServiceLogs(ctx, request.(CheckServiceLogsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckServiceLogs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckServiceLogsResponseObject); ok {
+		if err := validResponse.VisitCheckServiceLogsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRestartService operation middleware
+func (sh *strictHandler) PreviewRestartService(w http.ResponseWriter, r *http.Request, machine MachineID, unit UnitName) {
+	var request PreviewRestartServiceRequestObject
+
+	request.Machine = machine
+	request.Unit = unit
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRestartService(ctx, request.(PreviewRestartServiceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRestartService")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRestartServiceResponseObject); ok {
+		if err := validResponse.VisitPreviewRestartServiceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

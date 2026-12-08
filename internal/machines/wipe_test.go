@@ -88,6 +88,9 @@ func (s *wipeSession) Close() error           { return nil }
 func (s *wipeSession) Shell(context.Context, int, int) (sshconn.Shell, error) {
 	return nil, errors.New("no shell")
 }
+func (s *wipeSession) Follow(context.Context, string) (io.ReadCloser, error) {
+	return nil, errors.New("nothing to follow")
+}
 func (s *wipeSession) Stream(ctx context.Context, script string, r io.Reader) ([]byte, error) {
 	in, err := io.ReadAll(r)
 	if err != nil {

@@ -1,0 +1,54 @@
+#!/bin/sh
+# A stand-in for systemctl, for the services script's test: a few units as
+# systemd shows them, and which targets run.
+case "$1" in
+is-system-running)
+	echo running
+	;;
+list-units)
+	printf '%s\n' \
+		"ssh.service loaded active running OpenBSD Secure Shell server" \
+		"apparmor.service loaded active exited Load AppArmor profiles" \
+		"corosync.service loaded inactive dead Corosync Cluster Engine" \
+		"never.service loaded inactive dead Never started since boot" \
+		"cloud-init-main.service loaded inactive dead Cloud-init: Single Process" \
+		"fw-reload.service loaded inactive dead Reload with a firewall" \
+		"stopped.service loaded inactive dead Stopped by hand"
+	;;
+list-unit-files)
+	printf '%s\n' "ssh.service enabled enabled" "gone.service enabled enabled"
+	;;
+is-active)
+	for unit; do :; done
+	case "$unit" in
+	multi-user.target | cloud-init.target) exit 0 ;;
+	esac
+	exit 3
+	;;
+show)
+	# The wanting units of one unit, as the script asks for them.
+	if [ "$4" = WantedBy ] && [ "$7" = --value ]; then
+		case "$2" in
+		never.service | stopped.service) printf 'multi-user.target\n\n' ;;
+		cloud-init-main.service) printf 'cloud-init.target\n\n' ;;
+		*) printf '\n\n' ;;
+		esac
+		exit 0
+	fi
+	seen=no
+	for unit; do
+		[ "$seen" = yes ] || { [ "$unit" = -- ] && seen=yes; continue; }
+		case "$unit" in
+		ssh.service) printf 'Type=notify\nId=ssh.service\nLoadState=loaded\nActiveState=active\nSubState=running\nUnitFileState=enabled\nConditionResult=yes\nConditionTimestampMonotonic=1200\nResult=success\nDescription=OpenBSD Secure Shell server\n' ;;
+		apparmor.service) printf 'Type=oneshot\nId=apparmor.service\nLoadState=loaded\nActiveState=active\nSubState=exited\nUnitFileState=enabled\nConditionResult=yes\nConditionTimestampMonotonic=1100\nResult=success\nDescription=Load AppArmor profiles\n' ;;
+		corosync.service) printf 'Type=notify\nId=corosync.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileState=enabled\nConditionResult=no\nConditionTimestampMonotonic=1300\nResult=success\nDescription=Corosync Cluster Engine\n' ;;
+		never.service) printf 'Type=simple\nId=never.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileState=enabled\nConditionResult=no\nConditionTimestampMonotonic=0\nResult=success\nDescription=Never started since boot\n' ;;
+		cloud-init-main.service) printf 'Type=notify\nId=cloud-init-main.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileState=enabled\nConditionResult=yes\nConditionTimestampMonotonic=1400\nResult=success\nDescription=Cloud-init: Single Process\n' ;;
+		fw-reload.service) printf 'Type=simple\nId=fw-reload.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileState=enabled\nConditionResult=no\nConditionTimestampMonotonic=0\nResult=success\nDescription=Reload with a firewall\n' ;;
+		stopped.service) printf 'Type=simple\nId=stopped.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileState=enabled\nConditionResult=yes\nConditionTimestampMonotonic=1500\nResult=success\nDescription=Stopped by hand\n' ;;
+		gone.service) printf 'Id=gone.service\nLoadState=not-found\nActiveState=inactive\n' ;;
+		esac
+		echo
+	done
+	;;
+esac

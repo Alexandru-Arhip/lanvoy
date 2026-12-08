@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -61,6 +62,11 @@ type Machine interface {
 	// Shell opens the account's login shell on a terminal of cols by rows,
 	// as a person at a keyboard would.
 	Shell(ctx context.Context, cols, rows int) (Shell, error)
+
+	// Follow runs script and returns what it prints as it prints it, its
+	// standard error merged in, until it ends. Closing the stream closes the
+	// script's input, which a script that runs until stopped watches.
+	Follow(ctx context.Context, script string) (io.ReadCloser, error)
 
 	Close() error
 }
@@ -278,6 +284,52 @@ func (s *shell) Close() error {
 	s.stop()
 	_ = s.writer.CloseWithError(io.EOF)
 	return s.session.Close()
+}
+
+func (m *machine) Follow(_ context.Context, script string) (io.ReadCloser, error) {
+	session, err := m.client.NewSession()
+	if err != nil {
+		return nil, fmt.Errorf("open a session: %w", err)
+	}
+	input, err := session.StdinPipe()
+	if err != nil {
+		_ = session.Close()
+		return nil, err
+	}
+	output, writer := io.Pipe()
+	session.Stdout, session.Stderr = writer, writer
+	if err := session.Start(script); err != nil {
+		_ = session.Close()
+		return nil, fmt.Errorf("start the script: %w", err)
+	}
+	// When the script ends, what it printed ends too.
+	go func() {
+		err := session.Wait()
+		if err == nil {
+			err = io.EOF
+		}
+		_ = writer.CloseWithError(err)
+	}()
+	return &follow{session: session, input: input, output: output}, nil
+}
+
+// follow is a script's output as it runs.
+type follow struct {
+	session *ssh.Session
+	input   io.WriteCloser
+	output  *io.PipeReader
+	once    sync.Once
+}
+
+func (f *follow) Read(p []byte) (int, error) { return f.output.Read(p) }
+
+func (f *follow) Close() error {
+	f.once.Do(func() {
+		_ = f.input.Close()
+		_ = f.session.Close()
+		_ = f.output.Close()
+	})
+	return nil
 }
 
 func (m *machine) Close() error {

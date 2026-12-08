@@ -104,6 +104,13 @@ func targetClusters(targets []string) []int64 {
 	return targetIDs(targets, "cluster:")
 }
 
+// targetWorkloads returns the machines among a change's targets whose
+// workloads alone it acts on, as restarting a system service does: a scope
+// on the machine at any level covers them.
+func targetWorkloads(targets []string) []int64 {
+	return targetIDs(targets, "workloads:")
+}
+
 func targetIDs(targets []string, prefix string) []int64 {
 	var ids []int64
 	for _, t := range targets {
@@ -128,10 +135,11 @@ type reach struct {
 // reaches reads what scopes say about the machines and clusters among
 // targets, for person. A machine is covered by a whole scope on it, or on
 // the cluster it is a member or a guest of, or by its cluster's guests scope
-// for a guest, as accounts.coverage reads them.
+// for a guest, as accounts.coverage reads them; its workloads, by any of its
+// scopes, whatever the level.
 func (s *Service) reaches(ctx context.Context, person int64, targets []string) ([]reach, error) {
-	ids, clusters := targetMachines(targets), targetClusters(targets)
-	if len(ids) == 0 && len(clusters) == 0 {
+	ids, clusters, workloads := targetMachines(targets), targetClusters(targets), targetWorkloads(targets)
+	if len(ids) == 0 && len(clusters) == 0 && len(workloads) == 0 {
 		return nil, nil
 	}
 	rows, err := s.db.Query(ctx, `
@@ -142,13 +150,20 @@ func (s *Service) reaches(ctx context.Context, person int64, targets []string) (
 		                     AND a.disabled_at IS NULL AND a.password_hash IS NOT NULL)
 		FROM live.machines m WHERE m.id = ANY($1)
 		UNION ALL
+		SELECT m.id, m.host_name, m.approval_for_every_change,
+		       EXISTS (SELECT FROM accounts.coverage v WHERE v.machine_id = m.id AND v.person_id = $2),
+		       NOT EXISTS (SELECT FROM accounts.coverage v JOIN accounts.accounts a ON a.person_id = v.person_id
+		                   WHERE v.machine_id = m.id AND a.role = 'admin'
+		                     AND a.disabled_at IS NULL AND a.password_hash IS NOT NULL)
+		FROM live.machines m WHERE m.id = ANY($4)
+		UNION ALL
 		SELECT c.id, 'the cluster ' || c.name, false,
 		       EXISTS (SELECT FROM accounts.scopes s WHERE s.cluster_id = c.id AND s.person_id = $2 AND s.level = 'whole'),
 		       NOT EXISTS (SELECT FROM accounts.scopes s JOIN accounts.accounts a ON a.person_id = s.person_id
 		                   WHERE s.cluster_id = c.id AND s.level = 'whole' AND a.role = 'admin'
 		                     AND a.disabled_at IS NULL AND a.password_hash IS NOT NULL)
 		FROM live.clusters c WHERE c.id = ANY($3)
-		ORDER BY 2, 1`, ids, person, clusters)
+		ORDER BY 2, 1`, ids, person, clusters, workloads)
 	if err != nil {
 		return nil, err
 	}

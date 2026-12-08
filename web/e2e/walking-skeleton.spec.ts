@@ -222,6 +222,44 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     timeout: 15_000,
   });
 
+  // lab-1's services: ssh runs, and its logs show Grace's sign-in for the
+  // terminal; restarting systemd-timesyncd, which no other unit needs,
+  // needs no approval, and it runs again.
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(page.getByTestId("service-ssh.service")).toContainText(
+    "running",
+    { timeout: 60_000 },
+  );
+  await page
+    .getByRole("button", { name: "Read the logs of ssh.service" })
+    .click();
+  await expect(page.getByTestId("logs-state")).toHaveText(
+    "The logs of ssh.service are open.",
+    { timeout: 30_000 },
+  );
+  await expect(page.getByTestId("logs")).toContainText(
+    "Accepted publickey for grace",
+    { timeout: 30_000 },
+  );
+  await page.getByRole("button", { name: "Close the logs" }).click();
+  await page
+    .getByRole("button", {
+      name: "Preview restarting systemd-timesyncd.service",
+    })
+    .click();
+  await expect(
+    page.getByText(
+      "Restart systemd-timesyncd.service on lab-1 and check it is still running 5 seconds later",
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await startAndSucceed(page);
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(
+    page.getByTestId("service-systemd-timesyncd.service"),
+  ).toContainText("running");
+
   // A local user on lab-1: created, then removed with its files, which
   // needs approval.
   await page.getByRole("link", { name: "Local users" }).click();
@@ -302,7 +340,9 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(page.getByTestId("updates")).toContainText(/waiting|No update/, {
     timeout: 60_000,
   });
-  await page.getByRole("button", { name: "Preview restarting" }).click();
+  await page
+    .getByRole("button", { name: "Preview restarting", exact: true })
+    .click();
   await approveOwn(page);
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByTestId("state")).toHaveText("succeeded", {

@@ -1,0 +1,17 @@
+#!/bin/sh
+# A stand-in for journalctl, for the services script's test: what systemd
+# logged this boot about a unit that ended on its own, and about one stopped
+# by hand.
+case "$2" in
+cloud-init-main.service)
+	printf '%s\n' "Starting cloud-init-main.service - Cloud-init: Single Process..." \
+		"Started cloud-init-main.service - Cloud-init: Single Process." \
+		"cloud-init-main.service: Deactivated successfully."
+	;;
+stopped.service)
+	printf '%s\n' "Started stopped.service - Stopped by hand." "listening" \
+		"Stopping stopped.service - Stopped by hand..." \
+		"stopped.service: Deactivated successfully." \
+		"Stopped stopped.service - Stopped by hand."
+	;;
+esac

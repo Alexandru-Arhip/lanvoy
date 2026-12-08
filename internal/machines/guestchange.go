@@ -695,6 +695,7 @@ func (st *forgetGuestStep) Do(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.clearServiceFlags(ctx, st.m.ID, nil)
 	s.notify(st.m.ID)
 	return nil
 }

@@ -74,6 +74,12 @@ func (c *Console) WaitForWithin(text string, limit time.Duration) string {
 	}
 }
 
+// Forget skips what the console showed so far: the next wait finds only what
+// it shows from now on.
+func (c *Console) Forget() {
+	c.offset = len(c.Shown())
+}
+
 // Shown returns all the console showed.
 func (c *Console) Shown() string {
 	c.mu.Lock()

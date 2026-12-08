@@ -1359,6 +1359,69 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/services/{unit}/logs:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+      - $ref: "#/components/parameters/UnitName"
+    get:
+      operationId: serviceLogs
+      tags: [websocket]
+      summary: A system service's logs, as a WebSocket
+      description: |
+        Upgrades to a WebSocket carrying the service's log, read through
+        Lanvoy's own account: binary messages carry its latest 200 lines,
+        then each new one; what the page sends is ignored. It opens for a
+        service the machine's last read found, on an adopted machine that
+        answers and that one's scopes cover at any level, and closes once
+        they no longer do. Each reading enters the history, without its
+        lines. From the same origin only.
+      responses:
+        "101":
+          description: Switching to the WebSocket.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /machines/{machine}/services/{unit}/logs/check:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+      - $ref: "#/components/parameters/UnitName"
+    get:
+      operationId: checkServiceLogs
+      summary: Whether one may read a service's logs now
+      description: A browser's WebSocket cannot read why an upgrade was refused; the page asks here first.
+      responses:
+        "200":
+          description: Whether the logs open, or may not, and why.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TerminalCheck"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /machines/{machine}/services/{unit}/restart:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+      - $ref: "#/components/parameters/UnitName"
+    post:
+      operationId: previewRestartService
+      summary: Preview restarting a system service, or running a failed job again
+      description: |
+        A change: Lanvoy restarts the unit and checks a daemon is still
+        running 5 seconds later, or a job ends successfully. It is risky only
+        when other running units restart along with it. A scope on the
+        machine at any level covers it.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /machines/{machine}/inspect:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -3246,6 +3309,14 @@ components:
       schema:
         type: integer
         format: int64
+    UnitName:
+      name: unit
+      in: path
+      required: true
+      description: A system service's unit, such as ssh.service.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9:_.\\@-]+\.service$'
     PoolName:
       name: pool
       in: path
@@ -4893,6 +4964,8 @@ components:
           $ref: "#/components/schemas/MachineUpdates"
         network:
           $ref: "#/components/schemas/MachineNetwork"
+        services:
+          $ref: "#/components/schemas/MachineServices"
         reachable:
           type: boolean
         missedReads:
@@ -4926,6 +4999,46 @@ components:
           format: date-time
         cluster:
           $ref: "#/components/schemas/MachineCluster"
+    MachineServices:
+      type: object
+      description: |
+        What the last read found of a machine's system services: its daemons,
+        those that run, start or stop or start at boot, and every unit that
+        failed; those that need attention first, then by name. Absent until
+        read.
+      required: [state, units]
+      properties:
+        state:
+          description: The system's state, as systemctl is-system-running tells it, such as starting, running or degraded.
+          type: string
+        units:
+          type: array
+          items:
+            $ref: "#/components/schemas/SystemService"
+    SystemService:
+      type: object
+      required: [unit, description, state, atBoot, daemon, restartable, result]
+      properties:
+        unit:
+          type: string
+        description:
+          type: string
+        state:
+          description: Ended, when a daemon that starts at boot ended on its own; skipped, when systemd did not start it, since its conditions are not met.
+          type: string
+          enum: [running, starting, stopping, stopped, ended, failed, skipped]
+        atBoot:
+          description: Whether it starts at boot, as people say it.
+          type: string
+        daemon:
+          description: It keeps running; otherwise it is a job that runs once.
+          type: boolean
+        restartable:
+          description: Lanvoy offers to restart it, or to run a failed job again.
+          type: boolean
+        result:
+          description: How it last ended, as systemd says it, such as success, exit-code or timeout.
+          type: string
     MachineCluster:
       type: object
       description: |
@@ -6276,7 +6389,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, plan edit, USB stick, inventory edit, identity change, machine gone, encryption key shown]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, log reading, plan edit, USB stick, inventory edit, identity change, machine gone, encryption key shown]
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.

@@ -1,11 +1,12 @@
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import type { Schemas } from "../api/client";
 import { when } from "../format";
@@ -1723,6 +1724,232 @@ describe("the terminal", () => {
       "your scopes do not cover",
     );
     expect(screen.queryByTestId("terminal")).toBeNull();
+  });
+});
+
+describe("a machine's services", () => {
+  const lab1 = {
+    id: 3,
+    systemUuid: "8d81009b-2d94-4d01-bfd9-f92ebd3808c6",
+    serialNumber: "",
+    osReached: true,
+    address: "192.168.150.11",
+    state: "adopted",
+    connectedAt: "2026-11-26T10:00:00Z",
+    readAt: "2026-11-26T10:05:00Z",
+    hostName: "lab-1",
+    distribution: "debian",
+    version: "13",
+    kernel: "6.12.57+deb13-amd64",
+    startedAt: "2026-11-26T09:00:00Z",
+    timeZone: "Etc/UTC",
+    products: [],
+    approvalForEveryChange: false,
+    localUsers: [],
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+    services: {
+      state: "degraded",
+      units: [
+        {
+          unit: "chrony.service",
+          description: "chrony, an NTP client/server",
+          state: "failed",
+          atBoot: "yes",
+          daemon: true,
+          restartable: true,
+          result: "exit-code",
+        },
+        {
+          unit: "systemd-networkd-wait-online.service",
+          description: "Wait for Network to be Configured",
+          state: "failed",
+          atBoot: "yes",
+          daemon: false,
+          restartable: true,
+          result: "timeout",
+        },
+        {
+          unit: "cloud-init-main.service",
+          description: "Cloud-init: Single Process",
+          state: "ended",
+          atBoot: "yes",
+          daemon: true,
+          restartable: true,
+          result: "success",
+        },
+        {
+          unit: "smartmontools.service",
+          description:
+            "Self Monitoring and Reporting Technology (SMART) Daemon",
+          state: "skipped",
+          atBoot: "yes",
+          daemon: true,
+          restartable: false,
+          result: "success",
+        },
+        {
+          unit: "ssh.service",
+          description: "OpenBSD Secure Shell server",
+          state: "running",
+          atBoot: "yes",
+          daemon: true,
+          restartable: true,
+          result: "success",
+        },
+      ],
+    },
+  };
+  const machine = {
+    method: "GET",
+    path: "/machines/3",
+    status: 200,
+    body: lab1,
+  };
+
+  test("each shows its state, and a restart where Lanvoy offers one", async () => {
+    const requests = renderApp("/machines/3", [
+      session,
+      machine,
+      {
+        method: "POST",
+        path: "/machines/3/services/chrony.service/restart",
+        status: 201,
+        body: { ...report, change: 21 },
+      },
+      { method: "GET", path: "/changes/21", status: 200, body: report },
+    ]);
+    const rows = within(await screen.findByTestId("services")).getAllByRole(
+      "row",
+    );
+    expect(rows.slice(1).map((r) => r.textContent)).toEqual([
+      "chrony.servicechrony, an NTP client/serverfailed (exit-code)yesLogs Restart",
+      "systemd-networkd-wait-online.serviceWait for Network to be Configuredfailed (timeout)yesLogs Run again",
+      "cloud-init-main.serviceCloud-init: Single Processended on its ownyesLogs Restart",
+      "smartmontools.serviceSelf Monitoring and Reporting Technology (SMART) Daemonskipped: its conditions are not metyesLogs ",
+      "ssh.serviceOpenBSD Secure Shell serverrunningyesLogs Restart",
+    ]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview restarting chrony.service" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) =>
+            r.method === "POST" &&
+            r.path === "/api/v1/machines/3/services/chrony.service/restart",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test("a machine not read yet says so", async () => {
+    renderApp("/machines/3", [
+      session,
+      { ...machine, body: { ...lab1, services: undefined } },
+    ]);
+    expect(
+      (await screen.findByRole("heading", { name: "Services" }))
+        .nextElementSibling?.textContent,
+    ).toBe("Not read yet.");
+  });
+
+  test("logs that may not open say why", async () => {
+    renderApp("/machines/3", [
+      session,
+      machine,
+      {
+        method: "GET",
+        path: "/machines/3/services/ssh.service/logs/check",
+        status: 200,
+        body: {
+          state: "not allowed",
+          reason: "no logs may open there: your scopes do not cover lab-1",
+        },
+      },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Read the logs of ssh.service",
+      }),
+    );
+    expect((await screen.findByTestId("logs-state")).textContent).toBe(
+      "no logs may open there: your scopes do not cover lab-1.",
+    );
+  });
+
+  test("logs show their lines as they come, until closed", async () => {
+    const sockets: {
+      url: string;
+      closed: boolean;
+      onopen: (() => void) | null;
+      onmessage: ((e: { data: ArrayBuffer }) => void) | null;
+      onclose: ((e: { reason: string }) => void) | null;
+    }[] = [];
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        url: string;
+        closed = false;
+        binaryType = "";
+        readyState = 0;
+        onopen: (() => void) | null = null;
+        onmessage: ((e: { data: ArrayBuffer }) => void) | null = null;
+        onclose: ((e: { reason: string }) => void) | null = null;
+        constructor(url: string) {
+          this.url = url;
+          sockets.push(this);
+        }
+        close() {
+          this.closed = true;
+        }
+      },
+    );
+    renderApp("/machines/3", [
+      session,
+      machine,
+      {
+        method: "GET",
+        path: "/machines/3/services/ssh.service/logs/check",
+        status: 200,
+        body: { state: "allowed", reason: "" },
+      },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Read the logs of ssh.service",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        sockets.some((s) =>
+          s.url.endsWith("/api/v1/machines/3/services/ssh.service/logs"),
+        ),
+      ).toBe(true);
+    });
+    const socket = sockets.find((s) => s.url.endsWith("/logs"));
+    const encoder = new TextEncoder();
+    act(() => {
+      socket?.onopen?.();
+      socket?.onmessage?.({
+        data: encoder.encode(
+          "sshd started\nAccepted publickey for ada\nDisconn",
+        ).buffer,
+      });
+      socket?.onmessage?.({
+        data: encoder.encode("ected from ada\n").buffer,
+      });
+    });
+    expect(screen.getByTestId("logs-state").textContent).toBe(
+      "The logs of ssh.service are open.",
+    );
+    expect(screen.getByTestId("logs").textContent).toBe(
+      "sshd started\nAccepted publickey for ada\nDisconnected from ada",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close the logs" }));
+    expect(screen.queryByTestId("service-logs")).toBeNull();
+    expect(socket?.closed).toBe(true);
   });
 });
 

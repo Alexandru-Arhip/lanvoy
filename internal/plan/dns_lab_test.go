@@ -183,12 +183,14 @@ func TestLabDNS(t *testing.T) {
 
 	// An address in data.lab is flagged until the lab's DNS has its record.
 	// dnsmasq answers "no such name" for the name, and forwards the address,
-	// whose name it does not have, to no answer.
+	// whose name it does not have, to the resolver of the network the lab
+	// runs in: some answer "no such name" too, others do not answer.
 	if _, err := s.Assign(ctx, grace, AssignmentInput{Address: netip.MustParseAddr("10.20.0.1"), Machine: lab1.id, Interface: "br0.20"}); err != nil {
 		t.Fatal(err)
 	}
 	s.dnsWork.Wait()
-	if got := dnsFlag(); !strings.Contains(got, "lab-1.data.lab has no address; no DNS server of the plan's, 192.168.150.1, answers for the name of 10.20.0.1") {
+	if got := dnsFlag(); !strings.Contains(got, "lab-1.data.lab has no address; 10.20.0.1 has no name") &&
+		!strings.Contains(got, "lab-1.data.lab has no address; no DNS server of the plan's, 192.168.150.1, answers for the name of 10.20.0.1") {
 		t.Fatalf("the missing record's flag is %q", got)
 	}
 	if out, err := labDNSRecord(ctx, "add"); err != nil {

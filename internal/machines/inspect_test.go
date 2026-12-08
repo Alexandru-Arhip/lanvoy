@@ -160,6 +160,9 @@ func (s *bootSession) HostKey() ssh.PublicKey { return s.hostKey }
 func (s *bootSession) Shell(context.Context, int, int) (sshconn.Shell, error) {
 	return nil, errors.New("no shell")
 }
+func (s *bootSession) Follow(context.Context, string) (io.ReadCloser, error) {
+	return nil, errors.New("nothing to follow")
+}
 func (s *bootSession) Close() error { return nil }
 
 // pretendBootImage writes a boot image as boot/build.sh lays its settings

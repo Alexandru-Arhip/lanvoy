@@ -168,6 +168,9 @@ func (s *stickSession) HostKey() ssh.PublicKey { return s.hostKey }
 func (s *stickSession) Shell(context.Context, int, int) (sshconn.Shell, error) {
 	return nil, errors.New("no shell")
 }
+func (s *stickSession) Follow(context.Context, string) (io.ReadCloser, error) {
+	return nil, errors.New("nothing to follow")
+}
 func (s *stickSession) Close() error { return nil }
 
 // restart starts the installer Lanvoy wrote over the stick, which installs

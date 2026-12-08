@@ -104,8 +104,15 @@ func TestLabUpdates(t *testing.T) {
 		}
 	}
 
-	// One installed by hand is an outside change.
-	first := machine("lab-1").Updates.Pending[0]
+	// One installed by hand is an outside change: the first that upgrades a
+	// package the machine has, since a new kernel comes as a package new to
+	// it, which apt-get does not install as an upgrade.
+	pending := machine("lab-1").Updates.Pending
+	at := slices.IndexFunc(pending, func(u Update) bool { return u.From != "" })
+	if at < 0 {
+		t.Fatalf("no update on lab-1 upgrades a package it has: %+v", pending)
+	}
+	first := pending[at]
 	byHand(lab[0].address, "sudo DEBIAN_FRONTEND=noninteractive apt-get -q -y install --only-upgrade "+first.Name+" >/dev/null")
 	if err := svc.ObserveOnce(ctx); err != nil {
 		t.Fatalf("observe: %v", err)

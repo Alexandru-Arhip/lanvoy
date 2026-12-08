@@ -219,12 +219,12 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 				SET read_at = $2, host_name = $3, distribution = $4, version = $5, kernel = $6,
 				    started_at = $7, time_zone = $8, boot_id = $9, products = $10, local_users = $11, settings = $12, packages = $13, updates = $14, network = $15,
 				    serial_number = CASE WHEN $16 <> '' THEN $16 ELSE serial_number END,
-				    maker = $17, model = $18, virtualization = $19, hardware = $20, answered_uuid = NULL, answered_serial = '',
+				    maker = $17, model = $18, virtualization = $19, hardware = $20, services = $21, answered_uuid = NULL, answered_serial = '',
 				    reachable = true, missed_reads = 0, read_error = ''
 				WHERE id = $1`,
 				id, now, facts.HostName, facts.Distribution, facts.Version, facts.Kernel,
 				facts.StartedAt, facts.TimeZone, facts.BootID, facts.Products, facts.Users, facts.Settings, facts.Packages, updates, facts.Network, serial,
-				maker, model, facts.Virtualization, facts.Hardware); err != nil {
+				maker, model, facts.Virtualization, facts.Hardware, facts.Services); err != nil {
 				return err
 			}
 			if err := s.recordSeen(ctx, tx, m, facts.Network, now); err != nil {
@@ -263,6 +263,7 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 	if err == nil && readErr == nil {
 		_ = s.flagPlan(ctx, m, facts.Network)
 		_ = s.checkSupport(ctx, m, facts)
+		s.flagServices(ctx, m, facts.Services)
 		// The interface's rounds keep the asset of a machine that has one.
 		if m.Management == nil {
 			m.Virtualization = facts.Virtualization

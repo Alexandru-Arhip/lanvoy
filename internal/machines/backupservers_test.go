@@ -204,7 +204,11 @@ func TestConnectingABackupServerCreatesLanvoysAccountAndTrustsItsCertificate(t *
 		t.Fatalf("datastores: %+v", server.Datastores)
 	}
 	// The token Lanvoy keeps is sealed, and works.
-	if n := b.count(t, "SELECT count(*) FROM live.backup_servers WHERE token_id = $1 AND position($2::bytea IN token_secret) = 0", BackupAPIToken, []byte("-")); n != 1 {
+	secret := b.srv.Secret(BackupAPIToken)
+	if secret == "" {
+		t.Fatal("the backup server holds no token for Lanvoy")
+	}
+	if n := b.count(t, "SELECT count(*) FROM live.backup_servers WHERE token_id = $1 AND length(token_secret) > 0 AND position($2::bytea IN token_secret) = 0", BackupAPIToken, []byte(secret)); n != 1 {
 		t.Fatalf("%d backup servers keep a sealed token", n)
 	}
 }
