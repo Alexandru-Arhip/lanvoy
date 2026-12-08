@@ -81,3 +81,10 @@ td {
   background: #000;
   padding: 0.25rem;
 }
+
+/* A service's logs scroll within a box of their own. */
+.logs {
+  max-height: 32rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}

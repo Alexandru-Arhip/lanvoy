@@ -55,6 +55,9 @@ func (c *fakeConn) HostKey() ssh.PublicKey                                    { 
 func (c *fakeConn) Shell(context.Context, int, int) (sshconn.Shell, error) {
 	return c.shell, nil
 }
+func (c *fakeConn) Follow(context.Context, string) (io.ReadCloser, error) {
+	return nil, errors.New("nothing to follow")
+}
 func (c *fakeConn) Close() error { return nil }
 
 // fakeConsole echoes what is typed, until closed.
@@ -86,6 +89,22 @@ type fakeMachines struct {
 	shells    []*fakeShell
 	consoles  []*fakeConsole
 	noConsole error
+	// logs are the readings of services' logs opened, each echoing what is
+	// written to it.
+	logs []*fakeConsole
+}
+
+func (m *fakeMachines) ServiceLogs(ctx context.Context, id int64, unit string) (io.ReadCloser, error) {
+	mm, err := m.Machine(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := mm.Services.Unit(unit); !ok {
+		return nil, machines.ErrNoService
+	}
+	k := newFakeConsole()
+	m.logs = append(m.logs, k)
+	return k, nil
 }
 
 func (m *fakeMachines) ConsoleOffered(ctx context.Context, id int64) (machines.Machine, error) {

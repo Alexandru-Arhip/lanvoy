@@ -22,7 +22,7 @@ A scope is a cluster or a machine, at one of three levels, read downward along *
 - A person can hold several scopes.
 - A member's own scope covers that member alone, whichever guests it hosts, so moving a guest never changes who may change it. Its cluster's scope, at the whole or guests level, or a scope on the guest itself, covers a guest. Previews still follow **runs on**: stopping a member shows the guests it hosts.
 - Everyone sees everything; a scope limits only what a person can change.
-- Logs are the exception: reading a workload's logs needs a scope that covers it, at any level, because logs carry data, not only the shape of the infrastructure.
+- Logs are the exception: reading a workload's logs needs a scope that covers it, at any level, because logs carry data, not only the shape of the infrastructure. Each reading enters the history.
 - A change whose preview reaches outside the person's scopes needs approval from an admin whose scopes cover what is affected. When no active admin's scopes cover a machine, any admin approves changes reaching it, so that no machine becomes one no one can change.
 - A cluster or machine can be marked so that every change reaching it needs approval, not only risky ones, whoever asks.
 - Connecting a machine or a cluster gives the person who asked for it the whole scope on it. Every other scope is given or removed by an admin.

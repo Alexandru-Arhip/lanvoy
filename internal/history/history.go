@@ -32,6 +32,7 @@ const (
 	AccountCaughtUp = "account caught up"
 	TerminalSession = "terminal session"
 	ConsoleSession  = "console session"
+	LogReading      = "log reading"
 	PlanEdit        = "plan edit"
 	USBStick        = "USB stick"
 	InventoryEdit   = "inventory edit"

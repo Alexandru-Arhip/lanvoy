@@ -41,6 +41,8 @@ type Facts struct {
 	updates *updatesRead
 	// Network is what the read found of its network; nil until read.
 	Network *Network
+	// Services are its daemons and failed units; nil until read.
+	Services *SystemServices
 
 	// BootID changes at every start, so a new one means a restart.
 	BootID string
@@ -270,7 +272,7 @@ lanvoy=no
 if [ -f /etc/default/grub.d/90-lanvoy-console.cfg ] || [ -f /etc/kernel/lanvoy-console ]; then lanvoy=yes; fi
 printf 'console=%s %s %s %s %s\n' "$boot" "$(has_serial "$next")" "$(has_serial "$(cat /proc/cmdline)")" "$(systemctl is-active serial-getty@ttyS0 2>/dev/null)" "$lanvoy"
 printf 'settings_read=yes\n'
-` + readHardwareShell + readPackagesShell + readUpdatesShell + readNetworkShell + readResolversShell
+` + readHardwareShell + readPackagesShell + readUpdatesShell + readNetworkShell + readResolversShell + readServicesShell
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -283,7 +285,7 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 	values := map[string]string{}
 	var users []LocalUser
 	var chosen []Package
-	var upgrades []string
+	var upgrades, services []string
 	parts := map[string][]string{}
 	lines := bufio.NewScanner(bytes.NewReader(out))
 	for lines.Scan() {
@@ -301,6 +303,10 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 		}
 		if key == "dpkg_upgrade" {
 			upgrades = append(upgrades, value)
+			continue
+		}
+		if key == "service" {
+			services = append(services, value)
 			continue
 		}
 		if key == "origin" {
@@ -340,6 +346,9 @@ func read(ctx context.Context, m sshconn.Machine) (Facts, error) {
 	}
 	if values["updates_read"] == "yes" {
 		f.updates = parseUpdatesRead(values, upgrades)
+	}
+	if values["services_read"] == "yes" {
+		f.Services = parseServices(values["service_state"], services)
 	}
 	if values["packages_read"] == "yes" {
 		slices.SortFunc(chosen, func(a, b Package) int { return strings.Compare(a.Name, b.Name) })

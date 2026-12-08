@@ -191,7 +191,16 @@ func TestLabImage(t *testing.T) {
 		t.Errorf("the restored machine serves the certificate %s, want the backup's %s", served, shownFingerprint)
 	}
 	grace.SignIn(t)
+	// The restore starts the consoles again, so the address may show twice
+	// before the restart: only what shows once Lanvoy stopped answering
+	// comes from the new boot.
 	d.Virsh("reboot", d.Name)
+	for deadline := time.Now().Add(2 * time.Minute); labtest.Serves(t, address); time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the restored machine still answers 2 minutes after it was told to restart")
+		}
+	}
+	console.Forget()
 	console.WaitForWithin("Open Lanvoy in a browser at:", 3*time.Minute)
 	labtest.WaitForHTTPS(t, address)
 	grace.SignIn(t)

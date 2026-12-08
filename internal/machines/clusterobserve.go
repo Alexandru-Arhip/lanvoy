@@ -625,6 +625,10 @@ func (s *Service) guestGone(ctx context.Context, tx pgx.Tx, h heldGuest, now tim
 	if _, err := tx.Exec(ctx, "DELETE FROM accounts.scopes WHERE machine_id = $1", h.machine); err != nil {
 		return err
 	}
+	// Its services' flags go with it.
+	if _, err := tx.Exec(ctx, "DELETE FROM live.flags WHERE subject LIKE $1", fmt.Sprintf("service:%d:%%", h.machine)); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, "INSERT INTO history.outside_changes (machine_id, fact, before, after) VALUES ($1, 'guest', $2, 'deleted')",
 		h.machine, guestLabel(h.guest))
 	return err

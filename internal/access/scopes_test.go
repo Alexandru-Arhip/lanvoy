@@ -59,6 +59,38 @@ func TestAChangeOutsideTheRequestersScopesOrOnAMarkedMachineNeedsApproval(t *tes
 	}
 }
 
+func TestAScopeAtAnyLevelCoversAMachinesWorkloads(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	ctx := t.Context()
+	lab1, lab2 := p.addMachine(t, "lab-1"), p.addMachine(t, "lab-2")
+	ada := p.create(t, "Ada Example", "ada", Engineer)
+	p.give(t, ada.ID, lab1, Workloads)
+	workloads := []string{fmt.Sprintf("workloads:%d", lab1)}
+	if reasons, err := p.svc.ScopeReasons(ctx, ada.ID, workloads); err != nil || len(reasons) != 0 {
+		t.Errorf("Ada's workloads scope on lab-1, restarting a service there: %q, %v", reasons, err)
+	}
+	if reasons, _ := p.svc.ScopeReasons(ctx, ada.ID, []string{fmt.Sprintf("machine:%d", lab1)}); !slices.Equal(reasons, []string{"it reaches outside its requester's scopes: lab-1"}) {
+		t.Errorf("Ada's workloads scope on lab-1, changing lab-1 itself: %q", reasons)
+	}
+	if reasons, _ := p.svc.ScopeReasons(ctx, ada.ID, []string{fmt.Sprintf("workloads:%d", lab2)}); !slices.Equal(reasons, []string{"it reaches outside its requester's scopes: lab-2"}) {
+		t.Errorf("Ada without a scope on lab-2: %q", reasons)
+	}
+
+	// An admin whose scope covers the workloads alone approves a change on
+	// them, and no other.
+	bob := p.create(t, "Bob Example", "bob", Admin)
+	p.setUp(t, bob, "a password long enough")
+	p.give(t, bob.ID, lab1, Workloads)
+	if may, err := p.svc.MayApprove(ctx, bob.ID, workloads); err != nil || !may {
+		t.Errorf("Bob approves a restart on lab-1: %v, %v", may, err)
+	}
+	p.give(t, p.grace, lab1, Whole)
+	if may, _ := p.svc.MayApprove(ctx, bob.ID, []string{fmt.Sprintf("machine:%d", lab1)}); may {
+		t.Error("Bob, with the workloads of lab-1, approves a change on lab-1 itself")
+	}
+}
+
 func TestOnlyAnAdminWhoseScopesCoverAChangeApprovesIt(t *testing.T) {
 	t.Parallel()
 	p := newPeople(t)

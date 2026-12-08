@@ -51,7 +51,7 @@ func TestTheInventoryIsEditedThroughTheAPI(t *testing.T) {
 	mistake := enter(ada, "/inventory/assets", `{"name": "Typo", "kind": "other"}`)
 	_, body = ada.do(t, http.MethodGet, fmt.Sprintf("/inventory/assets/%d", sw), "")
 	page := decode[AssetPage](t, body)
-	if a := page.Asset; a.Warranty != EndsSoon || a.PlacePath != "Bucharest / Room 2 / Rack A3" || a.Price != "1299.50" || a.PurchasedOn != "2024-02-01" ||
+	if a := page.Asset; a.Warranty != AssetWarrantyEndsSoon || a.PlacePath != "Bucharest / Room 2 / Rack A3" || a.Price != "1299.50" || a.PurchasedOn != "2024-02-01" ||
 		a.State != InUse || len(page.Edits) != 1 || page.Edits[0].Who != "Ada Example" {
 		t.Errorf("the switch's page is %s", body)
 	}

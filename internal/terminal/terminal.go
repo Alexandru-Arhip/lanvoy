@@ -74,13 +74,14 @@ func (k needsGrant) Error() string {
 }
 func (k needsGrant) Is(target error) bool { return target == ErrNeedsGrant }
 
-// Machines reaches machines as people, and their consoles; the machines
-// package provides it.
+// Machines reaches machines as people, their consoles, and their services'
+// logs; the machines package provides it.
 type Machines interface {
 	Machine(ctx context.Context, id int64) (machines.Machine, error)
 	DialPerson(ctx context.Context, machine int64, username string, auth sshconn.Auth) (sshconn.Machine, error)
 	ConsoleOffered(ctx context.Context, id int64) (machines.Machine, error)
 	OpenConsole(ctx context.Context, id int64) (machines.TextConsole, error)
+	ServiceLogs(ctx context.Context, machine int64, unit string) (io.ReadCloser, error)
 }
 
 // People reads people; the access package provides it.
@@ -97,15 +98,19 @@ type Service struct {
 	people   People
 	now      func() time.Time
 
+	// coverageEvery is how often an open reading of logs checks that its
+	// person's scopes still cover the machine; tests shorten it.
+	coverageEvery time.Duration
+
 	mu       sync.Mutex
-	open     map[int64]*Session // By session.
+	open     map[*Session]struct{}
 	consoles map[int64]*Session // By machine: one console each.
 }
 
 // New returns a Service on the record in db, connected as the core's role.
 func New(db *pgxpool.Pool, box *secrets.Box, m Machines, p People) *Service {
-	return &Service{db: db, box: box, machines: m, people: p, now: time.Now,
-		open: map[int64]*Session{}, consoles: map[int64]*Session{}}
+	return &Service{db: db, box: box, machines: m, people: p, now: time.Now, coverageEvery: coverageEvery,
+		open: map[*Session]struct{}{}, consoles: map[int64]*Session{}}
 }
 
 // authority returns the certificate authority's signer and public key, made
@@ -260,7 +265,7 @@ func (s *Service) consoleHolder(ctx context.Context, machine int64, hostName str
 	return refuse(Console, "%s has had %s's console open since %s", who, hostName, held.Opened.UTC().Format("15:04 UTC"))
 }
 
-// Session is an open terminal or console.
+// Session is an open terminal, console or reading of a service's logs.
 type Session struct {
 	ID      int64
 	Kind    string
@@ -271,13 +276,20 @@ type Session struct {
 	output  io.Reader
 	resize  func(cols, rows int) error
 	end     func()
-	s       *Service
-	once    sync.Once
-	closed  chan struct{}
+	// recordEnd records when the session ended.
+	recordEnd func()
+	s         *Service
+	once      sync.Once
+	closed    chan struct{}
 }
 
-// Input is what is typed in the session.
-func (t *Session) Input() io.Writer { return t.input }
+// Input is what is typed in the session; a reading of logs takes nothing.
+func (t *Session) Input() io.Writer {
+	if t.input == nil {
+		return io.Discard
+	}
+	return t.input
+}
 
 // Output is what the session shows.
 func (t *Session) Output() io.Reader { return t.output }
@@ -297,15 +309,15 @@ func (t *Session) Closed() <-chan struct{} { return t.closed }
 func (t *Session) Close() {
 	t.once.Do(func() {
 		t.end()
-		close(t.closed)
 		t.s.mu.Lock()
-		delete(t.s.open, t.ID)
+		delete(t.s.open, t)
 		if t.s.consoles[t.Machine] == t {
 			delete(t.s.consoles, t.Machine)
 		}
 		t.s.mu.Unlock()
-		_, _ = t.s.db.Exec(context.Background(),
-			"INSERT INTO history.terminal_session_ends (session_id) VALUES ($1) ON CONFLICT DO NOTHING", t.ID)
+		// Its end is recorded before anyone hears it closed.
+		t.recordEnd()
+		close(t.closed)
 	})
 }
 
@@ -372,9 +384,9 @@ func (s *Service) Open(ctx context.Context, person, machine int64, cols, rows in
 	}
 	t := &Session{ID: id, Kind: Terminal, Person: person, Machine: machine, Opened: s.now(),
 		input: shell.Input(), output: shell.Output(), resize: shell.Resize,
-		end: func() { _ = shell.Close(); _ = conn.Close() }, s: s, closed: make(chan struct{})}
+		end: func() { _ = shell.Close(); _ = conn.Close() }, recordEnd: end, s: s, closed: make(chan struct{})}
 	s.mu.Lock()
-	s.open[id] = t
+	s.open[t] = struct{}{}
 	s.mu.Unlock()
 	// A shell that ends, as when its person types exit, ends the session.
 	go func() {
@@ -423,9 +435,9 @@ func (s *Service) OpenConsole(ctx context.Context, person, machine int64) (*Sess
 		return nil, err
 	}
 	t.ID, t.input, t.output = id, console, console
-	t.end = func() { _ = console.Close() }
+	t.end, t.recordEnd = func() { _ = console.Close() }, end
 	s.mu.Lock()
-	s.open[id] = t
+	s.open[t] = struct{}{}
 	s.mu.Unlock()
 	// A console the interface ends ends the session.
 	go func() {
@@ -435,12 +447,12 @@ func (s *Service) OpenConsole(ctx context.Context, person, machine int64) (*Sess
 	return t, nil
 }
 
-// CloseFor closes person's open terminals: on machine, or on every machine
+// CloseFor closes person's open sessions: on machine, or on every machine
 // when machine is zero, as when they lose a scope or are disabled.
 func (s *Service) CloseFor(person, machine int64) {
 	s.mu.Lock()
 	var closing []*Session
-	for _, t := range s.open {
+	for t := range s.open {
 		if t.Person == person && (machine == 0 || t.Machine == machine) {
 			closing = append(closing, t)
 		}
@@ -455,7 +467,7 @@ func (s *Service) CloseFor(person, machine int64) {
 func (s *Service) CloseAll() {
 	s.mu.Lock()
 	all := make([]*Session, 0, len(s.open))
-	for _, t := range s.open {
+	for t := range s.open {
 		all = append(all, t)
 	}
 	s.mu.Unlock()

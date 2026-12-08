@@ -83,6 +83,7 @@ The terminal signs in as the engineer's own account on the machine, so the machi
 - Every setting in the list above.
 - Installed packages and pending updates, with security updates marked, and whether a restart is needed.
 - Local users and their SSH keys.
+- Its system services, as the [services feature](services.md) describes.
 
 ## What it needs
 

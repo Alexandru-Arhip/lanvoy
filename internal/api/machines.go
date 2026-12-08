@@ -185,6 +185,7 @@ func machine(m machines.Machine) Machine {
 		HostName: m.HostName, Distribution: m.Distribution, Version: m.Version, Kernel: m.Kernel,
 		StartedAt: optionalTime(m.StartedAt), TimeZone: m.TimeZone, Products: products(m.Products), ApprovalForEveryChange: m.ApprovalForEveryChange,
 		LocalUsers: localUsers(m.Users), Settings: settings(m.Settings), Packages: packages(m.Packages), Updates: machineUpdates(m.Updates), Network: network(m.Network),
+		Services:  services(m.Services),
 		Reachable: m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
 		Maker: m.Maker, Model: m.Model, Virtualization: m.Virtualization, Physical: m.Physical(), SystemHardware: hardware(m.Hardware),
 		AnsweredIdentity: answeredIdentity(m.Answered), GoneAt: optionalTime(m.GoneAt), Cluster: machineCluster(m.Cluster),

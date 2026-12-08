@@ -214,6 +214,13 @@ func (s *Server) AddToken(id string) string {
 	return s.addToken(id)
 }
 
+// Secret returns the secret of the token id, or nothing if it has none.
+func (s *Server) Secret(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.secrets[id]
+}
+
 func (s *Server) addToken(id string) string {
 	user, name, _ := strings.Cut(id, "!")
 	if !slices.Contains(s.state.Users, user) {

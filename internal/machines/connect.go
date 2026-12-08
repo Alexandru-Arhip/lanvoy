@@ -245,22 +245,22 @@ func (s *recordStep) Do(ctx context.Context) error {
 				    host_name = $6, distribution = $7, version = $8, kernel = $9, started_at = $10, time_zone = $11, boot_id = $12,
 				    products = $13, local_users = $14, settings = $15, packages = $16, network = $17,
 				    maker = CASE WHEN maker = '' THEN $18 ELSE maker END, model = CASE WHEN model = '' THEN $19 ELSE model END,
-				    virtualization = $20, hardware = $21, gone_at = NULL,
+				    virtualization = $20, hardware = $21, services = $22, gone_at = NULL,
 				    reachable = true, missed_reads = 0, read_error = ''
 				WHERE id = $1`,
 				id, f.SystemUUID, serial, s.c.p.Address, now,
 				f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone, f.BootID, f.Products, f.Users, f.Settings, f.Packages, f.Network,
-				f.Maker, f.Model, f.Virtualization, f.Hardware); err != nil {
+				f.Maker, f.Model, f.Virtualization, f.Hardware, f.Services); err != nil {
 				return err
 			}
 		} else if err := tx.QueryRow(ctx, `
 			INSERT INTO live.machines (system_uuid, serial_number, address, state, connected_at, read_at, connected_by,
 			                           host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, network,
-			                           maker, model, virtualization, hardware)
-			VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING id`,
+			                           maker, model, virtualization, hardware, services)
+			VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23) RETURNING id`,
 			f.SystemUUID, serial, s.c.p.Address, Observed, now, connectedBy,
 			f.HostName, f.Distribution, f.Version, f.Kernel, f.StartedAt, f.TimeZone, f.BootID, f.Products, f.Users, f.Settings, f.Packages, f.Network,
-			f.Maker, f.Model, f.Virtualization, f.Hardware).Scan(&id); err != nil {
+			f.Maker, f.Model, f.Virtualization, f.Hardware, f.Services).Scan(&id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `

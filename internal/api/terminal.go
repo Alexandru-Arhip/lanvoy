@@ -44,9 +44,15 @@ func (s *Server) sessionSocket(w http.ResponseWriter, r *http.Request, kind stri
 		writeError(w, http.StatusNotFound, "no such machine")
 		return
 	}
+	unit := r.PathValue("unit")
 	allowed := s.Terminal.Allowed
-	if kind == terminal.Console {
+	switch kind {
+	case terminal.Console:
 		allowed = s.Terminal.AllowedConsole
+	case terminal.Logs:
+		allowed = func(ctx context.Context, person, machine int64) (access.Person, int64, error) {
+			return access.Person{}, 0, s.Terminal.AllowedLogs(ctx, person, machine, unit)
+		}
 	}
 	// Checked before the upgrade, so the page can tell why.
 	if _, _, err := allowed(r.Context(), who.PersonID, machine); err != nil {
@@ -73,9 +79,12 @@ func (s *Server) sessionSocket(w http.ResponseWriter, r *http.Request, kind stri
 	}()
 
 	var session *terminal.Session
-	if kind == terminal.Console {
+	switch kind {
+	case terminal.Console:
 		session, err = s.Terminal.OpenConsole(ctx, who.PersonID, machine)
-	} else {
+	case terminal.Logs:
+		session, err = s.Terminal.OpenLogs(ctx, who.PersonID, machine, unit)
+	default:
 		cols := terminalSize(r.URL.Query().Get("cols"), 80, 500)
 		rows := terminalSize(r.URL.Query().Get("rows"), 24, 200)
 		session, err = s.Terminal.Open(ctx, who.PersonID, machine, cols, rows)
