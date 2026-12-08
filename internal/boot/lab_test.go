@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -140,6 +141,7 @@ func labReach(t *testing.T, hostKey ssh.PublicKey, key []byte, stick bool) {
 		t.Fatal(err)
 	}
 	t.Logf("reached after %s: %+v, from %+v", time.Since(started).Round(time.Second), r, r.Medium)
+	labCardsNamed(ctx, t, address, hostKey, key, r)
 	want := "the CD"
 	if stick {
 		want = "the USB stick"
@@ -159,6 +161,63 @@ func labReach(t *testing.T, hostKey ssh.PublicKey, key []byte, stick bool) {
 	}
 	if len(r.Disks) != 1 || r.Disks[0].SizeBytes != 20<<30 || !r.Disks[0].Empty {
 		t.Errorf("disks: %+v", r.Disks)
+	}
+}
+
+// kernelName is a name the kernel gives a network card before udev names it.
+var kernelName = regexp.MustCompile(`^eth[0-9]+$`)
+
+// journalTime reads the seconds since the start that begin a journal line.
+var journalTime = regexp.MustCompile(`^\[ *([0-9]+\.[0-9]+)\]`)
+
+// labCardsNamed checks that the image brought no card up before udev named
+// it: udev renames a card only while it is down, so one brought up sooner
+// keeps its kernel name. The journal tells when the kernel renamed each card
+// and when the network script found the names ready.
+func labCardsNamed(ctx context.Context, t *testing.T, address string, hostKey ssh.PublicKey, key []byte, r Report) {
+	t.Helper()
+	for _, c := range r.NetworkCards {
+		if kernelName.MatchString(c.Name) {
+			t.Errorf("the card %s keeps the name the kernel gave it: %+v", c.MAC, c)
+		}
+	}
+	m, err := Dial(ctx, sshconn.Client{}, address, hostKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.Close() }()
+	out, err := m.Run(ctx, `journalctl -b -o short-monotonic --no-pager | grep -E "renamed from eth[0-9]+|udev has named the network cards|is already up, cannot rename" || true`, nil)
+	if err != nil {
+		t.Fatalf("read the image's journal: %v", err)
+	}
+	at := func(line string) float64 {
+		found := journalTime.FindStringSubmatch(line)
+		if found == nil {
+			t.Fatalf("a journal line without its time: %q", line)
+		}
+		seconds, _ := strconv.ParseFloat(found[1], 64)
+		return seconds
+	}
+	var renamed []float64
+	ready := -1.0
+	for line := range strings.Lines(string(out)) {
+		switch {
+		case strings.Contains(line, "is already up, cannot rename"):
+			t.Errorf("udev could not name a card: %s", strings.TrimSpace(line))
+		case strings.Contains(line, "renamed from"):
+			renamed = append(renamed, at(line))
+		case strings.Contains(line, "udev has named the network cards"):
+			ready = at(line)
+		}
+	}
+	t.Logf("the kernel renamed cards at %v seconds; the network script found them named at %v", renamed, ready)
+	if ready < 0 || len(renamed) != len(r.NetworkCards) {
+		t.Fatalf("the journal tells of %d cards renamed, of %d, and of the names ready at %v:\n%s", len(renamed), len(r.NetworkCards), ready, out)
+	}
+	for _, when := range renamed {
+		if when > ready {
+			t.Errorf("the network script went on at %v seconds, before a card was renamed at %v", ready, when)
+		}
 	}
 }
 
