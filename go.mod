@@ -10,7 +10,7 @@ require (
 	github.com/bougou/go-ipmi v0.9.2
 	github.com/coder/websocket v1.8.15
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/johannesboyne/gofakes3 v1.3.0
+	github.com/johannesboyne/gofakes3 v1.4.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/oapi-codegen/runtime v1.9.1
 	golang.org/x/crypto v0.59.0
