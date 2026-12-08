@@ -333,6 +333,28 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await page.getByRole("button", { name: "Preview removing" }).click();
   await startAndSucceed(page);
 
+  // Docker, installed from Debian's repositories, shows on lab-1's page,
+  // running no containers; the lab test runs containers. Removed again, its
+  // bridge goes with lab-1's restart below.
+  await packages.click();
+  await page.getByRole("checkbox", { name: "lab-1" }).check();
+  await page.getByLabel(/Package names/).fill("docker.io");
+  await page.getByRole("button", { name: "Preview installing" }).click();
+  await startAndSucceed(page, 300_000);
+  await page.getByRole("link", { name: "Machines" }).click();
+  await page.getByRole("link", { name: "lab-1" }).click();
+  await expect(page.getByTestId("docker")).toContainText(
+    "Docker runs no containers.",
+    { timeout: 90_000 },
+  );
+  await packages.click();
+  await page.getByRole("checkbox", { name: "lab-1" }).check();
+  await page.getByLabel(/Package names/).fill("docker.io");
+  await page.getByRole("button", { name: "Preview removing" }).click();
+  // Removing it stops its daemons, which needs approval.
+  await approveOwn(page);
+  await startAndSucceed(page, 300_000);
+
   // lab-1's updates show on its page; restarting it needs approval, and the
   // step waits until it answers again.
   await page.getByRole("link", { name: "Machines" }).click();

@@ -41,7 +41,7 @@ func (s *Server) PreviewRestartService(ctx context.Context, req PreviewRestartSe
 // CheckServiceLogs says whether the signed-in person may read a service's
 // logs now, or may not, and why.
 func (s *Server) CheckServiceLogs(ctx context.Context, req CheckServiceLogsRequestObject) (CheckServiceLogsResponseObject, error) {
-	err := s.Terminal.AllowedLogs(ctx, session(ctx).PersonID, req.Machine, req.Unit)
+	err := s.Terminal.AllowedLogs(ctx, session(ctx).PersonID, req.Machine, machines.Workload{Kind: machines.WorkloadService, Name: req.Unit})
 	switch {
 	case err == nil:
 		return CheckServiceLogs200JSONResponse{State: Allowed, Reason: ""}, nil

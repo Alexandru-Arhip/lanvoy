@@ -182,6 +182,9 @@ var followPattern = regexp.MustCompile(`journalctl -u '([^']+)' -n (\d+) -f`)
 // follow follows a unit's log, as logsScript does: its latest lines, then
 // each new one, until closed.
 func (p *pretendMachine) follow(script string) (io.ReadCloser, error) {
+	if m := containerFollowPattern.FindStringSubmatch(script); m != nil {
+		return p.followContainer(m[1], m[2])
+	}
 	m := followPattern.FindStringSubmatch(script)
 	if m == nil {
 		return nil, fmt.Errorf("the pretend machine does not follow the script %q", script)

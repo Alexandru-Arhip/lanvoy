@@ -108,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+BasePath+"/machines/{machine}/terminal", s.terminalSocket)
 	mux.HandleFunc("GET "+BasePath+"/machines/{machine}/console", s.consoleSocket)
 	mux.HandleFunc("GET "+BasePath+"/machines/{machine}/services/{unit}/logs", s.logsSocket)
+	mux.HandleFunc("GET "+BasePath+"/machines/{machine}/containers/{container}/logs", s.logsSocket)
 	return guard(s.withSession(mux))
 }
 

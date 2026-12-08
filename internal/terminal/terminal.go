@@ -81,7 +81,7 @@ type Machines interface {
 	DialPerson(ctx context.Context, machine int64, username string, auth sshconn.Auth) (sshconn.Machine, error)
 	ConsoleOffered(ctx context.Context, id int64) (machines.Machine, error)
 	OpenConsole(ctx context.Context, id int64) (machines.TextConsole, error)
-	ServiceLogs(ctx context.Context, machine int64, unit string) (io.ReadCloser, error)
+	Logs(ctx context.Context, machine int64, w machines.Workload) (io.ReadCloser, error)
 }
 
 // People reads people; the access package provides it.

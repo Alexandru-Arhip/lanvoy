@@ -1,0 +1,31 @@
+#!/bin/sh
+# A stand-in for docker, for the Docker script's test: Docker Engine with two
+# containers. FAKE_DOCKER_ASKED is written when it is asked anything. inspect
+# fails, as Docker's does, for a template that names a field otherwise than
+# Docker's own record, Id for ID, which falls back to the raw record, where a
+# field a container lacks fails it.
+: >"$FAKE_DOCKER_ASKED"
+case "$1" in
+version)
+	printf '%s\n' '{"Platform":{"Name":""},"Components":[{"Name":"Engine","Version":"26.1.5+dfsg1"}]}'
+	;;
+ps)
+	printf '%s\n' 1111 2222
+	;;
+inspect)
+	format=$3
+	shift 3
+	case $format in
+	*'.Id}}'*)
+		echo 'template parsing error: map has no entry for key "Health"' >&2
+		exit 1
+		;;
+	esac
+	for id; do
+		case "$id" in
+		1111) printf '%s\n' '{"name":"/lone","status":"running"}' ;;
+		2222) printf '%s\n' '{"name":"/shop-db-1","status":"running"}' ;;
+		esac
+	done
+	;;
+esac

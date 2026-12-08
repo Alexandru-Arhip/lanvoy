@@ -1,10 +1,8 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { $api, message, type Schemas } from "../api/client";
-
-/** At most this many lines of a service's logs stay on the page. */
-const keptLines = 2000;
+import { WorkloadLogs } from "./WorkloadLogs";
 
 /** A service's state, as people say it. */
 function stateText(u: Schemas["SystemService"]): string {
@@ -18,70 +16,6 @@ function stateText(u: Schemas["SystemService"]): string {
     default:
       return u.state;
   }
-}
-
-/** A service's logs as they come: its latest lines, then each new one. */
-function LogStream({ machine, unit }: { machine: number; unit: string }) {
-  const [lines, setLines] = useState<string[]>([]);
-  const [state, setState] = useState("opening");
-
-  useEffect(() => {
-    const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-    const socket = new WebSocket(
-      `${scheme}://${window.location.host}/api/v1/machines/${String(machine)}/services/${encodeURIComponent(unit)}/logs`,
-    );
-    socket.binaryType = "arraybuffer";
-    const decoder = new TextDecoder();
-    let partial = "";
-    socket.onopen = () => {
-      setState("open");
-    };
-    socket.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-      const parts = (
-        partial + decoder.decode(new Uint8Array(event.data), { stream: true })
-      ).split("\n");
-      partial = parts.pop() ?? "";
-      if (parts.length > 0) {
-        setLines((before) => [...before, ...parts].slice(-keptLines));
-      }
-    };
-    socket.onclose = (event) => {
-      setState(event.reason ? `closed: ${event.reason}` : "closed");
-    };
-    return () => {
-      socket.close();
-    };
-  }, [machine, unit]);
-
-  return (
-    <>
-      <p data-testid="logs-state">
-        The logs of {unit} are {state}.
-      </p>
-      <pre className="logs" data-testid="logs">
-        {lines.join("\n")}
-      </pre>
-    </>
-  );
-}
-
-/** A service's logs, once one may read them, or why one may not. */
-function ServiceLogs({ machine, unit }: { machine: number; unit: string }) {
-  const check = $api.useQuery(
-    "get",
-    "/machines/{machine}/services/{unit}/logs/check",
-    { params: { path: { machine, unit } } },
-  );
-  if (check.isError) {
-    return <p role="alert">{message(check.error)}</p>;
-  }
-  if (check.data?.state === "not allowed") {
-    return <p data-testid="logs-state">{check.data.reason}.</p>;
-  }
-  if (check.data?.state !== "allowed") {
-    return <p>Checking…</p>;
-  }
-  return <LogStream machine={machine} unit={unit} />;
 }
 
 /**
@@ -182,7 +116,11 @@ export function MachineServices({
           >
             Close the logs
           </button>
-          <ServiceLogs key={reading} machine={machine} unit={reading} />
+          <WorkloadLogs
+            key={reading}
+            machine={machine}
+            workload={{ kind: "service", name: reading }}
+          />
         </section>
       )}
     </>

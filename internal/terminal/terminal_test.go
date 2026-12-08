@@ -89,18 +89,18 @@ type fakeMachines struct {
 	shells    []*fakeShell
 	consoles  []*fakeConsole
 	noConsole error
-	// logs are the readings of services' logs opened, each echoing what is
+	// logs are the readings of workloads' logs opened, each echoing what is
 	// written to it.
 	logs []*fakeConsole
 }
 
-func (m *fakeMachines) ServiceLogs(ctx context.Context, id int64, unit string) (io.ReadCloser, error) {
+func (m *fakeMachines) Logs(ctx context.Context, id int64, w machines.Workload) (io.ReadCloser, error) {
 	mm, err := m.Machine(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := mm.Services.Unit(unit); !ok {
-		return nil, machines.ErrNoService
+	if err := w.Find(mm); err != nil {
+		return nil, err
 	}
 	k := newFakeConsole()
 	m.logs = append(m.logs, k)

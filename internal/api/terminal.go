@@ -11,6 +11,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/terminal"
 )
 
@@ -44,14 +45,17 @@ func (s *Server) sessionSocket(w http.ResponseWriter, r *http.Request, kind stri
 		writeError(w, http.StatusNotFound, "no such machine")
 		return
 	}
-	unit := r.PathValue("unit")
+	workload := machines.Workload{Kind: machines.WorkloadService, Name: r.PathValue("unit")}
+	if name := r.PathValue("container"); name != "" {
+		workload = machines.Workload{Kind: machines.WorkloadContainer, Name: name}
+	}
 	allowed := s.Terminal.Allowed
 	switch kind {
 	case terminal.Console:
 		allowed = s.Terminal.AllowedConsole
 	case terminal.Logs:
 		allowed = func(ctx context.Context, person, machine int64) (access.Person, int64, error) {
-			return access.Person{}, 0, s.Terminal.AllowedLogs(ctx, person, machine, unit)
+			return access.Person{}, 0, s.Terminal.AllowedLogs(ctx, person, machine, workload)
 		}
 	}
 	// Checked before the upgrade, so the page can tell why.
@@ -83,7 +87,7 @@ func (s *Server) sessionSocket(w http.ResponseWriter, r *http.Request, kind stri
 	case terminal.Console:
 		session, err = s.Terminal.OpenConsole(ctx, who.PersonID, machine)
 	case terminal.Logs:
-		session, err = s.Terminal.OpenLogs(ctx, who.PersonID, machine, unit)
+		session, err = s.Terminal.OpenLogs(ctx, who.PersonID, machine, workload)
 	default:
 		cols := terminalSize(r.URL.Query().Get("cols"), 80, 500)
 		rows := terminalSize(r.URL.Query().Get("rows"), 24, 200)

@@ -12,6 +12,7 @@ import { MachineInstall } from "./MachineInstall";
 import { MachineWipe } from "./MachineWipe";
 import { MachineBackupServer } from "./BackupServer";
 import { MachineCluster } from "./MachineCluster";
+import { MachineContainers } from "./MachineContainers";
 import { MachineServices } from "./MachineServices";
 import { MachineInterface } from "./MachineInterface";
 import { NetworkChanges } from "./MachineNetwork";
@@ -350,6 +351,7 @@ export function Machine() {
           )}
 
           <MachineServices machine={id} services={m.services} />
+          <MachineContainers machine={id} docker={m.docker} />
 
           <h2>Network</h2>
           {m.network ? (

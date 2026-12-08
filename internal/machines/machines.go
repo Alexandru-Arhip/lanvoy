@@ -159,9 +159,11 @@ type Service struct {
 	// foreignTasks are the backup tasks of members, by UPID, that no job
 	// of Lanvoy's ran, so their logs are read once.
 	foreignTasks sync.Map
-	// serviceSettle is how long a restarted daemon must keep running;
-	// tests shorten it.
+	// serviceSettle is how long a restarted daemon or container must keep
+	// running, and healthPoll how often Lanvoy asks whether a restarted
+	// container is healthy; tests shorten them.
 	serviceSettle time.Duration
+	healthPoll    time.Duration
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it
@@ -199,7 +201,7 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 		joinTimeout: 2 * time.Minute, joinPoll: 5 * time.Second,
 		guestTimeout: guestTimeout, guestPoll: 5 * time.Second, writeSeed: writeSeedISO,
 		storageWait: time.Minute, rebuildPoll: 10 * time.Second, rebuildStall: 30 * time.Minute,
-		serviceSettle: defaultServiceSettle,
+		serviceSettle: defaultServiceSettle, healthPoll: defaultHealthPoll,
 	}
 }
 
@@ -242,7 +244,9 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		UpdatesKind:     s.updatesAction,
 		RestartKind:     s.restartAction,
 
-		RestartServiceKind: s.restartServiceAction,
+		RestartServiceKind:   s.restartServiceAction,
+		RestartContainerKind: s.restartContainerAction,
+		RestartStackKind:     s.restartStackAction,
 
 		InspectKind:  s.inspectAction,
 		InstallKind:  s.installAction,
@@ -476,12 +480,12 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 		       reachable, missed_reads, read_error, approval_for_every_change, wiped_at, coalesce(wiped_by, 0),
 		       ARRAY(SELECT username FROM live.local_users u WHERE u.machine_id = live.machines.id),
 		       EXISTS (SELECT FROM live.machine_access a WHERE a.machine_id = live.machines.id),
-		       maker, model, virtualization, hardware, answered_uuid::text, answered_serial, gone_at, services
+		       maker, model, virtualization, hardware, answered_uuid::text, answered_serial, gone_at, services, docker
 		FROM live.machines WHERE `+where, arg).Scan(
 		&m.ID, &m.SystemUUID, &m.SerialNumber, &m.Address, &m.State, &m.ConnectedAt, &readAt,
 		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &startedAt, &m.TimeZone, &m.BootID, &m.Products, &m.Users, &m.Settings, &m.Packages, &m.Updates, &m.Network,
 		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange, &wipedAt, &m.WipedBy, &local, &m.OSReached,
-		&m.Maker, &m.Model, &m.Virtualization, &m.Hardware, &answeredUUID, &answeredSerial, &goneAt, &m.Services)
+		&m.Maker, &m.Model, &m.Virtualization, &m.Hardware, &answeredUUID, &answeredSerial, &goneAt, &m.Services, &m.Docker)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Machine{}, ErrNoMachine
 	}

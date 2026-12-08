@@ -32,6 +32,23 @@ Each workload is traced down to its hardware: through the containers feature for
 
 A flag clears once its unit runs again, or is reset or disabled. While a machine starts or stops, its flags stay as they were.
 
+## Docker containers
+
+- A machine's containers are all of Docker's, stopped ones included, on a machine running Docker Engine, as the [containers feature](containers.md) reads them. They are read with every read of the machine; those that need attention come first.
+- The containers of a Compose stack show under it, in the order Compose starts them; the rest follow, by name. A stack is running when all its containers run, partly running when some do, and stopped when none do.
+- Each shows its image, its state, how long it has been in it, how many times Docker restarted it, its restart policy, and its health where it has a health check.
+- A container whose restart policy restarts it after any exit, always, unless-stopped or on-failure without a limit, shows as stopped by hand once it has exited: Docker restarts such a container unless someone stopped it. One without such a policy that exited on the signal `docker stop` sends shows as stopped.
+- A machine whose Docker daemon does not run shows that, and no containers.
+
+### Flags
+
+| Level     | When                                                                                                                                                                         |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Act now   | A container restarts in a loop, fails its health check, is dead, was killed for want of memory, or exited after Docker used up its on-failure tries; Docker's daemon stopped |
+| Attention | A container without a policy that restarts it exited with an error                                                                                                           |
+
+A flag clears once its container runs again or is removed, or once the daemon runs again.
+
 ## Restarts
 
 Restarting a workload is a change. The workload stopping is what the engineer chose, so a restart is risky only when something else stops with it.
@@ -39,7 +56,10 @@ Restarting a workload is a change. The workload stopping is what the engineer ch
 - A system service is restarted with systemctl, which starts a stopped daemon, and must still run 5 seconds later, which catches a daemon that dies right after it starts. A failed job runs again, and must end successfully. A daemon systemd skipped offers no restart.
 - The running units systemd restarts along with it, those that require it, are bound to it or are part of it, stop too, which makes the restart risky.
 - Restarting the SSH or network daemon Lanvoy reaches a machine through is allowed; the preview says so, and the step fails if Lanvoy cannot reach the machine afterwards.
-- A system service is a workload, so a scope on its machine at any level covers restarting it.
+- A container is restarted with `docker restart`, which starts one stopped by hand, and must still run 5 seconds later without Docker having restarted it meanwhile. A container with a health check must also turn healthy within its start period and three checks, 5 minutes at most. A dead container offers no restart.
+- The running containers of its stack that depend on it lose it while it restarts, which makes the restart risky.
+- A Compose stack restarts its containers one at a time, in the order Compose starts them, each after those it depends on, and checks each before the next; a container that does not come back stops the restart there. Lanvoy needs neither the stack's files nor `docker compose`.
+- System services and containers are workloads, so a scope on their machine at any level covers restarting them.
 
 ## Logs
 
@@ -51,25 +71,25 @@ Restarting a workload is a change. The workload stopping is what the engineer ch
 
 ## Actions
 
-| Action                        | Steps                                                  | Effects                                                                                       |
-| ----------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| Restart a Kubernetes workload | Replace its pods one at a time, check each is ready    | None, unless it has a single pod, which stops briefly                                         |
-| Restart a Docker container    | Restart it, check it is running                        | It stops briefly                                                                              |
-| Restart a Compose stack       | Restart its containers in order, check each is running | Its containers stop briefly                                                                   |
-| Restart a system service      | Restart it, check it still runs 5 seconds later        | It stops briefly; the running units that restart along with it stop too, which makes it risky |
+| Action                        | Steps                                                                                          | Effects                                                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Restart a Kubernetes workload | Replace its pods one at a time, check each is ready                                            | None, unless it has a single pod, which stops briefly                                                           |
+| Restart a Docker container    | Restart it, check it still runs 5 seconds later, and turns healthy where it has a health check | It stops briefly; the running containers of its stack that depend on it lose it meanwhile, which makes it risky |
+| Restart a Compose stack       | Restart its containers one at a time, in Compose's order, checking each before the next        | Its containers stop briefly, each in turn                                                                       |
+| Restart a system service      | Restart it, check it still runs 5 seconds later                                                | It stops briefly; the running units that restart along with it stop too, which makes it risky                   |
 
 ## What Lanvoy reads
 
 - Every workload's state, its instances and where they run.
-- The services of every machine Lanvoy reads, with each read of the machine.
+- The services of every machine Lanvoy reads, and the containers of every machine running Docker Engine, with each read of the machine.
 
 ## What it needs
 
 - The connections of the containers feature, for Kubernetes and Docker.
-- Lanvoy's own account on each machine, for its system services and their logs.
+- Lanvoy's own account on each machine, for its system services, its containers and their logs.
 
 ## Failures
 
 - A workload that does not come back after a restart fails the step, with its latest 20 log lines in the report.
 - A Kubernetes restart whose new pods never become ready fails the step; Kubernetes keeps the old pods running.
-- A machine that cannot be reached shows its services as last read, marked with when it was read.
+- A machine that cannot be reached shows its services and containers as last read, marked with when it was read.

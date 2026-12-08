@@ -26,7 +26,7 @@ func TestARecoveryIsShownUntilDismissed(t *testing.T) {
 
 	_, body := f.do(t, http.MethodGet, "/session", "")
 	notices := decode[Session](t, body).Notices
-	if len(notices) != 1 || notices[0].Id != recovery || notices[0].Kind != Restored || notices[0].Person.Name != "Grace Example" {
+	if len(notices) != 1 || notices[0].Id != recovery || notices[0].Kind != NoticeKindRestored || notices[0].Person.Name != "Grace Example" {
 		t.Fatalf("the notices are %+v, want Grace's access restored", notices)
 	}
 	path := fmt.Sprintf("/session/notices/%d", recovery)
