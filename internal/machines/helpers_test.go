@@ -128,6 +128,8 @@ type pretendMachine struct {
 	// state; with none, the read prints no services.
 	units       map[string]*pretendUnit
 	systemState string
+	// docker is its Docker Engine; nil for none.
+	docker *pretendDocker
 }
 
 // powered ties a pretend machine to its management interface, powered on.
@@ -554,6 +556,9 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 	if out, ok, err := p.servicesRun(privileged, script, stdin); ok {
 		return out, err
 	}
+	if out, ok, err := p.dockerRun(privileged, script, stdin); ok {
+		return out, err
+	}
 	if rest, ok := strings.CutPrefix(script, "sudo -n sh -s -- "); ok && string(stdin) == netconfScript {
 		if !privileged {
 			return nil, errors.New("exit status 1: sudo: a password is required")
@@ -677,6 +682,7 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 		out = append(out, p.networkOutput()...)
 		out = append(out, p.resolversOutput()...)
 		out = append(out, p.servicesOutput()...)
+		out = append(out, p.dockerOutput()...)
 		// As the read script prints them: every product, empty when absent.
 		for _, product := range products {
 			version := ""

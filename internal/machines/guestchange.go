@@ -696,6 +696,7 @@ func (st *forgetGuestStep) Do(ctx context.Context) error {
 		return err
 	}
 	s.clearServiceFlags(ctx, st.m.ID, nil)
+	s.clearDockerFlags(ctx, st.m.ID, nil)
 	s.notify(st.m.ID)
 	return nil
 }

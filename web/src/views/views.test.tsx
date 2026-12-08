@@ -1953,6 +1953,273 @@ describe("a machine's services", () => {
   });
 });
 
+describe("a machine's containers", () => {
+  const container = (over: Record<string, unknown>) => ({
+    name: "lone",
+    image: "lanvoy-lab/busybox:1",
+    imageId: "sha256:75db9ca6fd5a81e488a0bb0257ee99d2",
+    state: "running",
+    exitCode: 0,
+    health: "",
+    since: "2026-11-26T09:00:00Z",
+    restartCount: 0,
+    restartPolicy: "unless-stopped",
+    service: "",
+    attention: false,
+    restartable: true,
+    ...over,
+  });
+  const lab1 = {
+    id: 3,
+    systemUuid: "8d81009b-2d94-4d01-bfd9-f92ebd3808c6",
+    serialNumber: "",
+    osReached: true,
+    address: "192.168.150.11",
+    state: "adopted",
+    connectedAt: "2026-11-26T10:00:00Z",
+    readAt: "2026-11-26T10:05:00Z",
+    hostName: "lab-1",
+    distribution: "debian",
+    version: "13",
+    kernel: "6.12.57+deb13-amd64",
+    startedAt: "2026-11-26T09:00:00Z",
+    timeZone: "Etc/UTC",
+    products: [],
+    approvalForEveryChange: false,
+    localUsers: [],
+    reachable: true,
+    missedReads: 0,
+    readError: "",
+    docker: {
+      state: "running",
+      version: "26.1.5+dfsg1",
+      stacks: [
+        {
+          project: "shop",
+          folder: "/srv/shop",
+          state: "running",
+          restartable: true,
+          containers: [
+            container({
+              name: "shop-db-1",
+              service: "db",
+              health: "healthy",
+            }),
+            container({
+              name: "shop-web-1",
+              service: "web",
+              restartPolicy: "always",
+            }),
+          ],
+        },
+      ],
+      containers: [
+        container({
+          name: "crash",
+          state: "restarting",
+          exitCode: 3,
+          restartCount: 8,
+          restartPolicy: "always",
+          attention: true,
+        }),
+        container({
+          name: "byhand",
+          state: "stopped by hand",
+          exitCode: 137,
+          restartPolicy: "always",
+        }),
+        container({
+          name: "gone",
+          state: "dead",
+          restartable: false,
+          attention: true,
+        }),
+        container({ name: "lone" }),
+      ],
+    },
+  };
+  const machine = {
+    method: "GET",
+    path: "/machines/3",
+    status: 200,
+    body: lab1,
+  };
+
+  test("stacks show their containers in order, then those alone, each with a restart where Lanvoy offers one", async () => {
+    const requests = renderApp("/machines/3", [
+      session,
+      machine,
+      {
+        method: "POST",
+        path: "/machines/3/stacks/shop/restart",
+        status: 201,
+        body: { ...report, change: 22 },
+      },
+      { method: "GET", path: "/changes/22", status: 200, body: report },
+    ]);
+    const stack = await screen.findByTestId("stack-shop");
+    expect(within(stack).getByRole("heading").textContent).toBe(
+      "The stack shop, running",
+    );
+    const cells = (row: HTMLElement) =>
+      within(row)
+        .getAllByRole("cell")
+        .map((c) => c.textContent);
+    const inStack = within(stack).getAllByRole("row").slice(1).map(cells);
+    expect(inStack.map((c) => [c[0], c[1], c[2], c[4], c[5]])).toEqual([
+      [
+        "shop-db-1 (db)",
+        "lanvoy-lab/busybox:1 75db9ca6fd5a",
+        "running, healthy",
+        "unless-stopped, 0 restarts",
+        "Logs Restart",
+      ],
+      [
+        "shop-web-1 (web)",
+        "lanvoy-lab/busybox:1 75db9ca6fd5a",
+        "running",
+        "always, 0 restarts",
+        "Logs Restart",
+      ],
+    ]);
+    const alone = within(screen.getByTestId("containers"))
+      .getAllByRole("row")
+      .slice(1)
+      .map(cells);
+    expect(alone.map((c) => [c[0], c[2], c[5]])).toEqual([
+      ["crash", "restarting (exit code 3)", "Logs Restart"],
+      ["byhand", "stopped by hand", "Logs Restart"],
+      ["gone", "dead", "Logs "],
+      ["lone", "running", "Logs Restart"],
+    ]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview restarting the stack shop" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) =>
+            r.method === "POST" &&
+            r.path === "/api/v1/machines/3/stacks/shop/restart",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test("a restart of a container is previewed", async () => {
+    const requests = renderApp("/machines/3", [
+      session,
+      machine,
+      {
+        method: "POST",
+        path: "/machines/3/containers/crash/restart",
+        status: 201,
+        body: { ...report, change: 23 },
+      },
+      { method: "GET", path: "/changes/23", status: 200, body: report },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Preview restarting crash" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) =>
+            r.method === "POST" &&
+            r.path === "/api/v1/machines/3/containers/crash/restart",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test("a stopped daemon says so, and a machine without Docker shows no containers", async () => {
+    renderApp("/machines/3", [
+      session,
+      {
+        ...machine,
+        body: {
+          ...lab1,
+          docker: { state: "stopped", version: "", stacks: [], containers: [] },
+        },
+      },
+    ]);
+    expect((await screen.findByTestId("docker")).textContent).toBe(
+      "Docker is installed, but its daemon does not run, so none of its containers run.",
+    );
+    cleanup();
+    renderApp("/machines/3", [
+      session,
+      { ...machine, body: { ...lab1, docker: undefined } },
+    ]);
+    await screen.findByRole("heading", { name: "Services" });
+    expect(screen.queryByRole("heading", { name: "Containers" })).toBeNull();
+  });
+
+  test("a container's logs open once allowed, on its own path, and stay open as lines come", async () => {
+    const sockets: {
+      url: string;
+      closed: boolean;
+      onopen: (() => void) | null;
+      onmessage: ((e: { data: ArrayBuffer }) => void) | null;
+    }[] = [];
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        url: string;
+        closed = false;
+        binaryType = "";
+        onopen: (() => void) | null = null;
+        onmessage: ((e: { data: ArrayBuffer }) => void) | null = null;
+        onclose: ((e: { reason: string }) => void) | null = null;
+        constructor(url: string) {
+          this.url = url;
+          sockets.push(this);
+        }
+        close() {
+          this.closed = true;
+        }
+      },
+    );
+    renderApp("/machines/3", [
+      session,
+      machine,
+      {
+        method: "GET",
+        path: "/machines/3/containers/shop-web-1/logs/check",
+        status: 200,
+        body: { state: "allowed", reason: "" },
+      },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Read the logs of shop-web-1",
+      }),
+    );
+    // The page's live events have a socket of their own.
+    const readings = () => sockets.filter((r) => r.url.endsWith("/logs"));
+    await waitFor(() => {
+      expect(readings().length).toBe(1);
+    });
+    const [reading] = readings();
+    if (!reading) {
+      throw new Error("no reading opened");
+    }
+    expect(reading.url).toMatch(
+      /\/api\/v1\/machines\/3\/containers\/shop-web-1\/logs$/,
+    );
+    act(() => {
+      reading.onopen?.();
+      reading.onmessage?.({
+        data: new TextEncoder().encode("GET /cart 200\n").buffer,
+      });
+    });
+    expect(screen.getByTestId("logs").textContent).toBe("GET /cart 200");
+    // Lines that come do not open the reading again.
+    expect(readings().length).toBe(1);
+    expect(reading.closed).toBe(false);
+  });
+});
+
 describe("the console", () => {
   test("a machine where every change needs approval asks for a console grant first", async () => {
     const requests = renderApp("/machines/5/console", [

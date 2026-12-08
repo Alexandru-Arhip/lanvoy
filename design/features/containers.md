@@ -11,7 +11,8 @@ Observes Kubernetes clusters and Docker containers, and traces them down to thei
 ## Connecting
 
 - **Kubernetes:** connecting the cluster gives Lanvoy its credentials once. Lanvoy creates its own service account with them, able to read everything and to restart workloads, then forgets the credentials it was given.
-- **Docker:** Lanvoy reads it over SSH on the machine, with its own account. Compose stacks are recognized from the labels Compose puts on its containers. Nothing is installed.
+- **Docker:** Lanvoy reads it over SSH on the machine, with its own account, through `sudo` and the `docker` command. Compose stacks are recognized from the labels Compose puts on its containers. Nothing is installed or changed on the machine.
+- Only Docker Engine counts: a machine where the `docker` command answers through Podman shows no containers. A daemon systemd stopped is not asked anything, since asking would start it again through its socket.
 
 ## Tracing
 
@@ -22,7 +23,7 @@ Observes Kubernetes clusters and Docker containers, and traces them down to thei
 ## What Lanvoy reads
 
 - **Kubernetes:** the cluster's version; nodes with their state and resources; namespaces; deployments, stateful sets, daemon sets and jobs, with their pods and the nodes those run on.
-- **Docker:** containers with their state and image, grouped by Compose stack.
+- **Docker:** its version; containers with their state and image, grouped by Compose stack, with each stack's services and what each depends on, as Compose records them.
 
 ## What it needs
 

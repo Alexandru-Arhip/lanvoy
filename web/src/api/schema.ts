@@ -1372,6 +1372,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/containers/{container}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A Docker container's name, such as shop-web-1. */
+                container: components["parameters"]["ContainerName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A Docker container's logs, as a WebSocket
+         * @description Upgrades to a WebSocket carrying the container's logs, read through
+         *     Lanvoy's own account: binary messages carry its latest 200 lines,
+         *     each with when Docker received it, then each new one, until the
+         *     container stops; what the page sends is ignored. It opens for a
+         *     container the machine's last read found, on an adopted machine that
+         *     answers and that one's scopes cover at any level, and closes once
+         *     they no longer do. Each reading enters the history, without its
+         *     lines. From the same origin only.
+         */
+        get: operations["containerLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/containers/{container}/logs/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A Docker container's name, such as shop-web-1. */
+                container: components["parameters"]["ContainerName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether one may read a container's logs now
+         * @description A browser's WebSocket cannot read why an upgrade was refused; the page asks here first.
+         */
+        get: operations["checkContainerLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/containers/{container}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A Docker container's name, such as shop-web-1. */
+                container: components["parameters"]["ContainerName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview restarting a Docker container
+         * @description A change: Lanvoy restarts the container and checks it is still
+         *     running 5 seconds later, and healthy, if it has a health check. It is
+         *     risky only when running containers of its stack depend on it. A
+         *     scope on the machine at any level covers it.
+         */
+        post: operations["previewRestartContainer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/machines/{machine}/stacks/{stack}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A Compose stack's project name, such as shop. */
+                stack: components["parameters"]["StackName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview restarting a Compose stack
+         * @description A change: Lanvoy restarts the stack's containers one after the other,
+         *     in the order Compose starts them, and checks each as a container's
+         *     restart does before the next. A scope on the machine at any level
+         *     covers it.
+         */
+        post: operations["previewRestartStack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}/inspect": {
         parameters: {
             query?: never;
@@ -3804,6 +3913,7 @@ export interface components {
             updates?: components["schemas"]["MachineUpdates"];
             network?: components["schemas"]["MachineNetwork"];
             services?: components["schemas"]["MachineServices"];
+            docker?: components["schemas"]["MachineDocker"];
             reachable: boolean;
             missedReads: number;
             readError: string;
@@ -3856,6 +3966,69 @@ export interface components {
             restartable: boolean;
             /** @description How it last ended, as systemd says it, such as success, exit-code or timeout. */
             result: string;
+        };
+        /**
+         * @description What the last read found of Docker Engine on a machine: its daemon,
+         *     then its Compose stacks and the containers outside any stack. Absent
+         *     on a machine without Docker Engine, or until read.
+         */
+        MachineDocker: {
+            /**
+             * @description Stopped when Docker is installed but its daemon does not run; it then shows no containers.
+             * @enum {string}
+             */
+            state: "running" | "stopped";
+            version: string;
+            /** @description Its Compose stacks, by project name. */
+            stacks: components["schemas"]["ComposeStack"][];
+            /** @description Its containers outside any stack, those that need attention first, then by name. */
+            containers: components["schemas"]["DockerContainer"][];
+        };
+        ComposeStack: {
+            project: string;
+            /** @description The folder Compose ran the stack from, as its labels say. */
+            folder: string;
+            /**
+             * @description Running when all its containers run, partly running when some do, stopped when none do.
+             * @enum {string}
+             */
+            state: "running" | "partly running" | "stopped";
+            /** @description Lanvoy offers to restart its containers. */
+            restartable: boolean;
+            /** @description Its containers, in the order Compose starts them. */
+            containers: components["schemas"]["DockerContainer"][];
+        };
+        DockerContainer: {
+            name: string;
+            /** @description Its image, as it was named when the container was made. */
+            image: string;
+            imageId: string;
+            /**
+             * @description Docker's state; stopped by hand, when it exited though its
+             *     restart policy restarts it after any exit, which Docker does
+             *     unless someone stopped it; stopped, when a container without such
+             *     a policy stopped on the signal docker stop sends.
+             * @enum {string}
+             */
+            state: "created" | "running" | "paused" | "restarting" | "removing" | "exited" | "dead" | "stopped by hand" | "stopped";
+            exitCode: number;
+            /** @description Its health check's verdict, starting, healthy or unhealthy; empty without a health check. */
+            health: string;
+            /**
+             * Format: date-time
+             * @description When it entered its state.
+             */
+            since: string;
+            /** @description How many times Docker restarted it on its own. */
+            restartCount: number;
+            /** @description Its restart policy, such as unless-stopped, or on-failure:3 with a limit. */
+            restartPolicy: string;
+            /** @description Its service in its Compose stack; empty outside a stack. */
+            service: string;
+            /** @description It is flagged, so it shows first. */
+            attention: boolean;
+            /** @description Lanvoy offers to restart it. */
+            restartable: boolean;
         };
         /**
          * @description How a machine belongs to a cluster: as a member, under the name the
@@ -5032,6 +5205,10 @@ export interface components {
         MachineID: number;
         /** @description A system service's unit, such as ssh.service. */
         UnitName: string;
+        /** @description A Docker container's name, such as shop-web-1. */
+        ContainerName: string;
+        /** @description A Compose stack's project name, such as shop. */
+        StackName: string;
         PoolName: string;
         BackupJobID: number;
         /** @description The snapshot's name. */
@@ -6377,6 +6554,94 @@ export interface operations {
                 machine: components["parameters"]["MachineID"];
                 /** @description A system service's unit, such as ssh.service. */
                 unit: components["parameters"]["UnitName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    containerLogs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A Docker container's name, such as shop-web-1. */
+                container: components["parameters"]["ContainerName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    checkContainerLogs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A Docker container's name, such as shop-web-1. */
+                container: components["parameters"]["ContainerName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the logs open, or may not, and why. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalCheck"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewRestartContainer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A Docker container's name, such as shop-web-1. */
+                container: components["parameters"]["ContainerName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRestartStack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+                /** @description A Compose stack's project name, such as shop. */
+                stack: components["parameters"]["StackName"];
             };
             cookie?: never;
         };

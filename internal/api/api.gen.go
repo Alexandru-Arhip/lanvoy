@@ -270,6 +270,27 @@ func (e ChosenPackageOrigin) Valid() bool {
 	}
 }
 
+// Defines values for ComposeStackState.
+const (
+	ComposeStackStatePartlyRunning ComposeStackState = "partly running"
+	ComposeStackStateRunning       ComposeStackState = "running"
+	ComposeStackStateStopped       ComposeStackState = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the ComposeStackState enum.
+func (e ComposeStackState) Valid() bool {
+	switch e {
+	case ComposeStackStatePartlyRunning:
+		return true
+	case ComposeStackStateRunning:
+		return true
+	case ComposeStackStateStopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectInterfaceRequestProtocol.
 const (
 	ConnectInterfaceRequestProtocolIpmi    ConnectInterfaceRequestProtocol = "ipmi"
@@ -327,6 +348,45 @@ func (e CreatePoolRequestLayout) Valid() bool {
 	case LayoutRAIDZ3:
 		return true
 	case LayoutStripedMirrors:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DockerContainerState.
+const (
+	DockerContainerStateCreated       DockerContainerState = "created"
+	DockerContainerStateDead          DockerContainerState = "dead"
+	DockerContainerStateExited        DockerContainerState = "exited"
+	DockerContainerStatePaused        DockerContainerState = "paused"
+	DockerContainerStateRemoving      DockerContainerState = "removing"
+	DockerContainerStateRestarting    DockerContainerState = "restarting"
+	DockerContainerStateRunning       DockerContainerState = "running"
+	DockerContainerStateStopped       DockerContainerState = "stopped"
+	DockerContainerStateStoppedByHand DockerContainerState = "stopped by hand"
+)
+
+// Valid indicates whether the value is a known member of the DockerContainerState enum.
+func (e DockerContainerState) Valid() bool {
+	switch e {
+	case DockerContainerStateCreated:
+		return true
+	case DockerContainerStateDead:
+		return true
+	case DockerContainerStateExited:
+		return true
+	case DockerContainerStatePaused:
+		return true
+	case DockerContainerStateRemoving:
+		return true
+	case DockerContainerStateRestarting:
+		return true
+	case DockerContainerStateRunning:
+		return true
+	case DockerContainerStateStopped:
+		return true
+	case DockerContainerStateStoppedByHand:
 		return true
 	default:
 		return false
@@ -600,6 +660,24 @@ func (e MachineState) Valid() bool {
 	}
 }
 
+// Defines values for MachineDockerState.
+const (
+	MachineDockerStateRunning MachineDockerState = "running"
+	MachineDockerStateStopped MachineDockerState = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the MachineDockerState enum.
+func (e MachineDockerState) Valid() bool {
+	switch e {
+	case MachineDockerStateRunning:
+		return true
+	case MachineDockerStateStopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagementInterfaceProtocol.
 const (
 	ManagementInterfaceProtocolIpmi    ManagementInterfaceProtocol = "ipmi"
@@ -680,16 +758,16 @@ func (e NewScopeLevel) Valid() bool {
 
 // Defines values for NoticeKind.
 const (
-	Created  NoticeKind = "created"
-	Restored NoticeKind = "restored"
+	NoticeKindCreated  NoticeKind = "created"
+	NoticeKindRestored NoticeKind = "restored"
 )
 
 // Valid indicates whether the value is a known member of the NoticeKind enum.
 func (e NoticeKind) Valid() bool {
 	switch e {
-	case Created:
+	case NoticeKindCreated:
 		return true
-	case Restored:
+	case NoticeKindRestored:
 		return true
 	default:
 		return false
@@ -1835,6 +1913,25 @@ type ClusterStorage struct {
 	Type string `json:"type"`
 }
 
+// ComposeStack defines model for ComposeStack.
+type ComposeStack struct {
+	// Containers Its containers, in the order Compose starts them.
+	Containers []DockerContainer `json:"containers"`
+
+	// Folder The folder Compose ran the stack from, as its labels say.
+	Folder  string `json:"folder"`
+	Project string `json:"project"`
+
+	// Restartable Lanvoy offers to restart its containers.
+	Restartable bool `json:"restartable"`
+
+	// State Running when all its containers run, partly running when some do, stopped when none do.
+	State ComposeStackState `json:"state"`
+}
+
+// ComposeStackState Running when all its containers run, partly running when some do, stopped when none do.
+type ComposeStackState string
+
 // ConnectClusterRequest defines model for ConnectClusterRequest.
 type ConnectClusterRequest struct {
 	// Address The address of one of the cluster's members.
@@ -1997,6 +2094,48 @@ type Disk struct {
 type Dismissal struct {
 	Network string `json:"network"`
 }
+
+// DockerContainer defines model for DockerContainer.
+type DockerContainer struct {
+	// Attention It is flagged, so it shows first.
+	Attention bool `json:"attention"`
+	ExitCode  int  `json:"exitCode"`
+
+	// Health Its health check's verdict, starting, healthy or unhealthy; empty without a health check.
+	Health string `json:"health"`
+
+	// Image Its image, as it was named when the container was made.
+	Image   string `json:"image"`
+	ImageId string `json:"imageId"`
+	Name    string `json:"name"`
+
+	// RestartCount How many times Docker restarted it on its own.
+	RestartCount int `json:"restartCount"`
+
+	// RestartPolicy Its restart policy, such as unless-stopped, or on-failure:3 with a limit.
+	RestartPolicy string `json:"restartPolicy"`
+
+	// Restartable Lanvoy offers to restart it.
+	Restartable bool `json:"restartable"`
+
+	// Service Its service in its Compose stack; empty outside a stack.
+	Service string `json:"service"`
+
+	// Since When it entered its state.
+	Since time.Time `json:"since"`
+
+	// State Docker's state; stopped by hand, when it exited though its
+	// restart policy restarts it after any exit, which Docker does
+	// unless someone stopped it; stopped, when a container without such
+	// a policy stopped on the signal docker stop sends.
+	State DockerContainerState `json:"state"`
+}
+
+// DockerContainerState Docker's state; stopped by hand, when it exited though its
+// restart policy restarts it after any exit, which Docker does
+// unless someone stopped it; stopped, when a container without such
+// a policy stopped on the signal docker stop sends.
+type DockerContainerState string
 
 // EmergencyKeys defines model for EmergencyKeys.
 type EmergencyKeys struct {
@@ -2397,6 +2536,11 @@ type Machine struct {
 	ConnectedAt  time.Time       `json:"connectedAt"`
 	Distribution string          `json:"distribution"`
 
+	// Docker What the last read found of Docker Engine on a machine: its daemon,
+	// then its Compose stacks and the containers outside any stack. Absent
+	// on a machine without Docker Engine, or until read.
+	Docker *MachineDocker `json:"docker,omitempty"`
+
 	// GoneAt When it left the model, wiped with its asset spare or retired; absent while it is in it.
 	GoneAt   *time.Time `json:"goneAt,omitempty"`
 	HostName string     `json:"hostName"`
@@ -2499,6 +2643,24 @@ type MachineCluster struct {
 	Member *string `json:"member,omitempty"`
 	Name   string  `json:"name"`
 }
+
+// MachineDocker What the last read found of Docker Engine on a machine: its daemon,
+// then its Compose stacks and the containers outside any stack. Absent
+// on a machine without Docker Engine, or until read.
+type MachineDocker struct {
+	// Containers Its containers outside any stack, those that need attention first, then by name.
+	Containers []DockerContainer `json:"containers"`
+
+	// Stacks Its Compose stacks, by project name.
+	Stacks []ComposeStack `json:"stacks"`
+
+	// State Stopped when Docker is installed but its daemon does not run; it then shows no containers.
+	State   MachineDockerState `json:"state"`
+	Version string             `json:"version"`
+}
+
+// MachineDockerState Stopped when Docker is installed but its daemon does not run; it then shows no containers.
+type MachineDockerState string
 
 // MachineNetwork The machine's network, once read; IPv4 only, without loopback and the interfaces guests and containers bring.
 type MachineNetwork struct {
@@ -3558,6 +3720,9 @@ type ChangeID = int64
 // ClusterID defines model for ClusterID.
 type ClusterID = int64
 
+// ContainerName defines model for ContainerName.
+type ContainerName = string
+
 // LocalUsername defines model for LocalUsername.
 type LocalUsername = string
 
@@ -3572,6 +3737,9 @@ type PoolName = string
 
 // SnapshotName defines model for SnapshotName.
 type SnapshotName = string
+
+// StackName defines model for StackName.
+type StackName = string
 
 // StickID defines model for StickID.
 type StickID = int64
@@ -4093,6 +4261,12 @@ type ServerInterface interface {
 	// PreviewConsoleGrant Preview a grant to open the console of a machine where every change needs approval, once
 	// (POST /machines/{machine}/console/grant)
 	PreviewConsoleGrant(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// CheckContainerLogs Whether one may read a container's logs now
+	// (GET /machines/{machine}/containers/{container}/logs/check)
+	CheckContainerLogs(w http.ResponseWriter, r *http.Request, machine MachineID, container ContainerName)
+	// PreviewRestartContainer Preview restarting a Docker container
+	// (POST /machines/{machine}/containers/{container}/restart)
+	PreviewRestartContainer(w http.ResponseWriter, r *http.Request, machine MachineID, container ContainerName)
 	// PreviewDeleteGuest Preview deleting a guest with its disks
 	// (POST /machines/{machine}/delete)
 	PreviewDeleteGuest(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -4138,6 +4312,9 @@ type ServerInterface interface {
 	// PreviewRollbackGuest Preview rolling a guest back to a snapshot
 	// (POST /machines/{machine}/snapshots/{snapshot}/rollback)
 	PreviewRollbackGuest(w http.ResponseWriter, r *http.Request, machine MachineID, snapshot SnapshotName)
+	// PreviewRestartStack Preview restarting a Compose stack
+	// (POST /machines/{machine}/stacks/{stack}/restart)
+	PreviewRestartStack(w http.ResponseWriter, r *http.Request, machine MachineID, stack StackName)
 	// CheckTerminal Whether one may open a terminal on the machine now
 	// (GET /machines/{machine}/terminal/check)
 	CheckTerminal(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -6278,6 +6455,76 @@ func (siw *ServerInterfaceWrapper) PreviewConsoleGrant(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// CheckContainerLogs operation middleware
+func (siw *ServerInterfaceWrapper) CheckContainerLogs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "container" -------------
+	var container ContainerName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "container", r.PathValue("container"), &container, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "container", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckContainerLogs(w, r, machine, container)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRestartContainer operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRestartContainer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "container" -------------
+	var container ContainerName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "container", r.PathValue("container"), &container, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "container", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRestartContainer(w, r, machine, container)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewDeleteGuest operation middleware
 func (siw *ServerInterfaceWrapper) PreviewDeleteGuest(w http.ResponseWriter, r *http.Request) {
 
@@ -6695,6 +6942,41 @@ func (siw *ServerInterfaceWrapper) PreviewRollbackGuest(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewRollbackGuest(w, r, machine, snapshot)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRestartStack operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRestartStack(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "stack" -------------
+	var stack StackName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "stack", r.PathValue("stack"), &stack, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "stack", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRestartStack(w, r, machine, stack)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7889,6 +8171,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/console/grant", wrapper.PreviewConsoleGrant)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/services/{unit}/logs/check", wrapper.CheckServiceLogs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/services/{unit}/restart", wrapper.PreviewRestartService)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/containers/{container}/logs/check", wrapper.CheckContainerLogs)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/containers/{container}/restart", wrapper.PreviewRestartContainer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/stacks/{stack}/restart", wrapper.PreviewRestartStack)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/inspect", wrapper.PreviewInspect)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/install", wrapper.PreviewInstall)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/time-zone", wrapper.PreviewTimeZone)
@@ -12722,6 +13007,122 @@ func (response PreviewConsoleGrant422JSONResponse) VisitPreviewConsoleGrantRespo
 	return err
 }
 
+type CheckContainerLogsRequestObject struct {
+	Machine   MachineID     `json:"machine"`
+	Container ContainerName `json:"container"`
+}
+
+type CheckContainerLogsResponseObject interface {
+	VisitCheckContainerLogsResponse(w http.ResponseWriter) error
+}
+
+type CheckContainerLogs200JSONResponse TerminalCheck
+
+func (response CheckContainerLogs200JSONResponse) VisitCheckContainerLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckContainerLogs401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CheckContainerLogs401JSONResponse) VisitCheckContainerLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckContainerLogs404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CheckContainerLogs404JSONResponse) VisitCheckContainerLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartContainerRequestObject struct {
+	Machine   MachineID     `json:"machine"`
+	Container ContainerName `json:"container"`
+}
+
+type PreviewRestartContainerResponseObject interface {
+	VisitPreviewRestartContainerResponse(w http.ResponseWriter) error
+}
+
+type PreviewRestartContainer201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRestartContainer201JSONResponse) VisitPreviewRestartContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartContainer401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRestartContainer401JSONResponse) VisitPreviewRestartContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartContainer404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRestartContainer404JSONResponse) VisitPreviewRestartContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartContainer422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRestartContainer422JSONResponse) VisitPreviewRestartContainerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewDeleteGuestRequestObject struct {
 	Machine MachineID `json:"machine"`
 }
@@ -13804,6 +14205,71 @@ func (response PreviewRollbackGuest404JSONResponse) VisitPreviewRollbackGuestRes
 type PreviewRollbackGuest422JSONResponse struct{ UnprocessableJSONResponse }
 
 func (response PreviewRollbackGuest422JSONResponse) VisitPreviewRollbackGuestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartStackRequestObject struct {
+	Machine MachineID `json:"machine"`
+	Stack   StackName `json:"stack"`
+}
+
+type PreviewRestartStackResponseObject interface {
+	VisitPreviewRestartStackResponse(w http.ResponseWriter) error
+}
+
+type PreviewRestartStack201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRestartStack201JSONResponse) VisitPreviewRestartStackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartStack401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRestartStack401JSONResponse) VisitPreviewRestartStackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartStack404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRestartStack404JSONResponse) VisitPreviewRestartStackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartStack422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRestartStack422JSONResponse) VisitPreviewRestartStackResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
@@ -17474,6 +17940,12 @@ type StrictServerInterface interface {
 	// PreviewConsoleGrant Preview a grant to open the console of a machine where every change needs approval, once
 	// (POST /machines/{machine}/console/grant)
 	PreviewConsoleGrant(ctx context.Context, request PreviewConsoleGrantRequestObject) (PreviewConsoleGrantResponseObject, error)
+	// CheckContainerLogs Whether one may read a container's logs now
+	// (GET /machines/{machine}/containers/{container}/logs/check)
+	CheckContainerLogs(ctx context.Context, request CheckContainerLogsRequestObject) (CheckContainerLogsResponseObject, error)
+	// PreviewRestartContainer Preview restarting a Docker container
+	// (POST /machines/{machine}/containers/{container}/restart)
+	PreviewRestartContainer(ctx context.Context, request PreviewRestartContainerRequestObject) (PreviewRestartContainerResponseObject, error)
 	// PreviewDeleteGuest Preview deleting a guest with its disks
 	// (POST /machines/{machine}/delete)
 	PreviewDeleteGuest(ctx context.Context, request PreviewDeleteGuestRequestObject) (PreviewDeleteGuestResponseObject, error)
@@ -17519,6 +17991,9 @@ type StrictServerInterface interface {
 	// PreviewRollbackGuest Preview rolling a guest back to a snapshot
 	// (POST /machines/{machine}/snapshots/{snapshot}/rollback)
 	PreviewRollbackGuest(ctx context.Context, request PreviewRollbackGuestRequestObject) (PreviewRollbackGuestResponseObject, error)
+	// PreviewRestartStack Preview restarting a Compose stack
+	// (POST /machines/{machine}/stacks/{stack}/restart)
+	PreviewRestartStack(ctx context.Context, request PreviewRestartStackRequestObject) (PreviewRestartStackResponseObject, error)
 	// CheckTerminal Whether one may open a terminal on the machine now
 	// (GET /machines/{machine}/terminal/check)
 	CheckTerminal(ctx context.Context, request CheckTerminalRequestObject) (CheckTerminalResponseObject, error)
@@ -19874,6 +20349,60 @@ func (sh *strictHandler) PreviewConsoleGrant(w http.ResponseWriter, r *http.Requ
 	}
 }
 
+// CheckContainerLogs operation middleware
+func (sh *strictHandler) CheckContainerLogs(w http.ResponseWriter, r *http.Request, machine MachineID, container ContainerName) {
+	var request CheckContainerLogsRequestObject
+
+	request.Machine = machine
+	request.Container = container
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckContainerLogs(ctx, request.(CheckContainerLogsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckContainerLogs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckContainerLogsResponseObject); ok {
+		if err := validResponse.VisitCheckContainerLogsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRestartContainer operation middleware
+func (sh *strictHandler) PreviewRestartContainer(w http.ResponseWriter, r *http.Request, machine MachineID, container ContainerName) {
+	var request PreviewRestartContainerRequestObject
+
+	request.Machine = machine
+	request.Container = container
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRestartContainer(ctx, request.(PreviewRestartContainerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRestartContainer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRestartContainerResponseObject); ok {
+		if err := validResponse.VisitPreviewRestartContainerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // PreviewDeleteGuest operation middleware
 func (sh *strictHandler) PreviewDeleteGuest(w http.ResponseWriter, r *http.Request, machine MachineID) {
 	var request PreviewDeleteGuestRequestObject
@@ -20324,6 +20853,33 @@ func (sh *strictHandler) PreviewRollbackGuest(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewRollbackGuestResponseObject); ok {
 		if err := validResponse.VisitPreviewRollbackGuestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRestartStack operation middleware
+func (sh *strictHandler) PreviewRestartStack(w http.ResponseWriter, r *http.Request, machine MachineID, stack StackName) {
+	var request PreviewRestartStackRequestObject
+
+	request.Machine = machine
+	request.Stack = stack
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRestartStack(ctx, request.(PreviewRestartStackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRestartStack")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRestartStackResponseObject); ok {
+		if err := validResponse.VisitPreviewRestartStackResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

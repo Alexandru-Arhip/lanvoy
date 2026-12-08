@@ -23,7 +23,7 @@ func TestAServicesLogsOpenForAScopeAtAnyLevel(t *testing.T) {
 	f := newFixture(t)
 	f.withSSH()
 	ctx := t.Context()
-	if err := f.s.AllowedLogs(ctx, f.ada, f.machine, "ssh.service"); !errors.Is(err, ErrNotAllowed) ||
+	if err := f.s.AllowedLogs(ctx, f.ada, f.machine, machines.Workload{Kind: machines.WorkloadService, Name: "ssh.service"}); !errors.Is(err, ErrNotAllowed) ||
 		err.Error() != "no logs may open there: your scopes do not cover lab-1" {
 		t.Errorf("without a scope: %v", err)
 	}
@@ -33,19 +33,19 @@ func TestAServicesLogsOpenForAScopeAtAnyLevel(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.machines.machine.ApprovalForEveryChange = true
-	if err := f.s.AllowedLogs(ctx, f.ada, f.machine, "ssh.service"); err != nil {
+	if err := f.s.AllowedLogs(ctx, f.ada, f.machine, machines.Workload{Kind: machines.WorkloadService, Name: "ssh.service"}); err != nil {
 		t.Errorf("with the workloads scope: %v", err)
 	}
-	if err := f.s.AllowedLogs(ctx, f.ada, f.machine, "nginx.service"); !errors.Is(err, ErrNotAllowed) ||
+	if err := f.s.AllowedLogs(ctx, f.ada, f.machine, machines.Workload{Kind: machines.WorkloadService, Name: "nginx.service"}); !errors.Is(err, ErrNotAllowed) ||
 		err.Error() != "no logs may open there: lab-1 has no service nginx.service among those Lanvoy read last" {
 		t.Errorf("a service the read did not find: %v", err)
 	}
 	f.machines.machine.Reachable = false
-	if err := f.s.AllowedLogs(ctx, f.ada, f.machine, "ssh.service"); !errors.Is(err, ErrNotAllowed) || !strings.Contains(err.Error(), "does not answer") {
+	if err := f.s.AllowedLogs(ctx, f.ada, f.machine, machines.Workload{Kind: machines.WorkloadService, Name: "ssh.service"}); !errors.Is(err, ErrNotAllowed) || !strings.Contains(err.Error(), "does not answer") {
 		t.Errorf("a machine that does not answer: %v", err)
 	}
 	f.machines.machine.Reachable, f.machines.machine.State = true, machines.Observed
-	if err := f.s.AllowedLogs(ctx, f.ada, f.machine, "ssh.service"); !errors.Is(err, ErrNotAllowed) || !strings.Contains(err.Error(), "only observed") {
+	if err := f.s.AllowedLogs(ctx, f.ada, f.machine, machines.Workload{Kind: machines.WorkloadService, Name: "ssh.service"}); !errors.Is(err, ErrNotAllowed) || !strings.Contains(err.Error(), "only observed") {
 		t.Errorf("an observed machine: %v", err)
 	}
 }
@@ -59,7 +59,7 @@ func TestAReadingOfLogsIsRecordedAndClosesWithItsScope(t *testing.T) {
 	if _, err := f.db.Superuser.Exec(ctx, "INSERT INTO accounts.scopes (person_id, machine_id, level, given_at) VALUES ($1, $2, 'workloads', now())", f.ada, f.machine); err != nil {
 		t.Fatal(err)
 	}
-	reading, err := f.s.OpenLogs(ctx, f.ada, f.machine, "ssh.service")
+	reading, err := f.s.OpenLogs(ctx, f.ada, f.machine, machines.Workload{Kind: machines.WorkloadService, Name: "ssh.service"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +101,43 @@ func TestAReadingOfLogsIsRecordedAndClosesWithItsScope(t *testing.T) {
 	}
 }
 
+func TestAContainersLogsAreReadAndRecordedAsTheContainers(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.machines.machine.Docker = &machines.Docker{State: machines.DockerRunning, Containers: []machines.DockerContainer{
+		{Name: "shop-web-1", Status: "running", Policy: "always"},
+	}}
+	f.cover(t)
+	ctx := t.Context()
+	web := machines.Workload{Kind: machines.WorkloadContainer, Name: "shop-web-1"}
+	if err := f.s.AllowedLogs(ctx, f.ada, f.machine, machines.Workload{Kind: machines.WorkloadContainer, Name: "nginx"}); !errors.Is(err, ErrNotAllowed) ||
+		err.Error() != "no logs may open there: lab-1 has no container nginx among those Lanvoy read last" {
+		t.Errorf("a container the read did not find: %v", err)
+	}
+	reading, err := f.s.OpenLogs(ctx, f.ada, f.machine, web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unit, container *string
+	if err := f.db.Superuser.QueryRow(ctx, "SELECT unit, container FROM history.log_readings WHERE id = $1", reading.ID).Scan(&unit, &container); err != nil ||
+		unit != nil || container == nil || *container != "shop-web-1" {
+		t.Errorf("the reading's record: %v %v %v", unit, container, err)
+	}
+	reading.Close()
+	var summary string
+	if err := f.db.Superuser.QueryRow(ctx, "SELECT summary FROM history.entries WHERE key = $1", "log reading:"+strconv.FormatInt(reading.ID, 10)).Scan(&summary); err != nil ||
+		!strings.HasPrefix(summary, "the logs of the container shop-web-1, closed after ") {
+		t.Errorf("the history's entry: %q %v", summary, err)
+	}
+	// A reading names a unit or a container, not both, nor neither.
+	for _, values := range []string{"'ssh.service', 'shop-web-1'", "NULL, NULL"} {
+		if _, err := f.db.Superuser.Exec(ctx, "INSERT INTO history.log_readings (recorded_at, person_id, machine_id, unit, container) VALUES (now(), $1, $2, "+values+")",
+			f.ada, f.machine); err == nil {
+			t.Errorf("a reading of %s is recorded", values)
+		}
+	}
+}
+
 func TestReadingsOfLogsCloseWithTheTerminals(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -110,7 +147,7 @@ func TestReadingsOfLogsCloseWithTheTerminals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reading, err := f.s.OpenLogs(t.Context(), f.ada, f.machine, "ssh.service")
+	reading, err := f.s.OpenLogs(t.Context(), f.ada, f.machine, machines.Workload{Kind: machines.WorkloadService, Name: "ssh.service"})
 	if err != nil {
 		t.Fatal(err)
 	}

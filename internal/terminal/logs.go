@@ -3,15 +3,17 @@ package terminal
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 )
 
-// Logs is a reading of a service's logs, as design/features/services.md
-// describes: its latest lines, then each new one, under the terminal's
-// rules for closing, recorded without the lines.
+// Logs is a reading of a workload's logs, a system service's or a
+// container's, as design/features/services.md describes: its latest lines,
+// then each new one, under the terminal's rules for closing, recorded
+// without the lines.
 const Logs = "logs"
 
 // coverageEvery is how often an open reading of logs checks that its
@@ -19,12 +21,12 @@ const Logs = "logs"
 // gives no account, so losing one closes no session on its own.
 const coverageEvery = 5 * time.Second
 
-// AllowedLogs checks that person may read the logs of unit on machine: an
-// active account whose scopes cover the machine at any level, since logs
-// carry data, as design/concepts/access.md says; a machine Lanvoy reaches;
-// a service its last read found. Reading is not a change, so a machine that
-// asks approval for every change asks none for it.
-func (s *Service) AllowedLogs(ctx context.Context, person, machine int64, unit string) error {
+// AllowedLogs checks that person may read the logs of a workload on
+// machine: an active account whose scopes cover the machine at any level,
+// since logs carry data, as design/concepts/access.md says; a machine Lanvoy
+// reaches; a service or container its last read found. Reading is not a
+// change, so a machine that asks approval for every change asks none for it.
+func (s *Service) AllowedLogs(ctx context.Context, person, machine int64, w machines.Workload) error {
 	if err := s.coversWorkloads(ctx, person, machine); err != nil {
 		return err
 	}
@@ -38,8 +40,9 @@ func (s *Service) AllowedLogs(ctx context.Context, person, machine int64, unit s
 	case !m.Reachable:
 		return refuse(Logs, "%s does not answer", m.HostName)
 	}
-	if _, ok := m.Services.Unit(unit); !ok {
-		return refuse(Logs, "%s has no service %s among those Lanvoy read last", m.HostName, unit)
+	if err := w.Find(m); err != nil {
+		_, why, _ := strings.Cut(err.Error(), ": ")
+		return refuse(Logs, "%s", why)
 	}
 	return nil
 }
@@ -67,22 +70,28 @@ func (s *Service) coversWorkloads(ctx context.Context, person, machine int64) er
 	return nil
 }
 
-// OpenLogs opens a reading of the logs of unit on machine for person, and
-// records it. It closes when the log ends, when it is closed, or once the
-// person's scopes no longer cover the machine.
-func (s *Service) OpenLogs(ctx context.Context, person, machine int64, unit string) (*Session, error) {
-	if err := s.AllowedLogs(ctx, person, machine, unit); err != nil {
+// OpenLogs opens a reading of the logs of a workload on machine for
+// person, and records it. It closes when the log ends, when it is closed, or
+// once the person's scopes no longer cover the machine.
+func (s *Service) OpenLogs(ctx context.Context, person, machine int64, w machines.Workload) (*Session, error) {
+	if err := s.AllowedLogs(ctx, person, machine, w); err != nil {
 		return nil, err
 	}
+	var unit, container *string
+	if w.Kind == machines.WorkloadContainer {
+		container = &w.Name
+	} else {
+		unit = &w.Name
+	}
 	var id int64
-	if err := s.db.QueryRow(ctx, "INSERT INTO history.log_readings (person_id, machine_id, unit) VALUES ($1, $2, $3) RETURNING id",
-		person, machine, unit).Scan(&id); err != nil {
+	if err := s.db.QueryRow(ctx, "INSERT INTO history.log_readings (person_id, machine_id, unit, container) VALUES ($1, $2, $3, $4) RETURNING id",
+		person, machine, unit, container).Scan(&id); err != nil {
 		return nil, err
 	}
 	end := func() {
 		_, _ = s.db.Exec(context.Background(), "INSERT INTO history.log_reading_ends (reading_id) VALUES ($1) ON CONFLICT DO NOTHING", id)
 	}
-	stream, err := s.machines.ServiceLogs(context.WithoutCancel(ctx), machine, unit)
+	stream, err := s.machines.Logs(context.WithoutCancel(ctx), machine, w)
 	if err != nil {
 		end()
 		return nil, err

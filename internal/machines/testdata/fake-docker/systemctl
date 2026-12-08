@@ -1,0 +1,11 @@
+#!/bin/sh
+# A stand-in for systemctl, for the Docker script's test: docker.service
+# exists, and runs when FAKE_DOCKER is running.
+case "$1" in
+cat)
+	exit 0
+	;;
+is-active)
+	[ "$FAKE_DOCKER" = running ]
+	;;
+esac

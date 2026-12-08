@@ -470,7 +470,7 @@ func (st *wipeStep) forget(ctx context.Context) error {
 			SET address = '', host_name = $2, distribution = '', version = '', kernel = '', started_at = NULL, time_zone = '',
 			    boot_id = '', products = NULL, local_users = NULL, settings = NULL, packages = NULL, updates = NULL, network = NULL,
 			    read_at = NULL, state = $3, reachable = true, missed_reads = 0, read_error = '', wiped_at = $4, wiped_by = $5,
-			    virtualization = '', hardware = NULL, services = NULL, answered_uuid = NULL, answered_serial = ''
+			    virtualization = '', hardware = NULL, services = NULL, docker = NULL, answered_uuid = NULL, answered_serial = ''
 			WHERE id = $1`, m.ID, name, Observed, s.now(), by)
 		return err
 	})
@@ -487,6 +487,7 @@ func (st *wipeStep) forget(ctx context.Context) error {
 			_ = s.flags.Clear(ctx, subject)
 		}
 		s.clearServiceFlags(ctx, m.ID, nil)
+		s.clearDockerFlags(ctx, m.ID, nil)
 	}
 	s.notify(m.ID)
 	// A machine whose asset is spare or retired already leaves the model.

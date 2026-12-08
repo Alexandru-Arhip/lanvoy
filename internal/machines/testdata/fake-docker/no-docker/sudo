@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in for sudo, for the Docker script's test: runs the command.
+[ "$1" = -n ] && shift
+exec "$@"
