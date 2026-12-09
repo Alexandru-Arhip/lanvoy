@@ -4,6 +4,7 @@ import { type SubmitEvent, useState } from "react";
 import { $api, fetchClient, message, type Schemas } from "../api/client";
 import { when } from "../format";
 import { FormCluster } from "./ClusterForms";
+import { KubernetesClusters } from "./Kubernetes";
 
 /** How many of a cluster's members answer, as "2 of 3 members online". */
 function membersText(c: Schemas["Cluster"]): string {
@@ -56,6 +57,7 @@ export function Clusters() {
       )}
       <ConnectCluster />
       <FormCluster />
+      <KubernetesClusters />
     </>
   );
 }

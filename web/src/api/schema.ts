@@ -178,6 +178,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/kubernetes-clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Kubernetes clusters */
+        get: operations["listKubernetesClusters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kubernetes-clusters/contexts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The contexts of a kubeconfig
+         * @description Reads a kubeconfig's contexts, so the page can offer them; it keeps nothing.
+         */
+        post: operations["listKubeconfigContexts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kubernetes-clusters/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview connecting a Kubernetes cluster
+         * @description An access change, which an admin approves. Lanvoy takes the
+         *     cluster's address and certificate authority from a context of the
+         *     kubeconfig, the current one unless another is named, and keeps what
+         *     signs in, a token or a client certificate, sealed, until connecting
+         *     forgets it. It then records the cluster, trusting that certificate
+         *     authority alone, and creates its own account there: the service
+         *     account lanvoy in the namespace lanvoy, which may read what Lanvoy
+         *     shows, read pods' logs and restart workloads, but neither secrets
+         *     nor config maps, with a token that does not expire. A context that
+         *     signs in through a program, gives no certificate authority or skips
+         *     checking the cluster's certificate is refused.
+         */
+        post: operations["previewConnectKubernetes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kubernetes-clusters/{kubernetesCluster}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kubernetesCluster: number;
+            };
+            cookie?: never;
+        };
+        /** A Kubernetes cluster */
+        get: operations["getKubernetesCluster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/clusters/connect": {
         parameters: {
             query?: never;
@@ -3914,6 +4000,7 @@ export interface components {
             network?: components["schemas"]["MachineNetwork"];
             services?: components["schemas"]["MachineServices"];
             docker?: components["schemas"]["MachineDocker"];
+            kubernetesNode?: components["schemas"]["KubernetesNodeOf"];
             reachable: boolean;
             missedReads: number;
             readError: string;
@@ -4029,6 +4116,133 @@ export interface components {
             attention: boolean;
             /** @description Lanvoy offers to restart it. */
             restartable: boolean;
+        };
+        /** @description The Kubernetes cluster a machine is a node of, as the clusters' last reads found it; absent for a machine that is no node. */
+        KubernetesNodeOf: {
+            /** Format: int64 */
+            cluster: number;
+            clusterName: string;
+            /** @description The node's name in its cluster. */
+            node: string;
+        };
+        KubeconfigContext: {
+            name: string;
+            cluster: string;
+            current: boolean;
+        };
+        ConnectKubernetesRequest: {
+            kubeconfig: string;
+            /** @description The context to connect; the kubeconfig's current one when absent. */
+            context?: string;
+            /** @description What Lanvoy calls the cluster; the kubeconfig's own name for it when absent. */
+            name?: string;
+        };
+        KubernetesClusterSummary: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            server: string;
+            /** @description Its API server's version; empty until read. */
+            version: string;
+            nodes: number;
+            readyNodes: number;
+            workloads: number;
+            reachable: boolean;
+            /** Format: date-time */
+            readAt?: string;
+        };
+        KubernetesCluster: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            server: string;
+            /** @description The SHA-256 fingerprint of the certificate authority Lanvoy trusts there. */
+            authorityFingerprint: string;
+            /** Format: date-time */
+            connectedAt: string;
+            /**
+             * Format: date-time
+             * @description When it was last read; absent until then.
+             */
+            readAt?: string;
+            /** @description False once it has missed the reads allowed; it then shows what was last read. */
+            reachable: boolean;
+            readError: string;
+            version: string;
+            nodes: components["schemas"]["KubernetesNode"][];
+            namespaces: string[];
+            /** @description Its deployments, stateful sets, daemon sets and jobs, by namespace and name. */
+            workloads: components["schemas"]["KubernetesWorkload"][];
+        };
+        KubernetesNode: {
+            name: string;
+            /**
+             * @description Its Ready condition.
+             * @enum {string}
+             */
+            ready: "True" | "False" | "Unknown";
+            unschedulable: boolean;
+            roles: string[];
+            address: string;
+            kubelet: string;
+            osImage: string;
+            /**
+             * Format: int64
+             * @description The CPU it gives workloads, in thousandths of a CPU.
+             */
+            milliCpus: number;
+            /**
+             * Format: int64
+             * @description The memory it gives workloads, in bytes.
+             */
+            memory: number;
+            /** Format: int64 */
+            pods: number;
+            /**
+             * Format: int64
+             * @description The machine it runs on, by its system UUID; absent for a node not traced.
+             */
+            machine?: number;
+            machineName?: string;
+            /**
+             * Format: int64
+             * @description The physical machine under it, through the member hosting a guest; absent for a node not traced.
+             */
+            physical?: number;
+            physicalName?: string;
+        };
+        KubernetesWorkload: {
+            /** @enum {string} */
+            kind: "Deployment" | "StatefulSet" | "DaemonSet" | "Job";
+            namespace: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description The pods it wants; a job's completions.
+             */
+            desired: number;
+            /**
+             * Format: int64
+             * @description Its pods ready; a job's pods that succeeded.
+             */
+            ready: number;
+            /**
+             * Format: int64
+             * @description A job's pods that failed.
+             */
+            failed: number;
+            pods: components["schemas"]["KubernetesPod"][];
+        };
+        KubernetesPod: {
+            name: string;
+            /** @description The node it runs on; empty while it waits for one. */
+            node: string;
+            phase: string;
+            ready: boolean;
+            /** Format: int64 */
+            restarts: number;
+            /** Format: date-time */
+            started?: string;
         };
         /**
          * @description How a machine belongs to a cluster: as a member, under the name the
@@ -5118,7 +5332,7 @@ export interface components {
         /** @description Something changed; fetch it again. */
         Event: {
             /** @enum {string} */
-            kind: "machine" | "cluster" | "change" | "backup" | "flag" | "update" | "plan" | "catalog" | "inventory";
+            kind: "machine" | "cluster" | "kubernetes" | "change" | "backup" | "flag" | "update" | "plan" | "catalog" | "inventory";
             /** Format: int64 */
             id: number;
         };
@@ -5458,6 +5672,97 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    listKubernetesClusters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every connected Kubernetes cluster, by name, with what was last read from it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KubernetesClusterSummary"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listKubeconfigContexts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    kubeconfig: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Its contexts, the current one marked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KubeconfigContext"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewConnectKubernetes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectKubernetesRequest"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getKubernetesCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kubernetesCluster: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster, with its nodes traced to their machines, its namespaces and its workloads with their pods. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KubernetesCluster"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     previewConnectCluster: {

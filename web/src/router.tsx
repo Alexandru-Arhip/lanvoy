@@ -21,6 +21,7 @@ import { Machine } from "./views/Machine";
 import { Machines } from "./views/Machines";
 import { Cluster } from "./views/Cluster";
 import { Clusters } from "./views/Clusters";
+import { KubernetesCluster } from "./views/Kubernetes";
 import { AddressPlan } from "./views/AddressPlan";
 import { Asset } from "./views/Asset";
 import { Catalog } from "./views/Catalog";
@@ -91,6 +92,16 @@ export const clusterRoute = createRoute({
     stringify: (p) => ({ cluster: id.stringify(p.cluster) }),
   },
   component: Cluster,
+});
+
+export const kubernetesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/kubernetes/$cluster",
+  params: {
+    parse: (p) => ({ cluster: id.parse(p.cluster) }),
+    stringify: (p) => ({ cluster: id.stringify(p.cluster) }),
+  },
+  component: KubernetesCluster,
 });
 
 const connectRoute = createRoute({
@@ -273,6 +284,7 @@ export const routeTree = rootRoute.addChildren([
     machineRoute,
     clustersRoute,
     clusterRoute,
+    kubernetesRoute,
     connectRoute,
     connectInterfaceRoute,
     keysRoute,

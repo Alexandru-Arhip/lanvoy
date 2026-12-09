@@ -153,6 +153,18 @@ export function Machine() {
         </p>
       )}
       <MachineCluster m={m} />
+      {m.kubernetesNode && (
+        <p data-testid="kubernetes-node">
+          A node of the Kubernetes cluster{" "}
+          <Link
+            to="/kubernetes/$cluster"
+            params={{ cluster: m.kubernetesNode.cluster }}
+          >
+            {m.kubernetesNode.clusterName}
+          </Link>
+          , as {m.kubernetesNode.node}.
+        </p>
+      )}
       <MachineBackupServer m={m} />
       {m.osReached && !m.reachable && (
         <p role="status">

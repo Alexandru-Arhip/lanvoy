@@ -81,6 +81,7 @@ func (s *Service) ObserveOnce(ctx context.Context) error {
 		{"SELECT machine_id FROM live.machine_access ORDER BY machine_id", s.observe, "machine"},
 		{"SELECT machine_id FROM live.machine_interfaces ORDER BY machine_id", s.observeInterface, "management interface of machine"},
 		{"SELECT id FROM live.clusters ORDER BY id", s.observeCluster, "cluster"},
+		{"SELECT id FROM live.kubernetes_clusters ORDER BY id", s.observeKubernetes, "Kubernetes cluster"},
 		{"SELECT machine_id FROM live.backup_servers ORDER BY machine_id", s.observeBackupServer, "backup server"},
 	} {
 		rows, err := s.db.Query(ctx, reads.query)

@@ -491,15 +491,16 @@ func (e EntryKind) Valid() bool {
 
 // Defines values for EventKind.
 const (
-	EventKindBackup    EventKind = "backup"
-	EventKindCatalog   EventKind = "catalog"
-	EventKindChange    EventKind = "change"
-	EventKindCluster   EventKind = "cluster"
-	EventKindFlag      EventKind = "flag"
-	EventKindInventory EventKind = "inventory"
-	EventKindMachine   EventKind = "machine"
-	EventKindPlan      EventKind = "plan"
-	EventKindUpdate    EventKind = "update"
+	EventKindBackup     EventKind = "backup"
+	EventKindCatalog    EventKind = "catalog"
+	EventKindChange     EventKind = "change"
+	EventKindCluster    EventKind = "cluster"
+	EventKindFlag       EventKind = "flag"
+	EventKindInventory  EventKind = "inventory"
+	EventKindKubernetes EventKind = "kubernetes"
+	EventKindMachine    EventKind = "machine"
+	EventKindPlan       EventKind = "plan"
+	EventKindUpdate     EventKind = "update"
 )
 
 // Valid indicates whether the value is a known member of the EventKind enum.
@@ -516,6 +517,8 @@ func (e EventKind) Valid() bool {
 	case EventKindFlag:
 		return true
 	case EventKindInventory:
+		return true
+	case EventKindKubernetes:
 		return true
 	case EventKindMachine:
 		return true
@@ -633,6 +636,51 @@ func (e InstallRequestRepository) Valid() bool {
 	case InstallRequestRepositoryEnterprise:
 		return true
 	case InstallRequestRepositoryNoSubscription:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KubernetesNodeReady.
+const (
+	KubernetesNodeReadyFalse   KubernetesNodeReady = "False"
+	KubernetesNodeReadyTrue    KubernetesNodeReady = "True"
+	KubernetesNodeReadyUnknown KubernetesNodeReady = "Unknown"
+)
+
+// Valid indicates whether the value is a known member of the KubernetesNodeReady enum.
+func (e KubernetesNodeReady) Valid() bool {
+	switch e {
+	case KubernetesNodeReadyFalse:
+		return true
+	case KubernetesNodeReadyTrue:
+		return true
+	case KubernetesNodeReadyUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KubernetesWorkloadKind.
+const (
+	DaemonSet   KubernetesWorkloadKind = "DaemonSet"
+	Deployment  KubernetesWorkloadKind = "Deployment"
+	Job         KubernetesWorkloadKind = "Job"
+	StatefulSet KubernetesWorkloadKind = "StatefulSet"
+)
+
+// Valid indicates whether the value is a known member of the KubernetesWorkloadKind enum.
+func (e KubernetesWorkloadKind) Valid() bool {
+	switch e {
+	case DaemonSet:
+		return true
+	case Deployment:
+		return true
+	case Job:
+		return true
+	case StatefulSet:
 		return true
 	default:
 		return false
@@ -1954,6 +2002,16 @@ type ConnectInterfaceRequest struct {
 // ConnectInterfaceRequestProtocol defines model for ConnectInterfaceRequest.Protocol.
 type ConnectInterfaceRequestProtocol string
 
+// ConnectKubernetesRequest defines model for ConnectKubernetesRequest.
+type ConnectKubernetesRequest struct {
+	// Context The context to connect; the kubeconfig's current one when absent.
+	Context    *string `json:"context,omitempty"`
+	Kubeconfig string  `json:"kubeconfig"`
+
+	// Name What Lanvoy calls the cluster; the kubeconfig's own name for it when absent.
+	Name *string `json:"name,omitempty"`
+}
+
 // ConnectRequest defines model for ConnectRequest.
 type ConnectRequest struct {
 	Address string `json:"address"`
@@ -2451,6 +2509,122 @@ type KeyRemoval struct {
 	Fingerprint string `json:"fingerprint"`
 }
 
+// KubeconfigContext defines model for KubeconfigContext.
+type KubeconfigContext struct {
+	Cluster string `json:"cluster"`
+	Current bool   `json:"current"`
+	Name    string `json:"name"`
+}
+
+// KubernetesCluster defines model for KubernetesCluster.
+type KubernetesCluster struct {
+	// AuthorityFingerprint The SHA-256 fingerprint of the certificate authority Lanvoy trusts there.
+	AuthorityFingerprint string           `json:"authorityFingerprint"`
+	ConnectedAt          time.Time        `json:"connectedAt"`
+	Id                   int64            `json:"id"`
+	Name                 string           `json:"name"`
+	Namespaces           []string         `json:"namespaces"`
+	Nodes                []KubernetesNode `json:"nodes"`
+
+	// Reachable False once it has missed the reads allowed; it then shows what was last read.
+	Reachable bool `json:"reachable"`
+
+	// ReadAt When it was last read; absent until then.
+	ReadAt    *time.Time `json:"readAt,omitempty"`
+	ReadError string     `json:"readError"`
+	Server    string     `json:"server"`
+	Version   string     `json:"version"`
+
+	// Workloads Its deployments, stateful sets, daemon sets and jobs, by namespace and name.
+	Workloads []KubernetesWorkload `json:"workloads"`
+}
+
+// KubernetesClusterSummary defines model for KubernetesClusterSummary.
+type KubernetesClusterSummary struct {
+	Id         int64      `json:"id"`
+	Name       string     `json:"name"`
+	Nodes      int        `json:"nodes"`
+	Reachable  bool       `json:"reachable"`
+	ReadAt     *time.Time `json:"readAt,omitempty"`
+	ReadyNodes int        `json:"readyNodes"`
+	Server     string     `json:"server"`
+
+	// Version Its API server's version; empty until read.
+	Version   string `json:"version"`
+	Workloads int    `json:"workloads"`
+}
+
+// KubernetesNode defines model for KubernetesNode.
+type KubernetesNode struct {
+	Address string `json:"address"`
+	Kubelet string `json:"kubelet"`
+
+	// Machine The machine it runs on, by its system UUID; absent for a node not traced.
+	Machine     *int64  `json:"machine,omitempty"`
+	MachineName *string `json:"machineName,omitempty"`
+
+	// Memory The memory it gives workloads, in bytes.
+	Memory int64 `json:"memory"`
+
+	// MilliCpus The CPU it gives workloads, in thousandths of a CPU.
+	MilliCpus int64  `json:"milliCpus"`
+	Name      string `json:"name"`
+	OsImage   string `json:"osImage"`
+
+	// Physical The physical machine under it, through the member hosting a guest; absent for a node not traced.
+	Physical     *int64  `json:"physical,omitempty"`
+	PhysicalName *string `json:"physicalName,omitempty"`
+	Pods         int64   `json:"pods"`
+
+	// Ready Its Ready condition.
+	Ready         KubernetesNodeReady `json:"ready"`
+	Roles         []string            `json:"roles"`
+	Unschedulable bool                `json:"unschedulable"`
+}
+
+// KubernetesNodeReady Its Ready condition.
+type KubernetesNodeReady string
+
+// KubernetesNodeOf The Kubernetes cluster a machine is a node of, as the clusters' last reads found it; absent for a machine that is no node.
+type KubernetesNodeOf struct {
+	Cluster     int64  `json:"cluster"`
+	ClusterName string `json:"clusterName"`
+
+	// Node The node's name in its cluster.
+	Node string `json:"node"`
+}
+
+// KubernetesPod defines model for KubernetesPod.
+type KubernetesPod struct {
+	Name string `json:"name"`
+
+	// Node The node it runs on; empty while it waits for one.
+	Node     string     `json:"node"`
+	Phase    string     `json:"phase"`
+	Ready    bool       `json:"ready"`
+	Restarts int64      `json:"restarts"`
+	Started  *time.Time `json:"started,omitempty"`
+}
+
+// KubernetesWorkload defines model for KubernetesWorkload.
+type KubernetesWorkload struct {
+	// Desired The pods it wants; a job's completions.
+	Desired int64 `json:"desired"`
+
+	// Failed A job's pods that failed.
+	Failed    int64                  `json:"failed"`
+	Kind      KubernetesWorkloadKind `json:"kind"`
+	Name      string                 `json:"name"`
+	Namespace string                 `json:"namespace"`
+	Pods      []KubernetesPod        `json:"pods"`
+
+	// Ready Its pods ready; a job's pods that succeeded.
+	Ready int64 `json:"ready"`
+}
+
+// KubernetesWorkloadKind defines model for KubernetesWorkload.Kind.
+type KubernetesWorkloadKind string
+
 // LanvoyInterface defines model for LanvoyInterface.
 type LanvoyInterface struct {
 	// Address The address the plan gave it, with its prefix length.
@@ -2549,6 +2723,9 @@ type Machine struct {
 	// Inspection What Lanvoy's boot image last read of a machine.
 	Inspection *Inspection `json:"inspection,omitempty"`
 	Kernel     string      `json:"kernel"`
+
+	// KubernetesNode The Kubernetes cluster a machine is a node of, as the clusters' last reads found it; absent for a machine that is no node.
+	KubernetesNode *KubernetesNodeOf `json:"kubernetesNode,omitempty"`
 
 	// LocalUsers Its local users, UID 1000 and up, once read.
 	LocalUsers []LocalUser `json:"localUsers"`
@@ -3815,6 +3992,11 @@ type ExportAssetsParams struct {
 	Place *int64      `form:"place,omitempty" json:"place,omitempty"`
 }
 
+// ListKubeconfigContextsJSONBody defines body for ListKubeconfigContexts for application/json ContentType.
+type ListKubeconfigContextsJSONBody struct {
+	Kubeconfig string `json:"kubeconfig"`
+}
+
 // PreviewBackupDestinationJSONRequestBody defines body for PreviewBackupDestination for application/json ContentType.
 type PreviewBackupDestinationJSONRequestBody = NewDestination
 
@@ -3892,6 +4074,12 @@ type AddPlaceJSONRequestBody = PlaceFields
 
 // EditPlaceJSONRequestBody defines body for EditPlace for application/json ContentType.
 type EditPlaceJSONRequestBody = PlaceFields
+
+// PreviewConnectKubernetesJSONRequestBody defines body for PreviewConnectKubernetes for application/json ContentType.
+type PreviewConnectKubernetesJSONRequestBody = ConnectKubernetesRequest
+
+// ListKubeconfigContextsJSONRequestBody defines body for ListKubeconfigContexts for application/json ContentType.
+type ListKubeconfigContextsJSONRequestBody ListKubeconfigContextsJSONBody
 
 // PreviewCreateLocalUserJSONRequestBody defines body for PreviewCreateLocalUser for application/json ContentType.
 type PreviewCreateLocalUserJSONRequestBody = NewLocalUser
@@ -4204,6 +4392,18 @@ type ServerInterface interface {
 	// GetAssetTemplate The empty spreadsheet of assets, to fill in and import
 	// (GET /inventory/template.csv)
 	GetAssetTemplate(w http.ResponseWriter, r *http.Request)
+	// ListKubernetesClusters The Kubernetes clusters
+	// (GET /kubernetes-clusters)
+	ListKubernetesClusters(w http.ResponseWriter, r *http.Request)
+	// PreviewConnectKubernetes Preview connecting a Kubernetes cluster
+	// (POST /kubernetes-clusters/connect)
+	PreviewConnectKubernetes(w http.ResponseWriter, r *http.Request)
+	// ListKubeconfigContexts The contexts of a kubeconfig
+	// (POST /kubernetes-clusters/contexts)
+	ListKubeconfigContexts(w http.ResponseWriter, r *http.Request)
+	// GetKubernetesCluster A Kubernetes cluster
+	// (GET /kubernetes-clusters/{kubernetesCluster})
+	GetKubernetesCluster(w http.ResponseWriter, r *http.Request, kubernetesCluster int64)
 	// ListLocalUsers The local users Lanvoy created
 	// (GET /local-users)
 	ListLocalUsers(w http.ResponseWriter, r *http.Request)
@@ -6015,6 +6215,74 @@ func (siw *ServerInterfaceWrapper) GetAssetTemplate(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAssetTemplate(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListKubernetesClusters operation middleware
+func (siw *ServerInterfaceWrapper) ListKubernetesClusters(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListKubernetesClusters(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewConnectKubernetes operation middleware
+func (siw *ServerInterfaceWrapper) PreviewConnectKubernetes(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewConnectKubernetes(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListKubeconfigContexts operation middleware
+func (siw *ServerInterfaceWrapper) ListKubeconfigContexts(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListKubeconfigContexts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetKubernetesCluster operation middleware
+func (siw *ServerInterfaceWrapper) GetKubernetesCluster(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "kubernetesCluster" -------------
+	var kubernetesCluster int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kubernetesCluster", r.PathValue("kubernetesCluster"), &kubernetesCluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kubernetesCluster", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetKubernetesCluster(w, r, kubernetesCluster)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8125,6 +8393,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect", wrapper.PreviewConnect)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/connect-interface", wrapper.PreviewConnectInterface)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/clusters", wrapper.ListClusters)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/kubernetes-clusters", wrapper.ListKubernetesClusters)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/kubernetes-clusters/contexts", wrapper.ListKubeconfigContexts)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/kubernetes-clusters/connect", wrapper.PreviewConnectKubernetes)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/kubernetes-clusters/{kubernetesCluster}", wrapper.GetKubernetesCluster)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/connect", wrapper.PreviewConnectCluster)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/form", wrapper.PreviewFormCluster)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/clusters/{cluster}", wrapper.GetCluster)
@@ -11825,6 +12097,191 @@ func (response GetAssetTemplate401JSONResponse) VisitGetAssetTemplateResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListKubernetesClustersRequestObject struct {
+}
+
+type ListKubernetesClustersResponseObject interface {
+	VisitListKubernetesClustersResponse(w http.ResponseWriter) error
+}
+
+type ListKubernetesClusters200JSONResponse []KubernetesClusterSummary
+
+func (response ListKubernetesClusters200JSONResponse) VisitListKubernetesClustersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListKubernetesClusters401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListKubernetesClusters401JSONResponse) VisitListKubernetesClustersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectKubernetesRequestObject struct {
+	Body *PreviewConnectKubernetesJSONRequestBody
+}
+
+type PreviewConnectKubernetesResponseObject interface {
+	VisitPreviewConnectKubernetesResponse(w http.ResponseWriter) error
+}
+
+type PreviewConnectKubernetes201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewConnectKubernetes201JSONResponse) VisitPreviewConnectKubernetesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectKubernetes401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewConnectKubernetes401JSONResponse) VisitPreviewConnectKubernetesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewConnectKubernetes422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewConnectKubernetes422JSONResponse) VisitPreviewConnectKubernetesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListKubeconfigContextsRequestObject struct {
+	Body *ListKubeconfigContextsJSONRequestBody
+}
+
+type ListKubeconfigContextsResponseObject interface {
+	VisitListKubeconfigContextsResponse(w http.ResponseWriter) error
+}
+
+type ListKubeconfigContexts200JSONResponse []KubeconfigContext
+
+func (response ListKubeconfigContexts200JSONResponse) VisitListKubeconfigContextsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListKubeconfigContexts401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListKubeconfigContexts401JSONResponse) VisitListKubeconfigContextsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListKubeconfigContexts422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response ListKubeconfigContexts422JSONResponse) VisitListKubeconfigContextsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKubernetesClusterRequestObject struct {
+	KubernetesCluster int64 `json:"kubernetesCluster"`
+}
+
+type GetKubernetesClusterResponseObject interface {
+	VisitGetKubernetesClusterResponse(w http.ResponseWriter) error
+}
+
+type GetKubernetesCluster200JSONResponse KubernetesCluster
+
+func (response GetKubernetesCluster200JSONResponse) VisitGetKubernetesClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKubernetesCluster401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetKubernetesCluster401JSONResponse) VisitGetKubernetesClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKubernetesCluster404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetKubernetesCluster404JSONResponse) VisitGetKubernetesClusterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -17883,6 +18340,18 @@ type StrictServerInterface interface {
 	// GetAssetTemplate The empty spreadsheet of assets, to fill in and import
 	// (GET /inventory/template.csv)
 	GetAssetTemplate(ctx context.Context, request GetAssetTemplateRequestObject) (GetAssetTemplateResponseObject, error)
+	// ListKubernetesClusters The Kubernetes clusters
+	// (GET /kubernetes-clusters)
+	ListKubernetesClusters(ctx context.Context, request ListKubernetesClustersRequestObject) (ListKubernetesClustersResponseObject, error)
+	// PreviewConnectKubernetes Preview connecting a Kubernetes cluster
+	// (POST /kubernetes-clusters/connect)
+	PreviewConnectKubernetes(ctx context.Context, request PreviewConnectKubernetesRequestObject) (PreviewConnectKubernetesResponseObject, error)
+	// ListKubeconfigContexts The contexts of a kubeconfig
+	// (POST /kubernetes-clusters/contexts)
+	ListKubeconfigContexts(ctx context.Context, request ListKubeconfigContextsRequestObject) (ListKubeconfigContextsResponseObject, error)
+	// GetKubernetesCluster A Kubernetes cluster
+	// (GET /kubernetes-clusters/{kubernetesCluster})
+	GetKubernetesCluster(ctx context.Context, request GetKubernetesClusterRequestObject) (GetKubernetesClusterResponseObject, error)
 	// ListLocalUsers The local users Lanvoy created
 	// (GET /local-users)
 	ListLocalUsers(ctx context.Context, request ListLocalUsersRequestObject) (ListLocalUsersResponseObject, error)
@@ -19796,6 +20265,118 @@ func (sh *strictHandler) GetAssetTemplate(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetAssetTemplateResponseObject); ok {
 		if err := validResponse.VisitGetAssetTemplateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListKubernetesClusters operation middleware
+func (sh *strictHandler) ListKubernetesClusters(w http.ResponseWriter, r *http.Request) {
+	var request ListKubernetesClustersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListKubernetesClusters(ctx, request.(ListKubernetesClustersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListKubernetesClusters")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListKubernetesClustersResponseObject); ok {
+		if err := validResponse.VisitListKubernetesClustersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewConnectKubernetes operation middleware
+func (sh *strictHandler) PreviewConnectKubernetes(w http.ResponseWriter, r *http.Request) {
+	var request PreviewConnectKubernetesRequestObject
+
+	var body PreviewConnectKubernetesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewConnectKubernetes(ctx, request.(PreviewConnectKubernetesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewConnectKubernetes")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewConnectKubernetesResponseObject); ok {
+		if err := validResponse.VisitPreviewConnectKubernetesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListKubeconfigContexts operation middleware
+func (sh *strictHandler) ListKubeconfigContexts(w http.ResponseWriter, r *http.Request) {
+	var request ListKubeconfigContextsRequestObject
+
+	var body ListKubeconfigContextsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListKubeconfigContexts(ctx, request.(ListKubeconfigContextsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListKubeconfigContexts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListKubeconfigContextsResponseObject); ok {
+		if err := validResponse.VisitListKubeconfigContextsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetKubernetesCluster operation middleware
+func (sh *strictHandler) GetKubernetesCluster(w http.ResponseWriter, r *http.Request, kubernetesCluster int64) {
+	var request GetKubernetesClusterRequestObject
+
+	request.KubernetesCluster = kubernetesCluster
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetKubernetesCluster(ctx, request.(GetKubernetesClusterRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetKubernetesCluster")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetKubernetesClusterResponseObject); ok {
+		if err := validResponse.VisitGetKubernetesClusterResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

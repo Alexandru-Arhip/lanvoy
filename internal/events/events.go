@@ -7,15 +7,17 @@ import "sync"
 
 // The kinds of things an event names.
 const (
-	Machine   = "machine"
-	Cluster   = "cluster"
-	Change    = "change"
-	Backup    = "backup"    // A backup ended; its ID is zero.
-	Update    = "update"    // What Lanvoy knows of updates changed; its ID is zero.
-	Flag      = "flag"      // A flag was raised, changed or cleared; its ID is zero.
-	Plan      = "plan"      // The address plan was edited; its ID is zero.
-	Catalog   = "catalog"   // A catalog image's state changed; its ID is zero.
-	Inventory = "inventory" // The inventory was edited; its ID is zero.
+	Machine = "machine"
+	Cluster = "cluster"
+	// Kubernetes names a Kubernetes cluster.
+	Kubernetes = "kubernetes"
+	Change     = "change"
+	Backup     = "backup"    // A backup ended; its ID is zero.
+	Update     = "update"    // What Lanvoy knows of updates changed; its ID is zero.
+	Flag       = "flag"      // A flag was raised, changed or cleared; its ID is zero.
+	Plan       = "plan"      // The address plan was edited; its ID is zero.
+	Catalog    = "catalog"   // A catalog image's state changed; its ID is zero.
+	Inventory  = "inventory" // The inventory was edited; its ID is zero.
 )
 
 // Event names something that changed; subscribers fetch it again.

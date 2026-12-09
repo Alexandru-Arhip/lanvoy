@@ -223,6 +223,100 @@ paths:
                   $ref: "#/components/schemas/Cluster"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /kubernetes-clusters:
+    get:
+      operationId: listKubernetesClusters
+      summary: The Kubernetes clusters
+      responses:
+        "200":
+          description: Every connected Kubernetes cluster, by name, with what was last read from it.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/KubernetesClusterSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /kubernetes-clusters/contexts:
+    post:
+      operationId: listKubeconfigContexts
+      summary: The contexts of a kubeconfig
+      description: Reads a kubeconfig's contexts, so the page can offer them; it keeps nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kubeconfig]
+              properties:
+                kubeconfig:
+                  type: string
+      responses:
+        "200":
+          description: Its contexts, the current one marked.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/KubeconfigContext"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /kubernetes-clusters/connect:
+    post:
+      operationId: previewConnectKubernetes
+      summary: Preview connecting a Kubernetes cluster
+      description: |
+        An access change, which an admin approves. Lanvoy takes the
+        cluster's address and certificate authority from a context of the
+        kubeconfig, the current one unless another is named, and keeps what
+        signs in, a token or a client certificate, sealed, until connecting
+        forgets it. It then records the cluster, trusting that certificate
+        authority alone, and creates its own account there: the service
+        account lanvoy in the namespace lanvoy, which may read what Lanvoy
+        shows, read pods' logs and restart workloads, but neither secrets
+        nor config maps, with a token that does not expire. A context that
+        signs in through a program, gives no certificate authority or skips
+        checking the cluster's certificate is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectKubernetesRequest"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /kubernetes-clusters/{kubernetesCluster}:
+    parameters:
+      - name: kubernetesCluster
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    get:
+      operationId: getKubernetesCluster
+      summary: A Kubernetes cluster
+      responses:
+        "200":
+          description: The cluster, with its nodes traced to their machines, its namespaces and its workloads with their pods.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KubernetesCluster"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /clusters/connect:
     post:
       operationId: previewConnectCluster
@@ -5069,6 +5163,8 @@ components:
           $ref: "#/components/schemas/MachineServices"
         docker:
           $ref: "#/components/schemas/MachineDocker"
+        kubernetesNode:
+          $ref: "#/components/schemas/KubernetesNodeOf"
         reachable:
           type: boolean
         missedReads:
@@ -5230,6 +5326,198 @@ components:
         restartable:
           description: Lanvoy offers to restart it.
           type: boolean
+    KubernetesNodeOf:
+      type: object
+      description: The Kubernetes cluster a machine is a node of, as the clusters' last reads found it; absent for a machine that is no node.
+      required: [cluster, clusterName, node]
+      properties:
+        cluster:
+          type: integer
+          format: int64
+        clusterName:
+          type: string
+        node:
+          description: The node's name in its cluster.
+          type: string
+    KubeconfigContext:
+      type: object
+      required: [name, cluster, current]
+      properties:
+        name:
+          type: string
+        cluster:
+          type: string
+        current:
+          type: boolean
+    ConnectKubernetesRequest:
+      type: object
+      required: [kubeconfig]
+      properties:
+        kubeconfig:
+          type: string
+        context:
+          description: The context to connect; the kubeconfig's current one when absent.
+          type: string
+        name:
+          description: What Lanvoy calls the cluster; the kubeconfig's own name for it when absent.
+          type: string
+    KubernetesClusterSummary:
+      type: object
+      required: [id, name, server, version, nodes, readyNodes, workloads, reachable]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        server:
+          type: string
+        version:
+          description: Its API server's version; empty until read.
+          type: string
+        nodes:
+          type: integer
+        readyNodes:
+          type: integer
+        workloads:
+          type: integer
+        reachable:
+          type: boolean
+        readAt:
+          type: string
+          format: date-time
+    KubernetesCluster:
+      type: object
+      required: [id, name, server, authorityFingerprint, connectedAt, reachable, readError, version, nodes, namespaces, workloads]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        server:
+          type: string
+        authorityFingerprint:
+          description: The SHA-256 fingerprint of the certificate authority Lanvoy trusts there.
+          type: string
+        connectedAt:
+          type: string
+          format: date-time
+        readAt:
+          description: When it was last read; absent until then.
+          type: string
+          format: date-time
+        reachable:
+          description: False once it has missed the reads allowed; it then shows what was last read.
+          type: boolean
+        readError:
+          type: string
+        version:
+          type: string
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/KubernetesNode"
+        namespaces:
+          type: array
+          items:
+            type: string
+        workloads:
+          description: Its deployments, stateful sets, daemon sets and jobs, by namespace and name.
+          type: array
+          items:
+            $ref: "#/components/schemas/KubernetesWorkload"
+    KubernetesNode:
+      type: object
+      required: [name, ready, unschedulable, roles, address, kubelet, osImage, milliCpus, memory, pods]
+      properties:
+        name:
+          type: string
+        ready:
+          description: Its Ready condition.
+          type: string
+          enum: ["True", "False", "Unknown"]
+        unschedulable:
+          type: boolean
+        roles:
+          type: array
+          items:
+            type: string
+        address:
+          type: string
+        kubelet:
+          type: string
+        osImage:
+          type: string
+        milliCpus:
+          description: The CPU it gives workloads, in thousandths of a CPU.
+          type: integer
+          format: int64
+        memory:
+          description: The memory it gives workloads, in bytes.
+          type: integer
+          format: int64
+        pods:
+          type: integer
+          format: int64
+        machine:
+          description: The machine it runs on, by its system UUID; absent for a node not traced.
+          type: integer
+          format: int64
+        machineName:
+          type: string
+        physical:
+          description: The physical machine under it, through the member hosting a guest; absent for a node not traced.
+          type: integer
+          format: int64
+        physicalName:
+          type: string
+    KubernetesWorkload:
+      type: object
+      required: [kind, namespace, name, desired, ready, failed, pods]
+      properties:
+        kind:
+          type: string
+          enum: [Deployment, StatefulSet, DaemonSet, Job]
+        namespace:
+          type: string
+        name:
+          type: string
+        desired:
+          description: The pods it wants; a job's completions.
+          type: integer
+          format: int64
+        ready:
+          description: Its pods ready; a job's pods that succeeded.
+          type: integer
+          format: int64
+        failed:
+          description: A job's pods that failed.
+          type: integer
+          format: int64
+        pods:
+          type: array
+          items:
+            $ref: "#/components/schemas/KubernetesPod"
+    KubernetesPod:
+      type: object
+      required: [name, node, phase, ready, restarts]
+      properties:
+        name:
+          type: string
+        node:
+          description: The node it runs on; empty while it waits for one.
+          type: string
+        phase:
+          type: string
+        ready:
+          type: boolean
+        restarts:
+          type: integer
+          format: int64
+        started:
+          type: string
+          format: date-time
     MachineCluster:
       type: object
       description: |
@@ -7091,7 +7379,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [machine, cluster, change, backup, flag, update, plan, catalog, inventory]
+          enum: [machine, cluster, kubernetes, change, backup, flag, update, plan, catalog, inventory]
         id:
           type: integer
           format: int64
