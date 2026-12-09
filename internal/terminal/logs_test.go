@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/kube"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 )
 
@@ -165,5 +166,54 @@ func TestReadingsOfLogsCloseWithTheTerminals(t *testing.T) {
 		SELECT (SELECT count(*) FROM history.terminal_session_ends WHERE session_id = $1) + (SELECT count(*) FROM history.log_reading_ends WHERE reading_id = $2)`,
 		terminal.ID, reading.ID).Scan(&ends); err != nil || ends != 2 {
 		t.Errorf("the ends recorded: %d %v", ends, err)
+	}
+}
+
+func TestAPodsLogsOpenForAScopeOnItsCluster(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := t.Context()
+	f.machines.pods = []kube.Pod{
+		{Name: "web-a", Containers: []string{"web", "sidecar"}, Default: "web"},
+		{Name: "db-0", Containers: []string{"postgres"}, Default: "postgres", Restarts: 2},
+	}
+	var cluster int64
+	if err := f.db.Superuser.QueryRow(ctx, `
+		INSERT INTO live.kubernetes_clusters (name, platform_id, server, authority, connected_at)
+		VALUES ('lab', 'lab-uid', 'https://192.0.2.1:6443', '', now()) RETURNING id`).Scan(&cluster); err != nil {
+		t.Fatal(err)
+	}
+	web := PodLogs{Cluster: cluster, Namespace: "shop", Pod: "web-a"}
+	if _, err := f.s.AllowedPodLogs(ctx, f.ada, web); !errors.Is(err, ErrNotAllowed) ||
+		err.Error() != "no logs may open there: your scopes do not cover the Kubernetes cluster lab" {
+		t.Errorf("without a scope: %v", err)
+	}
+	if _, err := f.db.Superuser.Exec(ctx, "INSERT INTO accounts.scopes (person_id, kubernetes_cluster_id, level, given_at) VALUES ($1, $2, 'workloads', now())",
+		f.ada, cluster); err != nil {
+		t.Fatal(err)
+	}
+	if container, err := f.s.AllowedPodLogs(ctx, f.ada, web); err != nil || container != "web" {
+		t.Errorf("with the workloads scope: %q %v", container, err)
+	}
+	for l, refusal := range map[PodLogs]string{
+		{Cluster: cluster, Namespace: "shop", Pod: "web-a", Container: "nginx"}: "no logs may open there: the pod shop/web-a has no container nginx",
+		{Cluster: cluster, Namespace: "shop", Pod: "web-a", Previous: true}:     "no logs may open there: the pod shop/web-a has not restarted, so it has no run before this one",
+		{Cluster: cluster, Namespace: "shop", Pod: "gone"}:                      "no logs may open there: the Kubernetes cluster lab has no pod shop/gone among those Lanvoy read last",
+	} {
+		if _, err := f.s.AllowedPodLogs(ctx, f.ada, l); err == nil || err.Error() != refusal {
+			t.Errorf("%+v: %v", l, err)
+		}
+	}
+
+	// The run before a crash, recorded with the pod and its container.
+	reading, err := f.s.OpenPodLogs(ctx, f.ada, PodLogs{Cluster: cluster, Namespace: "shop", Pod: "db-0", Previous: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reading.Close()
+	var summary string
+	if err := f.db.Superuser.QueryRow(ctx, "SELECT summary FROM history.entries WHERE key = $1", "log reading:"+strconv.FormatInt(reading.ID, 10)).Scan(&summary); err != nil ||
+		!strings.HasPrefix(summary, "the logs of the pod shop/db-0, container postgres, its previous run, on the Kubernetes cluster lab, closed after ") {
+		t.Errorf("the history's entry: %q %v", summary, err)
 	}
 }

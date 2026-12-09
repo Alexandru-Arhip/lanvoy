@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/access"
 	"github.com/Alexandru-Arhip/lanvoy/internal/kube"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/terminal"
 )
 
 // ListKubernetesClusters returns the connected Kubernetes clusters.
@@ -73,9 +75,17 @@ func (s *Server) GetKubernetesCluster(ctx context.Context, req GetKubernetesClus
 	}
 	for _, w := range c.Read.Workloads {
 		wl := KubernetesWorkload{Kind: KubernetesWorkloadKind(w.Kind), Namespace: w.Namespace, Name: w.Name, Desired: w.Desired,
-			Ready: w.Ready, Failed: w.Failed, Pods: []KubernetesPod{}}
+			Ready: w.Ready, Failed: w.Failed, Pods: []KubernetesPod{}, Restartable: true}
+		wl.Pace, _ = machines.Pace(w)
+		if err := machines.Restartable(w); err != nil {
+			wl.Restartable, wl.Refusal = false, optionalText(err.Error())
+		}
 		for _, p := range w.Pods {
-			pod := KubernetesPod{Name: p.Name, Node: p.Node, Phase: p.Phase, Ready: p.Ready, Restarts: p.Restarts}
+			pod := KubernetesPod{Name: p.Name, Node: p.Node, Phase: p.Phase, Ready: p.Ready, Restarts: p.Restarts,
+				Containers: p.Containers, Default: p.Default, Waiting: optionalText(p.Waiting)}
+			if pod.Containers == nil {
+				pod.Containers = []string{}
+			}
 			if !p.Started.IsZero() {
 				pod.Started = &p.Started
 			}
@@ -112,9 +122,63 @@ func (s *Server) PreviewConnectKubernetes(ctx context.Context, req PreviewConnec
 	if err != nil {
 		return nil, fail(http.StatusUnprocessableEntity, err)
 	}
+	params.RequestedBy = session(ctx).PersonID
 	p, err := s.preview(ctx, machines.ConnectKubernetesKind, params)
 	if err != nil {
 		return nil, err
 	}
 	return PreviewConnectKubernetes201JSONResponse{p}, nil
+}
+
+// PreviewRestartWorkload previews restarting a Kubernetes workload.
+func (s *Server) PreviewRestartWorkload(ctx context.Context, req PreviewRestartWorkloadRequestObject) (PreviewRestartWorkloadResponseObject, error) {
+	params, err := s.Machines.RestartWorkloadParametersFor(ctx, req.KubernetesCluster, req.Kind, req.Namespace, req.Name)
+	if errors.Is(err, machines.ErrNoKubernetesCluster) {
+		return nil, fail(http.StatusNotFound, err)
+	}
+	if err != nil {
+		return nil, previewError(err)
+	}
+	p, err := s.preview(ctx, machines.RestartWorkloadKind, params)
+	if err != nil {
+		return nil, err
+	}
+	return PreviewRestartWorkload201JSONResponse{p}, nil
+}
+
+// CheckPodLogs says whether the signed-in person may read a pod's
+// container's logs now, or may not, and why.
+func (s *Server) CheckPodLogs(ctx context.Context, req CheckPodLogsRequestObject) (CheckPodLogsResponseObject, error) {
+	l := terminal.PodLogs{Cluster: req.KubernetesCluster, Namespace: req.Namespace, Pod: req.Pod, Container: value(req.Params.Container)}
+	if req.Params.Previous != nil {
+		l.Previous = *req.Params.Previous
+	}
+	_, err := s.Terminal.AllowedPodLogs(ctx, session(ctx).PersonID, l)
+	switch {
+	case err == nil:
+		return CheckPodLogs200JSONResponse{State: Allowed, Reason: ""}, nil
+	case errors.Is(err, terminal.ErrNotAllowed):
+		return CheckPodLogs200JSONResponse{State: NotAllowed, Reason: err.Error()}, nil
+	}
+	return nil, fail(http.StatusNotFound, err)
+}
+
+// PreviewRemoveKubernetesScope previews the access change that removes a
+// person's scope on a Kubernetes cluster.
+func (s *Server) PreviewRemoveKubernetesScope(ctx context.Context, req PreviewRemoveKubernetesScopeRequestObject) (PreviewRemoveKubernetesScopeResponseObject, error) {
+	if err := onlyAdmins(ctx, "remove scopes"); err != nil {
+		return nil, err
+	}
+	if _, err := s.Access.Person(ctx, req.Person); err != nil {
+		return nil, personError(err)
+	}
+	params, err := s.Access.RemoveKubernetesScopeParametersFor(ctx, req.Person, req.KubernetesCluster)
+	if err != nil {
+		return nil, previewError(err)
+	}
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, access.RemoveScopeKind, params)
+	if err != nil {
+		return nil, personError(err)
+	}
+	return PreviewRemoveKubernetesScope201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
 }

@@ -39,7 +39,6 @@ func (s *Server) consoleSocket(w http.ResponseWriter, r *http.Request) {
 // does, when the session ends, or when the person loses access.
 func (s *Server) sessionSocket(w http.ResponseWriter, r *http.Request, kind string) {
 	who, _ := r.Context().Value(sessionKey).(access.Session)
-	token, _ := r.Context().Value(tokenKey).(string)
 	machine, err := strconv.ParseInt(r.PathValue("machine"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "no such machine")
@@ -58,8 +57,49 @@ func (s *Server) sessionSocket(w http.ResponseWriter, r *http.Request, kind stri
 			return access.Person{}, 0, s.Terminal.AllowedLogs(ctx, person, machine, workload)
 		}
 	}
+	open := func(ctx context.Context) (*terminal.Session, error) {
+		switch kind {
+		case terminal.Console:
+			return s.Terminal.OpenConsole(ctx, who.PersonID, machine)
+		case terminal.Logs:
+			return s.Terminal.OpenLogs(ctx, who.PersonID, machine, workload)
+		}
+		cols := terminalSize(r.URL.Query().Get("cols"), 80, 500)
+		rows := terminalSize(r.URL.Query().Get("rows"), 24, 200)
+		return s.Terminal.Open(ctx, who.PersonID, machine, cols, rows)
+	}
+	s.serveSession(w, r, kind, func(ctx context.Context) error {
+		_, _, err := allowed(ctx, who.PersonID, machine)
+		return err
+	}, open)
+}
+
+// podLogsSocket upgrades to a WebSocket carrying a pod's container's logs.
+func (s *Server) podLogsSocket(w http.ResponseWriter, r *http.Request) {
+	who, _ := r.Context().Value(sessionKey).(access.Session)
+	cluster, err := strconv.ParseInt(r.PathValue("kubernetesCluster"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "no such Kubernetes cluster")
+		return
+	}
+	l := terminal.PodLogs{Cluster: cluster, Namespace: r.PathValue("namespace"), Pod: r.PathValue("pod"),
+		Container: r.URL.Query().Get("container"), Previous: r.URL.Query().Get("previous") == "true"}
+	s.serveSession(w, r, terminal.Logs, func(ctx context.Context) error {
+		_, err := s.Terminal.AllowedPodLogs(ctx, who.PersonID, l)
+		return err
+	}, func(ctx context.Context) (*terminal.Session, error) {
+		return s.Terminal.OpenPodLogs(ctx, who.PersonID, l)
+	})
+}
+
+// serveSession upgrades to a WebSocket carrying a session of kind, once
+// allowed says it may open, and opens it. It closes when either end does,
+// when the session ends, or when the person's session with Lanvoy does.
+func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, kind string, allowed func(context.Context) error,
+	open func(context.Context) (*terminal.Session, error)) {
+	token, _ := r.Context().Value(tokenKey).(string)
 	// Checked before the upgrade, so the page can tell why.
-	if _, _, err := allowed(r.Context(), who.PersonID, machine); err != nil {
+	if err := allowed(r.Context()); err != nil {
 		switch {
 		case errors.Is(err, terminal.ErrNeedsGrant):
 			writeError(w, http.StatusConflict, err.Error())
@@ -82,17 +122,7 @@ func (s *Server) sessionSocket(w http.ResponseWriter, r *http.Request, kind stri
 		stop()
 	}()
 
-	var session *terminal.Session
-	switch kind {
-	case terminal.Console:
-		session, err = s.Terminal.OpenConsole(ctx, who.PersonID, machine)
-	case terminal.Logs:
-		session, err = s.Terminal.OpenLogs(ctx, who.PersonID, machine, workload)
-	default:
-		cols := terminalSize(r.URL.Query().Get("cols"), 80, 500)
-		rows := terminalSize(r.URL.Query().Get("rows"), 24, 200)
-		session, err = s.Terminal.Open(ctx, who.PersonID, machine, cols, rows)
-	}
+	session, err := open(ctx)
 	if err != nil {
 		_ = conn.Close(websocket.StatusPolicyViolation, truncate(err.Error()))
 		return

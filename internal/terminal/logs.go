@@ -3,8 +3,11 @@ package terminal
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
@@ -112,6 +115,117 @@ func (s *Service) OpenLogs(ctx context.Context, person, machine int64, w machine
 				return
 			case <-check.C:
 				if err := s.coversWorkloads(checks, person, machine); errors.Is(err, ErrNotAllowed) {
+					t.Close()
+					return
+				}
+			}
+		}
+	}()
+	return t, nil
+}
+
+// PodLogs names the logs of a pod's container on a Kubernetes cluster, of
+// its current run or of the one before; Container empty for the pod's
+// default container.
+type PodLogs struct {
+	Cluster   int64
+	Namespace string
+	Pod       string
+	Container string
+	Previous  bool
+}
+
+// AllowedPodLogs checks that person may read the logs of a pod's container:
+// an active account whose scopes cover the Kubernetes cluster at any level,
+// as design/concepts/access.md says; a pod the cluster's last read found,
+// with that container, and a run before the current one when that is what
+// is asked. It returns the container read.
+func (s *Service) AllowedPodLogs(ctx context.Context, person int64, l PodLogs) (string, error) {
+	if err := s.coversKubernetes(ctx, person, l.Cluster); err != nil {
+		return "", err
+	}
+	_, pod, err := s.machines.PodOf(ctx, l.Cluster, l.Namespace, l.Pod)
+	if err != nil {
+		_, why, _ := strings.Cut(err.Error(), ": ")
+		return "", refuse(Logs, "%s", why)
+	}
+	container := l.Container
+	if container == "" {
+		container = pod.Default
+	}
+	switch {
+	case !slices.Contains(pod.Containers, container):
+		return "", refuse(Logs, "the pod %s/%s has no container %s", l.Namespace, l.Pod, container)
+	case l.Previous && pod.Restarts == 0:
+		return "", refuse(Logs, "the pod %s/%s has not restarted, so it has no run before this one", l.Namespace, l.Pod)
+	}
+	return container, nil
+}
+
+// coversKubernetes checks that person's account is active and their scopes
+// cover a Kubernetes cluster at any level.
+func (s *Service) coversKubernetes(ctx context.Context, person, cluster int64) error {
+	p, err := s.people.Person(ctx, person)
+	if err != nil {
+		return err
+	}
+	if p.State != access.Active {
+		return refuse(Logs, "your account is %s", p.State)
+	}
+	var covered bool
+	var name string
+	err = s.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM accounts.scopes WHERE person_id = $1 AND kubernetes_cluster_id = $2), name
+		FROM live.kubernetes_clusters WHERE id = $2`, person, cluster).Scan(&covered, &name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return machines.ErrNoKubernetesCluster
+	}
+	if err != nil {
+		return err
+	}
+	if !covered {
+		return refuse(Logs, "your scopes do not cover the Kubernetes cluster %s", name)
+	}
+	return nil
+}
+
+// OpenPodLogs opens a reading of the logs of a pod's container for person,
+// and records it. It closes when the log ends, when it is closed, or once
+// the person's scopes no longer cover the cluster.
+func (s *Service) OpenPodLogs(ctx context.Context, person int64, l PodLogs) (*Session, error) {
+	container, err := s.AllowedPodLogs(ctx, person, l)
+	if err != nil {
+		return nil, err
+	}
+	var id int64
+	if err := s.db.QueryRow(ctx, `
+		INSERT INTO history.log_readings (person_id, kubernetes_cluster_id, namespace, pod, container, previous)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, person, l.Cluster, l.Namespace, l.Pod, container, l.Previous).Scan(&id); err != nil {
+		return nil, err
+	}
+	end := func() {
+		_, _ = s.db.Exec(context.Background(), "INSERT INTO history.log_reading_ends (reading_id) VALUES ($1) ON CONFLICT DO NOTHING", id)
+	}
+	stream, err := s.machines.PodLogs(context.WithoutCancel(ctx), l.Cluster, l.Namespace, l.Pod, container, l.Previous)
+	if err != nil {
+		end()
+		return nil, err
+	}
+	t := &Session{ID: id, Kind: Logs, Person: person, Opened: s.now(), output: stream,
+		end: func() { _ = stream.Close() }, recordEnd: end, s: s, closed: make(chan struct{})}
+	s.mu.Lock()
+	s.open[t] = struct{}{}
+	s.mu.Unlock()
+	checks := context.WithoutCancel(ctx)
+	go func() {
+		check := time.NewTicker(s.coverageEvery)
+		defer check.Stop()
+		for {
+			select {
+			case <-t.closed:
+				return
+			case <-check.C:
+				if err := s.coversKubernetes(checks, person, l.Cluster); errors.Is(err, ErrNotAllowed) {
 					t.Close()
 					return
 				}

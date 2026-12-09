@@ -60,10 +60,15 @@ Restarting a workload is a change. The workload stopping is what the engineer ch
 - The running containers of its stack that depend on it lose it while it restarts, which makes the restart risky.
 - A Compose stack restarts its containers one at a time, in the order Compose starts them, each after those it depends on, and checks each before the next; a container that does not come back stops the restart there. Lanvoy needs neither the stack's files nor `docker compose`.
 - System services and containers are workloads, so a scope on their machine at any level covers restarting them.
+- A Kubernetes deployment, stateful set or daemon set is restarted as `kubectl rollout restart` does: Lanvoy stamps the time on its pod template, and Kubernetes replaces its pods as the workload's own strategy says, never changed by Lanvoy. The preview says that pace: a deployment's defaults start each new pod before stopping an old one, so nothing stops, even with a single pod; a deployment set to Recreate, a stateful set or a daemon set stops a pod before its replacement is ready.
+- A workload that stops altogether meanwhile, every pod at once or its single pod, makes the restart risky. A job runs once and offers no restart, nor does a workload whose strategy, OnDelete, replaces a pod only once someone deletes it, nor one with no pods.
+- A Kubernetes restart succeeds once every pod is of the new template and ready, and still so 5 seconds later, which catches pods that crash right after they start. It fails once Kubernetes says a deployment passed its own progress deadline, or the rollout goes 10 minutes without a further pod being ready, the limit Lanvoy keeps for stateful sets and daemon sets, which have none of their own. Lanvoy rolls nothing back: a retry restarts again.
+- A Kubernetes workload's scope is its cluster's, at any level.
 
 ## Logs
 
 - Logs are read on demand: the latest 200 lines, then each new one, live. The page keeps the latest 2,000.
+- A Kubernetes pod's logs are read one container at a time, its default container first, the one Kubernetes' own tools pick; a pod with several offers a choice. A container that crashed and restarted also offers the logs of its run before, which Kubernetes keeps, one run deep. A reading of a pod that ends shows that it ended, on its last lines.
 - Lanvoy does not store them; keeping logs is the work of a log system.
 - Reading a workload's logs needs a scope that covers it, as the [access concept](../concepts/access.md) says. Reading is not a change, so a machine where every change needs approval asks none for it.
 - A reading closes when its page closes it, when its session ends, or once the person's scopes no longer cover the workload.
@@ -71,12 +76,12 @@ Restarting a workload is a change. The workload stopping is what the engineer ch
 
 ## Actions
 
-| Action                        | Steps                                                                                          | Effects                                                                                                         |
-| ----------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Restart a Kubernetes workload | Replace its pods one at a time, check each is ready                                            | None, unless it has a single pod, which stops briefly                                                           |
-| Restart a Docker container    | Restart it, check it still runs 5 seconds later, and turns healthy where it has a health check | It stops briefly; the running containers of its stack that depend on it lose it meanwhile, which makes it risky |
-| Restart a Compose stack       | Restart its containers one at a time, in Compose's order, checking each before the next        | Its containers stop briefly, each in turn                                                                       |
-| Restart a system service      | Restart it, check it still runs 5 seconds later                                                | It stops briefly; the running units that restart along with it stop too, which makes it risky                   |
+| Action                        | Steps                                                                                                     | Effects                                                                                                         |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Restart a Kubernetes workload | Stamp its pod template, follow the rollout until every pod is new and ready, and still so 5 seconds later | Its pods are replaced at the pace its strategy sets; a workload that stops altogether meanwhile makes it risky  |
+| Restart a Docker container    | Restart it, check it still runs 5 seconds later, and turns healthy where it has a health check            | It stops briefly; the running containers of its stack that depend on it lose it meanwhile, which makes it risky |
+| Restart a Compose stack       | Restart its containers one at a time, in Compose's order, checking each before the next                   | Its containers stop briefly, each in turn                                                                       |
+| Restart a system service      | Restart it, check it still runs 5 seconds later                                                           | It stops briefly; the running units that restart along with it stop too, which makes it risky                   |
 
 ## What Lanvoy reads
 
@@ -91,5 +96,5 @@ Restarting a workload is a change. The workload stopping is what the engineer ch
 ## Failures
 
 - A workload that does not come back after a restart fails the step, with its latest 20 log lines in the report.
-- A Kubernetes restart whose new pods never become ready fails the step; Kubernetes keeps the old pods running.
+- A Kubernetes restart whose new pods never become ready fails the step, with the state and latest 20 log lines of up to three pods that are not ready, those of the run before when the current one wrote none. A deployment keeps its old pods running meanwhile; a stateful set or daemon set may have replaced some, which the report counts.
 - A machine that cannot be reached shows its services and containers as last read, marked with when it was read.

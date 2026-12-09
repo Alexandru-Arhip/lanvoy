@@ -1383,6 +1383,121 @@ describe("scopes", () => {
     });
   });
 
+  test("a Kubernetes cluster's scope is given and removed through its own path", async () => {
+    const requests = renderApp("/people", [
+      session,
+      {
+        method: "GET",
+        path: "/people",
+        status: 200,
+        body: peopleList.map((p) =>
+          p.person === 2
+            ? {
+                ...p,
+                scopes: [
+                  { kubernetes: 6, kubernetesName: "lab", level: "workloads" },
+                ],
+              }
+            : p,
+        ),
+      },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      { method: "GET", path: "/clusters", status: 200, body: [] },
+      {
+        method: "GET",
+        path: "/kubernetes-clusters",
+        status: 200,
+        body: [
+          {
+            id: 6,
+            name: "lab",
+            server: "https://192.168.150.11:6443",
+            version: "",
+            nodes: 0,
+            readyNodes: 0,
+            workloads: 0,
+            reachable: true,
+          },
+        ],
+      },
+      {
+        method: "POST",
+        path: "/people/2/scopes",
+        status: 201,
+        body: { ...report, change: 14 },
+      },
+      {
+        method: "POST",
+        path: "/people/2/kubernetes-scopes/6/remove",
+        status: 201,
+        body: { ...report, change: 15 },
+      },
+      { method: "GET", path: "/changes/14", status: 200, body: report },
+      { method: "GET", path: "/changes/15", status: 200, body: report },
+    ]);
+    expect((await screen.findByTestId("scopes-ada")).textContent).toContain(
+      "the Kubernetes cluster lab, workloads",
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: "Person" }), {
+      target: { value: "2" },
+    });
+    fireEvent.change(await screen.findByRole("combobox", { name: "On" }), {
+      target: { value: "kubernetes:6" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Level" }), {
+      target: { value: "whole" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview giving the scope" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/people/2/scopes")?.body,
+      ).toEqual({ kubernetes: 6, level: "whole" });
+    });
+  });
+
+  test("a Kubernetes cluster's scope is removed through its own path", async () => {
+    const requests = renderApp("/people", [
+      session,
+      {
+        method: "GET",
+        path: "/people",
+        status: 200,
+        body: peopleList.map((p) =>
+          p.person === 2
+            ? {
+                ...p,
+                scopes: [
+                  { kubernetes: 6, kubernetesName: "lab", level: "workloads" },
+                ],
+              }
+            : p,
+        ),
+      },
+      { method: "GET", path: "/machines", status: 200, body: [] },
+      { method: "GET", path: "/clusters", status: 200, body: [] },
+      { method: "GET", path: "/kubernetes-clusters", status: 200, body: [] },
+      {
+        method: "POST",
+        path: "/people/2/kubernetes-scopes/6/remove",
+        status: 201,
+        body: { ...report, change: 15 },
+      },
+      { method: "GET", path: "/changes/15", status: 200, body: report },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Remove the scope of Ada Example on the Kubernetes cluster lab",
+      }),
+    );
+    await waitFor(() => {
+      expect(requests.map((r) => r.path)).toContain(
+        "/api/v1/people/2/kubernetes-scopes/6/remove",
+      );
+    });
+  });
+
   test("a cluster's scope is removed through its own path", async () => {
     const requests = renderApp("/people", [
       session,
@@ -2281,6 +2396,8 @@ describe("Kubernetes clusters", () => {
         desired: 2,
         ready: 1,
         failed: 0,
+        restartable: true,
+        pace: "starting up to 1 pod before stopping old ones, so none stops before its replacement is ready",
         pods: [
           {
             name: "web-a",
@@ -2288,6 +2405,8 @@ describe("Kubernetes clusters", () => {
             phase: "Running",
             ready: true,
             restarts: 0,
+            containers: ["web", "sidecar"],
+            default: "web",
           },
           {
             name: "web-b",
@@ -2295,8 +2414,24 @@ describe("Kubernetes clusters", () => {
             phase: "Pending",
             ready: false,
             restarts: 3,
+            containers: ["web"],
+            default: "web",
+            waiting: "CrashLoopBackOff",
           },
         ],
+      },
+      {
+        kind: "Job",
+        namespace: "shop",
+        name: "migrate",
+        desired: 1,
+        ready: 1,
+        failed: 0,
+        restartable: false,
+        refusal:
+          "the job shop/migrate runs once; Lanvoy does not restart a job",
+        pace: "",
+        pods: [],
       },
     ],
   };
@@ -2382,7 +2517,10 @@ describe("Kubernetes clusters", () => {
       }),
     ).toBeTruthy();
     expect(screen.getByTestId("workload-web").textContent).toBe(
-      "web (Deployment)1 of 2web-a on k3s-server, running, ready; web-b on no node yet, pending, 3 restarts",
+      "web (Deployment)1 of 2web-a on k3s-server, running, ready Logsweb-b on no node yet, crashloopbackoff, 3 restarts LogsRestart",
+    );
+    expect(screen.getByTestId("workload-migrate").textContent).toBe(
+      "migrate (Job)1 of 1the job shop/migrate runs once; Lanvoy does not restart a job",
     );
   });
 
@@ -2427,6 +2565,132 @@ describe("Kubernetes clusters", () => {
     expect(
       within(line).getByRole("link", { name: "lab" }).getAttribute("href"),
     ).toBe("/kubernetes/4");
+  });
+
+  test("a workload's restart is previewed, and a pod's logs open with its container and run", async () => {
+    const sockets: { url: string }[] = [];
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        url: string;
+        binaryType = "";
+        onopen: (() => void) | null = null;
+        onmessage: ((e: { data: ArrayBuffer }) => void) | null = null;
+        onclose: ((e: { reason: string }) => void) | null = null;
+        constructor(url: string) {
+          this.url = url;
+          sockets.push(this);
+        }
+        close() {
+          // Nothing to close.
+        }
+      },
+    );
+    const requests = renderApp("/kubernetes/4", [
+      session,
+      {
+        method: "GET",
+        path: "/kubernetes-clusters/4",
+        status: 200,
+        body: cluster,
+      },
+      {
+        method: "GET",
+        path: "/kubernetes-clusters/4/pods/shop/web-a/logs/check",
+        status: 200,
+        body: { state: "allowed", reason: "" },
+      },
+      {
+        method: "POST",
+        path: "/kubernetes-clusters/4/workloads/shop/Deployment/web/restart",
+        status: 201,
+        body: { ...report, change: 25 },
+      },
+      { method: "GET", path: "/changes/25", status: 200, body: report },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Read the logs of web-a" }),
+    );
+    await waitFor(() => {
+      expect(
+        sockets.some((x) =>
+          x.url.endsWith(
+            "/api/v1/kubernetes-clusters/4/pods/shop/web-a/logs?container=web",
+          ),
+        ),
+      ).toBe(true);
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Container" }), {
+      target: { value: "sidecar" },
+    });
+    await waitFor(() => {
+      expect(
+        sockets.some((x) => x.url.endsWith("/logs?container=sidecar")),
+      ).toBe(true);
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview restarting web" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) =>
+            r.method === "POST" &&
+            r.path ===
+              "/api/v1/kubernetes-clusters/4/workloads/shop/Deployment/web/restart",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test("a pod that restarted offers the logs of its run before", async () => {
+    const sockets: { url: string }[] = [];
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        url: string;
+        binaryType = "";
+        onopen: (() => void) | null = null;
+        onmessage: ((e: { data: ArrayBuffer }) => void) | null = null;
+        onclose: ((e: { reason: string }) => void) | null = null;
+        constructor(url: string) {
+          this.url = url;
+          sockets.push(this);
+        }
+        close() {
+          // Nothing to close.
+        }
+      },
+    );
+    renderApp("/kubernetes/4", [
+      session,
+      {
+        method: "GET",
+        path: "/kubernetes-clusters/4",
+        status: 200,
+        body: cluster,
+      },
+      {
+        method: "GET",
+        path: "/kubernetes-clusters/4/pods/shop/web-b/logs/check",
+        status: 200,
+        body: { state: "allowed", reason: "" },
+      },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Read the logs of web-b" }),
+    );
+    expect(screen.queryByRole("combobox", { name: "Container" })).toBeNull();
+    fireEvent.click(
+      await screen.findByLabelText("Its run before the current one"),
+    );
+    await waitFor(() => {
+      expect(
+        sockets.some((x) =>
+          x.url.endsWith("/logs?container=web&previous=true"),
+        ),
+      ).toBe(true);
+    });
   });
 
   test("an unreachable cluster says so, with what it read last", async () => {

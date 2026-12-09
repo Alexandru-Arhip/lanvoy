@@ -317,6 +317,108 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /kubernetes-clusters/{kubernetesCluster}/workloads/{namespace}/{kind}/{name}/restart:
+    parameters:
+      - $ref: "#/components/parameters/KubernetesClusterID"
+      - $ref: "#/components/parameters/KubernetesNamespace"
+      - name: kind
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [Deployment, StatefulSet, DaemonSet]
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+    post:
+      operationId: previewRestartWorkload
+      summary: Preview restarting a Kubernetes workload
+      description: |
+        A change: Lanvoy stamps the time on the workload's pod template, as
+        kubectl rollout restart does, and Kubernetes replaces its pods as
+        its own strategy says; the step waits until every pod is new and
+        ready, and fails if the rollout makes no progress for 10 minutes. It
+        is risky when the workload stops altogether meanwhile. A scope on
+        the cluster at any level covers it.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /kubernetes-clusters/{kubernetesCluster}/pods/{namespace}/{pod}/logs:
+    parameters:
+      - $ref: "#/components/parameters/KubernetesClusterID"
+      - $ref: "#/components/parameters/KubernetesNamespace"
+      - $ref: "#/components/parameters/PodName"
+      - $ref: "#/components/parameters/PodContainer"
+      - $ref: "#/components/parameters/PodPrevious"
+    get:
+      operationId: podLogs
+      tags: [websocket]
+      summary: A pod's container's logs, as a WebSocket
+      description: |
+        Upgrades to a WebSocket carrying the container's log, read through
+        Lanvoy's own account: binary messages carry its latest 200 lines,
+        each with its time, then each new one, until the container ends;
+        what the page sends is ignored. It opens for a pod the cluster's
+        last read found, for someone whose scopes cover the cluster at any
+        level, and closes once they no longer do. Each reading enters the
+        history, without its lines. From the same origin only.
+      responses:
+        "101":
+          description: Switching to the WebSocket.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /kubernetes-clusters/{kubernetesCluster}/pods/{namespace}/{pod}/logs/check:
+    parameters:
+      - $ref: "#/components/parameters/KubernetesClusterID"
+      - $ref: "#/components/parameters/KubernetesNamespace"
+      - $ref: "#/components/parameters/PodName"
+      - $ref: "#/components/parameters/PodContainer"
+      - $ref: "#/components/parameters/PodPrevious"
+    get:
+      operationId: checkPodLogs
+      summary: Whether one may read a pod's container's logs now
+      description: A browser's WebSocket cannot read why an upgrade was refused; the page asks here first.
+      responses:
+        "200":
+          description: Whether the logs open, or may not, and why.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TerminalCheck"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /people/{person}/kubernetes-scopes/{kubernetesCluster}/remove:
+    parameters:
+      - $ref: "#/components/parameters/PersonID"
+      - $ref: "#/components/parameters/KubernetesClusterID"
+    post:
+      operationId: previewRemoveKubernetesScope
+      summary: Preview removing a person's scope on a Kubernetes cluster
+      description: Only admins may. An access change.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /clusters/connect:
     post:
       operationId: previewConnectCluster
@@ -3512,6 +3614,41 @@ components:
       schema:
         type: string
         pattern: '^[a-z0-9][a-z0-9_-]*$'
+    KubernetesClusterID:
+      name: kubernetesCluster
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    KubernetesNamespace:
+      name: namespace
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+    PodName:
+      name: pod
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+    PodContainer:
+      name: container
+      in: query
+      required: false
+      description: The container whose logs to read; the pod's default container when absent.
+      schema:
+        type: string
+    PodPrevious:
+      name: previous
+      in: query
+      required: false
+      description: Read the container's run before the current one, as after a crash.
+      schema:
+        type: boolean
     PoolName:
       name: pool
       in: path
@@ -5474,8 +5611,16 @@ components:
           type: string
     KubernetesWorkload:
       type: object
-      required: [kind, namespace, name, desired, ready, failed, pods]
+      required: [kind, namespace, name, desired, ready, failed, restartable, pace, pods]
       properties:
+        restartable:
+          description: Lanvoy offers to restart it; refusal says why it does not.
+          type: boolean
+        refusal:
+          type: string
+        pace:
+          description: How Kubernetes replaces its pods when it restarts, as its strategy says.
+          type: string
         kind:
           type: string
           enum: [Deployment, StatefulSet, DaemonSet, Job]
@@ -5501,8 +5646,18 @@ components:
             $ref: "#/components/schemas/KubernetesPod"
     KubernetesPod:
       type: object
-      required: [name, node, phase, ready, restarts]
+      required: [name, node, phase, ready, restarts, containers, default]
       properties:
+        containers:
+          type: array
+          items:
+            type: string
+        default:
+          description: The container Kubernetes' tools read first.
+          type: string
+        waiting:
+          description: Why its container waits, such as CrashLoopBackOff; absent when none does.
+          type: string
         name:
           type: string
         node:
@@ -6673,7 +6828,7 @@ components:
             type: integer
             format: int64
     Scope:
-      description: A machine or a cluster a person may change, at a level.
+      description: A machine, a cluster or a Kubernetes cluster a person may change, at a level.
       type: object
       required: [level]
       properties:
@@ -6687,11 +6842,16 @@ components:
           format: int64
         clusterName:
           type: string
+        kubernetes:
+          type: integer
+          format: int64
+        kubernetesName:
+          type: string
         level:
           type: string
           enum: [whole, guests, workloads]
     NewScope:
-      description: A scope on a machine or on a cluster, one of the two.
+      description: A scope on a machine, a cluster or a Kubernetes cluster, one of the three.
       type: object
       required: [level]
       properties:
@@ -6699,6 +6859,9 @@ components:
           type: integer
           format: int64
         cluster:
+          type: integer
+          format: int64
+        kubernetes:
           type: integer
           format: int64
         level:

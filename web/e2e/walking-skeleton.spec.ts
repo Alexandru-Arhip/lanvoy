@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -45,6 +53,60 @@ function onLab1(command: string) {
   ]);
 }
 
+/** Runs a command on lab-1 as someone outside Lanvoy, with input, and returns what it prints. */
+function onLab1With(command: string, input: Buffer | string = ""): string {
+  return execFileSync(
+    "ssh",
+    [
+      "-i",
+      labKey,
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "StrictHostKeyChecking=no",
+      "-o",
+      "UserKnownHostsFile=/dev/null",
+      "-o",
+      "LogLevel=ERROR",
+      `debian@${lab1}`,
+      command,
+    ],
+    { input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+}
+
+// The k3s release the lab test pins, in .dev/k3s, with the SHA-256 of
+// what it downloads.
+const k3sVersion = "v1.37.3+k3s1";
+const k3sFiles = {
+  k3s: "08ff1663d3e1aa392785c3d8928a33b296ccb6753037e00b490ce35a9810ec3c",
+  "k3s-airgap-images-amd64.tar.zst":
+    "0dc2fb9892e27f19c72ef640310afa20ee418b653a0049b44dce21bafbd8a308",
+};
+
+/** Returns a file of the k3s release, downloaded once and checked. */
+async function k3sFile(name: keyof typeof k3sFiles): Promise<Buffer> {
+  const dir = join("..", ".dev", "k3s", k3sVersion);
+  const path = join(dir, name);
+  const sum = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+  if (existsSync(path)) {
+    const data = readFileSync(path);
+    if (sum(data) === k3sFiles[name]) {
+      return data;
+    }
+  }
+  const response = await fetch(
+    `https://github.com/k3s-io/k3s/releases/download/${encodeURIComponent(k3sVersion)}/${name}`,
+  );
+  const data = Buffer.from(await response.arrayBuffer());
+  if (sum(data) !== k3sFiles[name]) {
+    throw new Error(`${name} does not match its SHA-256`);
+  }
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path, data);
+  return data;
+}
+
 /** Changes the lab machine's time zone by hand. */
 function byHand(zone: string) {
   onLab1(`sudo timedatectl set-timezone ${zone}`);
@@ -58,6 +120,20 @@ async function approveOwn(page: Page) {
   await page.getByLabel(/Reason/).fill("the lab");
   await page.getByRole("button", { name: "Approve" }).click();
   await expect(page.getByText(/a self-approval: the lab/)).toBeVisible();
+}
+
+/**
+ * Approves the change on screen as its own requester when its preview asks
+ * for approval, as a package's install may when it upgrades a package whose
+ * service restarts, which depends on what Debian publishes.
+ */
+async function approveIfAsked(page: Page) {
+  const none = page.getByText("This change needs no approval.");
+  const asked = page.getByLabel("Code from the authenticator app");
+  await expect(none.or(asked)).toBeVisible({ timeout: 30_000 });
+  if (await asked.isVisible()) {
+    await approveOwn(page);
+  }
 }
 
 /** Starts the change on screen and waits for it to succeed. */
@@ -132,7 +208,9 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await page.getByLabel("Address").fill(lab1);
   await page.getByLabel(/User name/).fill("debian");
   await page.getByLabel(/private key/).fill(readFileSync(labKey, "utf8"));
-  await page.getByRole("button", { name: "Preview connecting" }).click();
+  await page
+    .getByRole("button", { name: "Preview connecting", exact: true })
+    .click();
   await expect(page.getByText(/Record the machine lab-1/)).toBeVisible({
     timeout: 30_000,
   });
@@ -340,6 +418,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await page.getByRole("checkbox", { name: "lab-1" }).check();
   await page.getByLabel(/Package names/).fill("docker.io");
   await page.getByRole("button", { name: "Preview installing" }).click();
+  await approveIfAsked(page);
   await startAndSucceed(page, 300_000);
   await page.getByRole("link", { name: "Machines" }).click();
   await page.getByRole("link", { name: "lab-1" }).click();
@@ -352,8 +431,76 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await page.getByLabel(/Package names/).fill("docker.io");
   await page.getByRole("button", { name: "Preview removing" }).click();
   // Removing it stops its daemons, which needs approval.
-  await approveOwn(page);
+  await approveIfAsked(page);
   await startAndSucceed(page, 300_000);
+
+  // Kubernetes: k3s on lab-1 alone, from the release the lab test checks,
+  // running a deployment of two pods. Connected from the Clusters page,
+  // its deployment restarts without approval, and a pod's logs show. k3s
+  // goes again before lab-1's restart below.
+  onLab1With(
+    "sudo install -D -m 0755 /dev/stdin /usr/local/bin/k3s",
+    await k3sFile("k3s"),
+  );
+  onLab1With(
+    "sudo install -D -m 0644 /dev/stdin /var/lib/rancher/k3s/agent/images/k3s-airgap-images-amd64.tar.zst",
+    await k3sFile("k3s-airgap-images-amd64.tar.zst"),
+  );
+  onLab1With(
+    "sudo tee /etc/systemd/system/k3s.service >/dev/null && sudo systemctl daemon-reload && sudo systemctl start k3s.service",
+    "[Unit]\nDescription=k3s, for Lanvoy's walk\n[Service]\nType=notify\n" +
+      `ExecStart=/usr/local/bin/k3s server --disable=traefik,servicelb,metrics-server --tls-san=${lab1}\n` +
+      "KillMode=process\nDelegate=yes\nTimeoutStartSec=0\n",
+  );
+  const kubectl = "sudo /usr/local/bin/k3s kubectl";
+  onLab1With(
+    `for _ in $(seq 180); do ${kubectl} get nodes --no-headers 2>/dev/null | grep -q . && break; sleep 1; done; ${kubectl} wait --for=condition=Ready node --all --timeout=300s && ${kubectl} apply -f -`,
+    "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: hello, namespace: default}\nspec:\n  replicas: 2\n" +
+      "  selector: {matchLabels: {app: hello}}\n  template:\n    metadata: {labels: {app: hello}}\n    spec:\n      containers:\n" +
+      '      - {name: hello, image: docker.io/rancher/mirrored-library-busybox:1.38.0, imagePullPolicy: Never, command: ["sh", "-c", "while true; do echo hello from the walk; sleep 2; done"]}\n',
+  );
+  onLab1With(`${kubectl} rollout status deployment/hello --timeout=300s`);
+  const kubeconfig = onLab1With("sudo cat /etc/rancher/k3s/k3s.yaml").replace(
+    "https://127.0.0.1:6443",
+    `https://${lab1}:6443`,
+  );
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByLabel("Kubeconfig", { exact: true }).fill(kubeconfig);
+  await page.getByLabel(/Name, if not/).fill("walk");
+  await page
+    .getByRole("button", { name: "Preview connecting", exact: true })
+    .click();
+  await approveOwn(page);
+  await startAndSucceed(page, 120_000);
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "walk" }).click();
+  await expect(page.getByTestId("workload-hello")).toContainText("2 of 2", {
+    timeout: 60_000,
+  });
+  await page.getByRole("button", { name: "Preview restarting hello" }).click();
+  await expect(
+    page.getByText(
+      /^Restart the deployment default\/hello on the Kubernetes cluster walk/,
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await startAndSucceed(page, 300_000);
+  await page.getByRole("link", { name: "Clusters" }).click();
+  await page.getByRole("link", { name: "walk" }).click();
+  await page
+    .getByTestId("workload-hello")
+    .getByRole("button", { name: /^Read the logs of hello-/ })
+    .first()
+    .click();
+  await expect(page.getByTestId("logs")).toContainText("hello from the walk", {
+    timeout: 30_000,
+  });
+  await page.getByRole("button", { name: "Close the logs" }).click();
+  onLab1With(
+    "sudo systemctl kill --kill-whom=all -s KILL k3s.service; sudo systemctl stop k3s.service kubepods.slice; " +
+      "grep -E ' /(var/lib/kubelet|run/k3s|var/lib/rancher|run/netns/cni)' /proc/mounts | awk '{print $2}' | sort -r | xargs -r sudo umount -l; " +
+      "sudo rm -rf /var/lib/rancher /etc/rancher /var/lib/kubelet /run/k3s /run/flannel /var/lib/cni /etc/cni /etc/systemd/system/k3s.service /usr/local/bin/k3s; " +
+      "sudo systemctl daemon-reload; true",
+  );
 
   // lab-1's updates show on its page; restarting it needs approval, and the
   // step waits until it answers again.

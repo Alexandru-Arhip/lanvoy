@@ -9,6 +9,9 @@ type Level = Schemas["NewScope"]["level"];
 
 /** What a scope is on, as the people list writes it. */
 function scopeOn(s: Schemas["Scope"]): string {
+  if (s.kubernetes !== undefined) {
+    return `the Kubernetes cluster ${s.kubernetesName ?? ""}`;
+  }
   return s.cluster !== undefined
     ? `the cluster ${s.clusterName ?? ""}`
     : (s.hostName ?? "");
@@ -51,6 +54,12 @@ export function People() {
   );
   const machines = $api.useQuery("get", "/machines");
   const clusters = $api.useQuery("get", "/clusters");
+  const kubernetes = $api.useQuery("get", "/kubernetes-clusters");
+  const removeKubernetesScope = $api.useMutation(
+    "post",
+    "/people/{person}/kubernetes-scopes/{kubernetesCluster}/remove",
+    { onSuccess: toChange },
+  );
   const removeKey = $api.useMutation("post", "/people/{person}/keys/remove", {
     onSuccess: toChange,
   });
@@ -79,6 +88,7 @@ export function People() {
     giveScope,
     removeScope,
     removeClusterScope,
+    removeKubernetesScope,
     removeKey,
   ].find((m) => m.isError);
   const submitScope = (event: SubmitEvent) => {
@@ -87,9 +97,11 @@ export function People() {
     giveScope.mutate({
       params: { path: { person: scopeFor.person } },
       body: {
-        ...(kind === "cluster"
-          ? { cluster: Number(target) }
-          : { machine: Number(target) }),
+        ...(kind === "kubernetes"
+          ? { kubernetes: Number(target) }
+          : kind === "cluster"
+            ? { cluster: Number(target) }
+            : { machine: Number(target) }),
         level: scopeFor.level,
       },
     });
@@ -153,7 +165,16 @@ export function People() {
                               type="button"
                               aria-label={`Remove the scope of ${p.name} on ${scopeOn(s)}`}
                               onClick={() => {
-                                if (s.cluster !== undefined) {
+                                if (s.kubernetes !== undefined) {
+                                  removeKubernetesScope.mutate({
+                                    params: {
+                                      path: {
+                                        person: p.person,
+                                        kubernetesCluster: s.kubernetes,
+                                      },
+                                    },
+                                  });
+                                } else if (s.cluster !== undefined) {
                                   removeClusterScope.mutate({
                                     params: {
                                       path: {
@@ -295,6 +316,13 @@ export function People() {
             <optgroup label="Clusters">
               {clusters.data?.map((c) => (
                 <option key={c.id} value={`cluster:${String(c.id)}`}>
+                  {c.name}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Kubernetes clusters">
+              {kubernetes.data?.map((c) => (
+                <option key={c.id} value={`kubernetes:${String(c.id)}`}>
                   {c.name}
                 </option>
               ))}

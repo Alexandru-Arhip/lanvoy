@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
@@ -105,7 +107,7 @@ for link in cni0 flannel.1 kube-ipvs0; do sudo ip link delete "$link" 2>/dev/nul
 for table in filter nat mangle; do sudo iptables -t "$table" -F 2>/dev/null; sudo iptables -t "$table" -X 2>/dev/null; done
 sudo iptables -P FORWARD ACCEPT 2>/dev/null || true
 sudo rm -rf /var/lib/rancher /etc/rancher /var/lib/kubelet /run/k3s /run/flannel /var/lib/cni /etc/cni \
-  /etc/systemd/system/k3s.service /usr/local/bin/k3s /etc/lanvoy-lab-k3s-token
+  /etc/systemd/system/k3s.service /usr/local/bin/k3s /etc/lanvoy-lab-k3s-token /run/lanvoy-lab
 sudo systemctl daemon-reload
 sudo sysctl -q -w net.ipv4.ip_forward=0 || true
 true`
@@ -129,7 +131,32 @@ spec:
     metadata: {labels: {app: web}}
     spec:
       containers:
-      - {name: web, image: ` + labBusyBox + `, imagePullPolicy: Never, command: ["sh", "-c", "while true; do sleep 5; done"]}
+      - {name: web, image: ` + labBusyBox + `, imagePullPolicy: Never, command: ["sh", "-c", "i=0; while true; do i=$((i+1)); echo tick $i; sleep 1; done"]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fragile
+  namespace: shop
+spec:
+  replicas: 2
+  progressDeadlineSeconds: 30
+  selector: {matchLabels: {app: fragile}}
+  template:
+    metadata: {labels: {app: fragile}}
+    spec:
+      volumes:
+      - {name: flags, hostPath: {path: /run/lanvoy-lab, type: DirectoryOrCreate}}
+      containers:
+      - name: fragile
+        image: ` + labBusyBox + `
+        imagePullPolicy: Never
+        command: ["sh", "-c", "test ! -e /flags/broken || { echo 'the lab broke me'; exit 1; }; touch /tmp/started; while true; do sleep 5; done"]
+        readinessProbe:
+          exec: {command: ["test", "-e", "/tmp/started"]}
+          periodSeconds: 2
+        volumeMounts:
+        - {name: flags, mountPath: /flags}
 ---
 apiVersion: v1
 kind: Service
@@ -212,6 +239,7 @@ func TestLabAKubernetesClusterIsConnectedReadAndTraced(t *testing.T) {
 `+kubectl+`wait --for=condition=Ready node --all --timeout=300s`, nil)
 	labByHand(t, labAddress, kubectl+"apply -f -", []byte(labWorkloads))
 	labByHand(t, labAddress, kubectl+"-n shop rollout status deployment/web --timeout=300s && "+
+		kubectl+"-n shop rollout status deployment/fragile --timeout=300s && "+
 		kubectl+"-n shop rollout status statefulset/db --timeout=300s && "+
 		kubectl+"-n shop rollout status daemonset/agent --timeout=300s && "+
 		kubectl+"-n shop wait --for=condition=Complete job/migrate --timeout=300s", nil)
@@ -269,7 +297,7 @@ func TestLabAKubernetesClusterIsConnectedReadAndTraced(t *testing.T) {
 			t.Logf("%s %s: %d of %d, pods %q", w.Kind, w.Name, w.Ready, w.Desired, pods)
 		}
 	}
-	for name, kind := range map[string]string{"web": kube.Deployment, "db": kube.StatefulSet, "agent": kube.DaemonSet, "migrate": kube.Job} {
+	for name, kind := range map[string]string{"web": kube.Deployment, "fragile": kube.Deployment, "db": kube.StatefulSet, "agent": kube.DaemonSet, "migrate": kube.Job} {
 		w, ok := byName[name]
 		if !ok || w.Kind != kind || w.Ready != w.Desired || len(w.Pods) == 0 {
 			t.Errorf("%s: %+v", name, w)
@@ -313,5 +341,116 @@ func TestLabAKubernetesClusterIsConnectedReadAndTraced(t *testing.T) {
 	}
 	if message := labFlag(t, svc, kubernetesFlag(c.ID)); message != "" {
 		t.Errorf("the cluster is flagged: %q", message)
+	}
+
+	// A pod's logs: the latest lines, then one written after the reading
+	// opened, each with its time.
+	podsOf := func(app string) []string {
+		return strings.Fields(labByHand(t, labAddress, kubectl+"-n shop get pods -l app="+app+" -o jsonpath='{.items[*].metadata.name}'", nil))
+	}
+	opened := time.Now()
+	stream, err := svc.PodLogs(ctx, c.ID, "shop", byName["web"].Pods[0].Name, "web", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := make(chan string, 300)
+	go func() {
+		scanner := bufio.NewScanner(stream)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+		close(lines)
+	}()
+	var latest []string
+	deadline := time.After(20 * time.Second)
+	for live := false; !live; {
+		select {
+		case line := <-lines:
+			latest = append(latest, line)
+			at, text, _ := strings.Cut(line, " ")
+			when, err := time.Parse(time.RFC3339Nano, at)
+			live = err == nil && strings.HasPrefix(text, "tick ") && when.After(opened)
+		case <-deadline:
+			t.Fatalf("no line written after the reading opened came within 20 seconds: %q", latest)
+		}
+	}
+	t.Logf("the web's logs, %d lines, ending %q", len(latest), latest[max(0, len(latest)-2):])
+	if len(latest) < 2 {
+		t.Errorf("the logs gave no latest lines before the new one: %q", latest)
+	}
+	_ = stream.Close()
+
+	// Restarting the deployment of two pods replaces both, and every pod
+	// ends ready; it needs no approval, since none stops before its
+	// replacement is ready.
+	before := podsOf("web")
+	restart, err := svc.RestartWorkloadParametersFor(ctx, c.ID, kube.Deployment, "shop", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	labRun(t, engine, grace, func() (changes.Preview, error) {
+		p, err := engine.Preview(ctx, grace, RestartWorkloadKind, restart)
+		if err == nil && len(p.ApprovalReasons) != 0 {
+			t.Errorf("restarting the web needs approval: %q", p.ApprovalReasons)
+		}
+		return p, err
+	})
+	// The old pods may still be terminating a moment.
+	after := podsOf("web")
+	for wait := time.Now().Add(time.Minute); len(after) != 2 && time.Now().Before(wait); after = podsOf("web") {
+		time.Sleep(time.Second)
+	}
+	if len(after) != 2 || slices.ContainsFunc(after, func(p string) bool { return slices.Contains(before, p) }) {
+		t.Errorf("the web's pods %q after its restart, %q before", after, before)
+	}
+	if ready := strings.TrimSpace(labByHand(t, labAddress, kubectl+"-n shop get deployment web -o jsonpath='{.status.readyReplicas}'", nil)); ready != "2" {
+		t.Errorf("%s of the web's pods are ready after its restart", ready)
+	}
+
+	// The stateful set's single pod stops before its replacement starts:
+	// the preview says so, and needs approval.
+	restart, err = svc.RestartWorkloadParametersFor(ctx, c.ID, kube.StatefulSet, "shop", "db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	labRun(t, engine, grace, func() (changes.Preview, error) {
+		p, err := engine.Preview(ctx, grace, RestartWorkloadKind, restart)
+		if err == nil && (len(p.Steps) != 1 || len(p.Steps[0].Effects.Stops) != 1 || len(p.ApprovalReasons) == 0) {
+			t.Errorf("the stateful set's preview: %+v, approval %q", p.Steps, p.ApprovalReasons)
+		}
+		return p, err
+	})
+
+	// Broken on both nodes, the fragile deployment's new pods cannot start:
+	// the restart fails with their logs once its progress deadline passes,
+	// while its old pods keep running; mended, a retry restarts it.
+	for _, address := range []string{labAddress, labLab3} {
+		labByHand(t, address, "sudo mkdir -p /run/lanvoy-lab && sudo touch /run/lanvoy-lab/broken", nil)
+	}
+	restart, err = svc.RestartWorkloadParametersFor(ctx, c.ID, kube.Deployment, "shop", "fragile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := engine.Preview(ctx, grace, RestartWorkloadKind, restart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := engine.Start(ctx, p.ChangeID, grace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := report.Steps[0].Reason
+	t.Logf("the broken restart: %s", reason)
+	if report.State != changes.Failed || !strings.Contains(reason, "Kubernetes keeps its 2 pods running of the old template") || !strings.Contains(reason, "the lab broke me") {
+		t.Errorf("the broken restart: %s %q", report.State, reason)
+	}
+	if ready := strings.TrimSpace(labByHand(t, labAddress, kubectl+"-n shop get deployment fragile -o jsonpath='{.status.readyReplicas}'", nil)); ready != "2" {
+		t.Errorf("%s of the fragile deployment's old pods run after the failed restart", ready)
+	}
+	for _, address := range []string{labAddress, labLab3} {
+		labByHand(t, address, "sudo rm -f /run/lanvoy-lab/broken", nil)
+	}
+	if retried, err := engine.Retry(ctx, report.ChangeID, grace); err != nil || retried.State != changes.Succeeded {
+		t.Fatalf("the retry: %v %+v", err, retried.Steps)
 	}
 }

@@ -2,6 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 
 import { $api, message, type Schemas } from "../api/client";
+import { LogStream } from "./WorkloadLogs";
 import { when } from "../format";
 import { kubernetesRoute } from "../router";
 
@@ -173,6 +174,16 @@ function ConnectKubernetes() {
 /** One Kubernetes cluster: its nodes traced to their machines, its workloads. */
 export function KubernetesCluster() {
   const { cluster: id } = kubernetesRoute.useParams();
+  const navigate = useNavigate();
+  const [reading, setReading] = useState<PodReading | undefined>();
+  const restart = $api.useMutation(
+    "post",
+    "/kubernetes-clusters/{kubernetesCluster}/workloads/{namespace}/{kind}/{name}/restart",
+    {
+      onSuccess: (p) =>
+        navigate({ to: "/changes/$change", params: { change: p.change } }),
+    },
+  );
   const cluster = $api.useQuery(
     "get",
     "/kubernetes-clusters/{kubernetesCluster}",
@@ -259,6 +270,7 @@ export function KubernetesCluster() {
                 <th>Workload</th>
                 <th>Ready</th>
                 <th>Pods</th>
+                <th>Restart</th>
               </tr>
             </thead>
             <tbody>
@@ -277,12 +289,59 @@ export function KubernetesCluster() {
                       {w.failed > 0 ? `, ${String(w.failed)} failed` : ""}
                     </td>
                     <td>
-                      {w.pods
-                        .map(
-                          (p) =>
-                            `${p.name} on ${p.node || "no node yet"}, ${p.phase.toLowerCase()}${p.ready ? ", ready" : ""}${p.restarts > 0 ? `, ${String(p.restarts)} restarts` : ""}`,
-                        )
-                        .join("; ")}
+                      <ul>
+                        {w.pods.map((p) => (
+                          <li key={p.name} data-testid={`pod-${p.name}`}>
+                            {`${p.name} on ${p.node || "no node yet"}, ${(p.waiting ?? p.phase).toLowerCase()}${p.ready ? ", ready" : ""}${p.restarts > 0 ? `, ${String(p.restarts)} restarts` : ""}`}{" "}
+                            <button
+                              type="button"
+                              aria-label={`Read the logs of ${p.name}`}
+                              onClick={() => {
+                                setReading({
+                                  namespace: w.namespace,
+                                  pod: p.name,
+                                  containers: p.containers,
+                                  container: p.default,
+                                  previous: false,
+                                  restarted: p.restarts > 0,
+                                });
+                              }}
+                            >
+                              Logs
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </td>
+                    <td>
+                      {w.restartable ? (
+                        <button
+                          type="button"
+                          aria-label={`Preview restarting ${w.name}`}
+                          title={`Kubernetes replaces its pods ${w.pace}`}
+                          disabled={restart.isPending}
+                          onClick={() => {
+                            const kind = w.kind;
+                            if (kind === "Job") {
+                              return;
+                            }
+                            restart.mutate({
+                              params: {
+                                path: {
+                                  kubernetesCluster: id,
+                                  namespace: w.namespace,
+                                  kind,
+                                  name: w.name,
+                                },
+                              },
+                            });
+                          }}
+                        >
+                          Restart
+                        </button>
+                      ) : (
+                        w.refusal
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -290,6 +349,122 @@ export function KubernetesCluster() {
           </table>
         </section>
       ))}
+      {restart.isError && <p role="alert">{message(restart.error)}</p>}
+      {reading && (
+        <PodReadingSection
+          cluster={id}
+          reading={reading}
+          onChange={setReading}
+          onClose={() => {
+            setReading(undefined);
+          }}
+        />
+      )}
     </>
+  );
+}
+
+/** A pod's container whose logs are read, of its current run or the one before. */
+interface PodReading {
+  namespace: string;
+  pod: string;
+  containers: string[];
+  container: string;
+  previous: boolean;
+  restarted: boolean;
+}
+
+/** A pod's logs, once one may read them, or why one may not. */
+function PodLogs({ cluster, r }: { cluster: number; r: PodReading }) {
+  const check = $api.useQuery(
+    "get",
+    "/kubernetes-clusters/{kubernetesCluster}/pods/{namespace}/{pod}/logs/check",
+    {
+      params: {
+        path: {
+          kubernetesCluster: cluster,
+          namespace: r.namespace,
+          pod: r.pod,
+        },
+        query: { container: r.container, previous: r.previous },
+      },
+    },
+  );
+  if (check.isError) {
+    return <p role="alert">{message(check.error)}</p>;
+  }
+  if (check.data?.state === "not allowed") {
+    return <p data-testid="logs-state">{check.data.reason}.</p>;
+  }
+  if (check.data?.state !== "allowed") {
+    return <p>Checking…</p>;
+  }
+  const query = new URLSearchParams({ container: r.container });
+  if (r.previous) {
+    query.set("previous", "true");
+  }
+  return (
+    <LogStream
+      path={`/api/v1/kubernetes-clusters/${String(cluster)}/pods/${r.namespace}/${r.pod}/logs?${query.toString()}`}
+      name={`${r.pod}, container ${r.container}${r.previous ? ", its previous run" : ""}`}
+    />
+  );
+}
+
+/** The reading of a pod's logs, with its container and run to choose. */
+function PodReadingSection({
+  cluster,
+  reading,
+  onChange,
+  onClose,
+}: {
+  cluster: number;
+  reading: PodReading;
+  onChange: (r: PodReading) => void;
+  onClose: () => void;
+}) {
+  return (
+    <section data-testid="pod-logs">
+      <h3>
+        The logs of {reading.namespace}/{reading.pod}
+      </h3>
+      {reading.containers.length > 1 && (
+        <label>
+          Container
+          <select
+            value={reading.container}
+            onChange={(e) => {
+              onChange({ ...reading, container: e.target.value });
+            }}
+          >
+            {reading.containers.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {reading.restarted && (
+        <label>
+          <input
+            type="checkbox"
+            checked={reading.previous}
+            onChange={(e) => {
+              onChange({ ...reading, previous: e.target.checked });
+            }}
+          />
+          Its run before the current one
+        </label>
+      )}
+      <button type="button" onClick={onClose}>
+        Close the logs
+      </button>
+      <PodLogs
+        key={`${reading.pod}/${reading.container}/${String(reading.previous)}`}
+        cluster={cluster}
+        r={reading}
+      />
+    </section>
   );
 }

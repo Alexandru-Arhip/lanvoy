@@ -21,24 +21,17 @@ function logsPath(
   return `/api/v1/machines/${String(machine)}/${where}/${encodeURIComponent(name)}/logs`;
 }
 
-/** A workload's logs as they come: its latest lines, then each new one. */
-function LogStream({
-  machine,
-  kind,
-  name,
-}: {
-  machine: number;
-  kind: Workload["kind"];
-  name: string;
-}) {
+/**
+ * Logs as they come from the API's path: their latest lines, then each new
+ * one, named as name.
+ */
+export function LogStream({ path, name }: { path: string; name: string }) {
   const [lines, setLines] = useState<string[]>([]);
   const [state, setState] = useState("opening");
 
   useEffect(() => {
     const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-    const socket = new WebSocket(
-      `${scheme}://${window.location.host}${logsPath(machine, kind, name)}`,
-    );
+    const socket = new WebSocket(`${scheme}://${window.location.host}${path}`);
     socket.binaryType = "arraybuffer";
     const decoder = new TextDecoder();
     let partial = "";
@@ -60,7 +53,7 @@ function LogStream({
     return () => {
       socket.close();
     };
-  }, [machine, kind, name]);
+  }, [path]);
 
   return (
     <>
@@ -127,6 +120,9 @@ export function WorkloadLogs({
     return <p>Checking…</p>;
   }
   return (
-    <LogStream machine={machine} kind={workload.kind} name={workload.name} />
+    <LogStream
+      path={logsPath(machine, workload.kind, workload.name)}
+      name={workload.name}
+    />
   );
 }

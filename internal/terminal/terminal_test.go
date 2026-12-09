@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/kube"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
@@ -89,6 +91,8 @@ type fakeMachines struct {
 	shells    []*fakeShell
 	consoles  []*fakeConsole
 	noConsole error
+	// pods are the pods of the Kubernetes cluster, in the namespace shop.
+	pods []kube.Pod
 	// logs are the readings of workloads' logs opened, each echoing what is
 	// written to it.
 	logs []*fakeConsole
@@ -100,6 +104,25 @@ func (m *fakeMachines) Logs(ctx context.Context, id int64, w machines.Workload) 
 		return nil, err
 	}
 	if err := w.Find(mm); err != nil {
+		return nil, err
+	}
+	k := newFakeConsole()
+	m.logs = append(m.logs, k)
+	return k, nil
+}
+
+func (m *fakeMachines) PodOf(_ context.Context, cluster int64, namespace, pod string) (machines.KubernetesCluster, kube.Pod, error) {
+	for _, p := range m.pods {
+		if p.Name == pod && namespace == "shop" {
+			return machines.KubernetesCluster{ID: cluster, Name: "lab"}, p, nil
+		}
+	}
+	return machines.KubernetesCluster{}, kube.Pod{}, fmt.Errorf("%w: the Kubernetes cluster lab has no pod %s/%s among those Lanvoy read last",
+		machines.ErrNoPod, namespace, pod)
+}
+
+func (m *fakeMachines) PodLogs(ctx context.Context, cluster int64, namespace, pod, _ string, _ bool) (io.ReadCloser, error) {
+	if _, _, err := m.PodOf(ctx, cluster, namespace, pod); err != nil {
 		return nil, err
 	}
 	k := newFakeConsole()
