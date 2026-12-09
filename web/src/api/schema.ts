@@ -264,6 +264,123 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/kubernetes-clusters/{kubernetesCluster}/workloads/{namespace}/{kind}/{name}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kubernetesCluster: components["parameters"]["KubernetesClusterID"];
+                namespace: components["parameters"]["KubernetesNamespace"];
+                kind: "Deployment" | "StatefulSet" | "DaemonSet";
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview restarting a Kubernetes workload
+         * @description A change: Lanvoy stamps the time on the workload's pod template, as
+         *     kubectl rollout restart does, and Kubernetes replaces its pods as
+         *     its own strategy says; the step waits until every pod is new and
+         *     ready, and fails if the rollout makes no progress for 10 minutes. It
+         *     is risky when the workload stops altogether meanwhile. A scope on
+         *     the cluster at any level covers it.
+         */
+        post: operations["previewRestartWorkload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kubernetes-clusters/{kubernetesCluster}/pods/{namespace}/{pod}/logs": {
+        parameters: {
+            query?: {
+                /** @description The container whose logs to read; the pod's default container when absent. */
+                container?: components["parameters"]["PodContainer"];
+                /** @description Read the container's run before the current one, as after a crash. */
+                previous?: components["parameters"]["PodPrevious"];
+            };
+            header?: never;
+            path: {
+                kubernetesCluster: components["parameters"]["KubernetesClusterID"];
+                namespace: components["parameters"]["KubernetesNamespace"];
+                pod: components["parameters"]["PodName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A pod's container's logs, as a WebSocket
+         * @description Upgrades to a WebSocket carrying the container's log, read through
+         *     Lanvoy's own account: binary messages carry its latest 200 lines,
+         *     each with its time, then each new one, until the container ends;
+         *     what the page sends is ignored. It opens for a pod the cluster's
+         *     last read found, for someone whose scopes cover the cluster at any
+         *     level, and closes once they no longer do. Each reading enters the
+         *     history, without its lines. From the same origin only.
+         */
+        get: operations["podLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kubernetes-clusters/{kubernetesCluster}/pods/{namespace}/{pod}/logs/check": {
+        parameters: {
+            query?: {
+                /** @description The container whose logs to read; the pod's default container when absent. */
+                container?: components["parameters"]["PodContainer"];
+                /** @description Read the container's run before the current one, as after a crash. */
+                previous?: components["parameters"]["PodPrevious"];
+            };
+            header?: never;
+            path: {
+                kubernetesCluster: components["parameters"]["KubernetesClusterID"];
+                namespace: components["parameters"]["KubernetesNamespace"];
+                pod: components["parameters"]["PodName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether one may read a pod's container's logs now
+         * @description A browser's WebSocket cannot read why an upgrade was refused; the page asks here first.
+         */
+        get: operations["checkPodLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/people/{person}/kubernetes-scopes/{kubernetesCluster}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+                kubernetesCluster: components["parameters"]["KubernetesClusterID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview removing a person's scope on a Kubernetes cluster
+         * @description Only admins may. An access change.
+         */
+        post: operations["previewRemoveKubernetesScope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/clusters/connect": {
         parameters: {
             query?: never;
@@ -4212,6 +4329,11 @@ export interface components {
             physicalName?: string;
         };
         KubernetesWorkload: {
+            /** @description Lanvoy offers to restart it; refusal says why it does not. */
+            restartable: boolean;
+            refusal?: string;
+            /** @description How Kubernetes replaces its pods when it restarts, as its strategy says. */
+            pace: string;
             /** @enum {string} */
             kind: "Deployment" | "StatefulSet" | "DaemonSet" | "Job";
             namespace: string;
@@ -4234,6 +4356,11 @@ export interface components {
             pods: components["schemas"]["KubernetesPod"][];
         };
         KubernetesPod: {
+            containers: string[];
+            /** @description The container Kubernetes' tools read first. */
+            default: string;
+            /** @description Why its container waits, such as CrashLoopBackOff; absent when none does. */
+            waiting?: string;
             name: string;
             /** @description The node it runs on; empty while it waits for one. */
             node: string;
@@ -4930,7 +5057,7 @@ export interface components {
         LocalUserMachines: {
             machines: number[];
         };
-        /** @description A machine or a cluster a person may change, at a level. */
+        /** @description A machine, a cluster or a Kubernetes cluster a person may change, at a level. */
         Scope: {
             /** Format: int64 */
             machine?: number;
@@ -4938,15 +5065,20 @@ export interface components {
             /** Format: int64 */
             cluster?: number;
             clusterName?: string;
+            /** Format: int64 */
+            kubernetes?: number;
+            kubernetesName?: string;
             /** @enum {string} */
             level: "whole" | "guests" | "workloads";
         };
-        /** @description A scope on a machine or on a cluster, one of the two. */
+        /** @description A scope on a machine, a cluster or a Kubernetes cluster, one of the three. */
         NewScope: {
             /** Format: int64 */
             machine?: number;
             /** Format: int64 */
             cluster?: number;
+            /** Format: int64 */
+            kubernetes?: number;
             /** @enum {string} */
             level: "whole" | "guests" | "workloads";
         };
@@ -5423,6 +5555,13 @@ export interface components {
         ContainerName: string;
         /** @description A Compose stack's project name, such as shop. */
         StackName: string;
+        KubernetesClusterID: number;
+        KubernetesNamespace: string;
+        PodName: string;
+        /** @description The container whose logs to read; the pod's default container when absent. */
+        PodContainer: string;
+        /** @description Read the container's run before the current one, as after a crash. */
+        PodPrevious: boolean;
         PoolName: string;
         BackupJobID: number;
         /** @description The snapshot's name. */
@@ -5763,6 +5902,105 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    previewRestartWorkload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kubernetesCluster: components["parameters"]["KubernetesClusterID"];
+                namespace: components["parameters"]["KubernetesNamespace"];
+                kind: "Deployment" | "StatefulSet" | "DaemonSet";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    podLogs: {
+        parameters: {
+            query?: {
+                /** @description The container whose logs to read; the pod's default container when absent. */
+                container?: components["parameters"]["PodContainer"];
+                /** @description Read the container's run before the current one, as after a crash. */
+                previous?: components["parameters"]["PodPrevious"];
+            };
+            header?: never;
+            path: {
+                kubernetesCluster: components["parameters"]["KubernetesClusterID"];
+                namespace: components["parameters"]["KubernetesNamespace"];
+                pod: components["parameters"]["PodName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    checkPodLogs: {
+        parameters: {
+            query?: {
+                /** @description The container whose logs to read; the pod's default container when absent. */
+                container?: components["parameters"]["PodContainer"];
+                /** @description Read the container's run before the current one, as after a crash. */
+                previous?: components["parameters"]["PodPrevious"];
+            };
+            header?: never;
+            path: {
+                kubernetesCluster: components["parameters"]["KubernetesClusterID"];
+                namespace: components["parameters"]["KubernetesNamespace"];
+                pod: components["parameters"]["PodName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the logs open, or may not, and why. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalCheck"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewRemoveKubernetesScope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+                kubernetesCluster: components["parameters"]["KubernetesClusterID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     previewConnectCluster: {

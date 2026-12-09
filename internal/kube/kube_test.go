@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/kube"
 	"github.com/Alexandru-Arhip/lanvoy/internal/kube/kubetest"
@@ -194,5 +195,37 @@ func TestAClientTrustsTheClustersAuthorityAlone(t *testing.T) {
 	}
 	if fp, err := kube.Fingerprint(c.Authority()); err != nil || len(fp) != 95 {
 		t.Errorf("the fingerprint: %q %v", fp, err)
+	}
+}
+
+func TestNamesThatAreNotKubernetesNamesAreRefusedBeforeAnyRequest(t *testing.T) {
+	t.Parallel()
+	c := lab(t)
+	a, _ := kube.AccessFor(c.Kubeconfig(false), "")
+	client, err := kube.New(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(c.Requests())
+	for _, n := range []struct{ namespace, pod, container string }{
+		{"shop", "../secrets", "main"}, {"shop", "web?x=1", "main"}, {"Shop", "web", "main"}, {"shop", "web", "main/../x"}, {"shop", "", "main"},
+	} {
+		if _, err := client.PodLog(t.Context(), n.namespace, n.pod, n.container, false, 1); err == nil {
+			t.Errorf("the log of %+v is asked for", n)
+		}
+		if _, err := client.FollowPodLog(t.Context(), n.namespace, n.pod, n.container, false, 1); err == nil {
+			t.Errorf("the log of %+v is followed", n)
+		}
+	}
+	if err := client.Restart(t.Context(), kube.Deployment, "shop", "web/../db", time.Now()); err == nil {
+		t.Error("a workload with a path in its name is restarted")
+	}
+	if after := len(c.Requests()); after != before {
+		t.Errorf("%d requests were sent for names Kubernetes does not take", after-before)
+	}
+	for name, valid := range map[string]bool{"web-7d4b9-a": true, "db-0": true, "web.v2": true, "-web": false, "Web": false, "a/b": false} {
+		if kube.ValidName(name) != valid {
+			t.Errorf("%q valid: %t", name, !valid)
+		}
 	}
 }

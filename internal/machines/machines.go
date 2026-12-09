@@ -166,6 +166,10 @@ type Service struct {
 	// container is healthy; tests shorten them.
 	serviceSettle time.Duration
 	healthPoll    time.Duration
+	// rolloutPoll is how often Lanvoy reads a workload's rollout, and
+	// rolloutStall how long it may go without progress; tests shorten them.
+	rolloutPoll  time.Duration
+	rolloutStall time.Duration
 }
 
 // UseFlags has the service flag the accounts work a machine owes. Set it
@@ -204,6 +208,7 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 		guestTimeout: guestTimeout, guestPoll: 5 * time.Second, writeSeed: writeSeedISO,
 		storageWait: time.Minute, rebuildPoll: 10 * time.Second, rebuildStall: 30 * time.Minute,
 		serviceSettle: defaultServiceSettle, healthPoll: defaultHealthPoll,
+		rolloutPoll: defaultRolloutPoll, rolloutStall: defaultRolloutStall,
 	}
 }
 
@@ -250,6 +255,7 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		RestartServiceKind:   s.restartServiceAction,
 		RestartContainerKind: s.restartContainerAction,
 		RestartStackKind:     s.restartStackAction,
+		RestartWorkloadKind:  s.restartWorkloadAction,
 
 		InspectKind:  s.inspectAction,
 		InstallKind:  s.installAction,

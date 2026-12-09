@@ -59,7 +59,14 @@ type Workload struct {
 	Ready   int64 `json:"ready"`
 	// Failed counts a job's failed pods.
 	Failed int64 `json:"failed"`
-	Pods   []Pod `json:"pods"`
+	// Strategy is how Kubernetes replaces its pods: RollingUpdate,
+	// Recreate for a deployment, or OnDelete for a stateful set or daemon
+	// set; empty for a job. MaxUnavailable and MaxSurge are a rolling
+	// update's bounds, as numbers or percentages; empty for the defaults.
+	Strategy       string `json:"strategy,omitempty"`
+	MaxUnavailable string `json:"maxUnavailable,omitempty"`
+	MaxSurge       string `json:"maxSurge,omitempty"`
+	Pods           []Pod  `json:"pods"`
 }
 
 // Pod is a pod of a workload.
@@ -71,16 +78,27 @@ type Pod struct {
 	Ready    bool      `json:"ready"`
 	Restarts int64     `json:"restarts"`
 	Started  time.Time `json:"started"`
+	// Created is when Kubernetes made it.
+	Created time.Time `json:"created"`
+	// Containers are its containers, by name, and Default the one
+	// Kubernetes' tools read first. Waiting is why its first waiting
+	// container waits, such as CrashLoopBackOff; empty for none.
+	Containers []string `json:"containers"`
+	Default    string   `json:"default"`
+	Waiting    string   `json:"waiting,omitempty"`
 }
 
 // object is the metadata every object carries.
 type object struct {
 	Metadata struct {
-		Name            string            `json:"name"`
-		Namespace       string            `json:"namespace"`
-		UID             string            `json:"uid"`
-		Labels          map[string]string `json:"labels"`
-		OwnerReferences []struct {
+		Name              string            `json:"name"`
+		Namespace         string            `json:"namespace"`
+		CreationTimestamp time.Time         `json:"creationTimestamp"`
+		DeletionTimestamp *time.Time        `json:"deletionTimestamp"`
+		UID               string            `json:"uid"`
+		Labels            map[string]string `json:"labels"`
+		Annotations       map[string]string `json:"annotations"`
+		OwnerReferences   []struct {
 			Kind       string `json:"kind"`
 			Name       string `json:"name"`
 			UID        string `json:"uid"`
@@ -242,8 +260,10 @@ func parseWorkload(kind string, raw json.RawMessage) (Workload, string, error) {
 	var o struct {
 		object
 		Spec struct {
-			Replicas    *int64 `json:"replicas"`
-			Completions *int64 `json:"completions"`
+			Replicas       *int64   `json:"replicas"`
+			Completions    *int64   `json:"completions"`
+			Strategy       strategy `json:"strategy"`
+			UpdateStrategy strategy `json:"updateStrategy"`
 		} `json:"spec"`
 		Status struct {
 			ReadyReplicas          int64 `json:"readyReplicas"`
@@ -257,6 +277,13 @@ func parseWorkload(kind string, raw json.RawMessage) (Workload, string, error) {
 		return Workload{}, "", err
 	}
 	w := Workload{Kind: kind, Namespace: o.Metadata.Namespace, Name: o.Metadata.Name, Pods: []Pod{}}
+	st := o.Spec.UpdateStrategy
+	if kind == Deployment {
+		st = o.Spec.Strategy
+	}
+	if kind != Job {
+		w.Strategy, w.MaxUnavailable, w.MaxSurge = cmp.Or(st.Type, "RollingUpdate"), st.RollingUpdate.MaxUnavailable.text, st.RollingUpdate.MaxSurge.text
+	}
 	switch kind {
 	case Deployment, StatefulSet:
 		w.Desired, w.Ready = 1, o.Status.ReadyReplicas
@@ -278,7 +305,10 @@ func parsePod(raw json.RawMessage) (Pod, error) {
 	var p struct {
 		object
 		Spec struct {
-			NodeName string `json:"nodeName"`
+			NodeName   string `json:"nodeName"`
+			Containers []struct {
+				Name string `json:"name"`
+			} `json:"containers"`
 		} `json:"spec"`
 		Status struct {
 			Phase      string    `json:"phase"`
@@ -289,13 +319,30 @@ func parsePod(raw json.RawMessage) (Pod, error) {
 			} `json:"conditions"`
 			ContainerStatuses []struct {
 				RestartCount int64 `json:"restartCount"`
+				State        struct {
+					Waiting *struct {
+						Reason string `json:"reason"`
+					} `json:"waiting"`
+				} `json:"state"`
 			} `json:"containerStatuses"`
 		} `json:"status"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return Pod{}, err
 	}
-	pod := Pod{Name: p.Metadata.Name, Node: p.Spec.NodeName, Phase: p.Status.Phase, Started: p.Status.StartTime}
+	pod := Pod{Name: p.Metadata.Name, Node: p.Spec.NodeName, Phase: p.Status.Phase, Started: p.Status.StartTime, Created: p.Metadata.CreationTimestamp,
+		Containers: []string{}}
+	for _, c := range p.Spec.Containers {
+		pod.Containers = append(pod.Containers, c.Name)
+	}
+	// A pod being deleted shows so, as kubectl shows it.
+	if p.Metadata.DeletionTimestamp != nil {
+		pod.Phase = "Terminating"
+	}
+	pod.Default = p.Metadata.Annotations["kubectl.kubernetes.io/default-container"]
+	if !slices.Contains(pod.Containers, pod.Default) && len(pod.Containers) > 0 {
+		pod.Default = pod.Containers[0]
+	}
 	for _, c := range p.Status.Conditions {
 		if c.Type == "Ready" {
 			pod.Ready = c.Status == "True"
@@ -303,8 +350,37 @@ func parsePod(raw json.RawMessage) (Pod, error) {
 	}
 	for _, c := range p.Status.ContainerStatuses {
 		pod.Restarts += c.RestartCount
+		if c.State.Waiting != nil && pod.Waiting == "" {
+			pod.Waiting = c.State.Waiting.Reason
+		}
 	}
 	return pod, nil
+}
+
+// strategy is a workload's update strategy.
+type strategy struct {
+	Type          string `json:"type"`
+	RollingUpdate struct {
+		MaxUnavailable intOrString `json:"maxUnavailable"`
+		MaxSurge       intOrString `json:"maxSurge"`
+	} `json:"rollingUpdate"`
+}
+
+// intOrString is a number or a percentage, as Kubernetes writes either.
+type intOrString struct{ text string }
+
+func (v *intOrString) UnmarshalJSON(data []byte) error {
+	var s string
+	if json.Unmarshal(data, &s) == nil {
+		v.text = s
+		return nil
+	}
+	var n int64
+	if err := json.Unmarshal(data, &n); err != nil {
+		return err
+	}
+	v.text = strconv.FormatInt(n, 10)
+	return nil
 }
 
 // suffixes are the multiples Kubernetes' quantities take.

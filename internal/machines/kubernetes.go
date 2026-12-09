@@ -233,6 +233,9 @@ type ConnectKubernetesParameters struct {
 	Server      string `json:"server"`
 	Authority   string `json:"authority"`
 	Credentials string `json:"credentials"`
+	// RequestedBy is the person who asks, who gets the whole scope on the
+	// cluster.
+	RequestedBy int64 `json:"requestedBy,omitempty"`
 }
 
 // ConnectKubernetesParametersFor returns the parameters that connect the
@@ -286,12 +289,16 @@ func (c *connectKubernetes) Targets() []string { return []string{"kubernetes:" +
 
 func (c *connectKubernetes) Access() bool { return true }
 
-func (c *connectKubernetes) Steps(context.Context) ([]changes.Step, error) {
-	return []changes.Step{
-		&kubeRecordStep{c: c},
-		&kubeAccountStep{c: c},
-		&forgetStep{s: c.s, handle: c.p.Credentials, what: "the Kubernetes cluster " + c.p.Name},
-	}, nil
+func (c *connectKubernetes) Steps(ctx context.Context) ([]changes.Step, error) {
+	steps := []changes.Step{&kubeRecordStep{c: c}, &kubeAccountStep{c: c}}
+	if c.p.RequestedBy != 0 {
+		var name string
+		if err := c.s.db.QueryRow(ctx, "SELECT name FROM accounts.people WHERE id = $1", c.p.RequestedBy).Scan(&name); err != nil {
+			return nil, fmt.Errorf("find who asks: %w", err)
+		}
+		steps = append(steps, &kubeScopeStep{c: c, name: name})
+	}
+	return append(steps, &forgetStep{s: c.s, handle: c.p.Credentials, what: "the Kubernetes cluster " + c.p.Name}), nil
 }
 
 // admin returns a client signing in with what the kubeconfig gave.

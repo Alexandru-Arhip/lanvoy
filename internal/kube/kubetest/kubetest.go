@@ -56,7 +56,23 @@ type Workload struct {
 	Name      string
 	Desired   int64
 	Ready     int64
-	Pods      []Pod
+	// Strategy is how a restart replaces its pods: RollingUpdate, the
+	// default, Recreate or OnDelete; MaxUnavailable and MaxSurge bound a
+	// rolling update, empty for Kubernetes' defaults.
+	Strategy       string
+	MaxUnavailable string
+	MaxSurge       string
+	// FailNewPods: the pods a restart makes never become ready, as those
+	// of a template that cannot start. CrashAfterReady: they are ready a
+	// moment, then crash, as a container without a readiness probe that
+	// exits right after it starts.
+	FailNewPods     bool
+	CrashAfterReady bool
+	Pods            []Pod
+
+	generation int64 // Its template's; a restart adds one.
+	stalls     int   // Reads of its rollout without progress.
+	lagging    bool  // Its status has yet to see its latest template.
 }
 
 // Pod is a pod of a workload.
@@ -66,6 +82,17 @@ type Pod struct {
 	Phase    string
 	Ready    bool
 	Restarts int64
+	// Containers are its containers; one called main when none is named.
+	// Waiting is why its container waits. Log is its container's log, and
+	// Previous the one of its run before.
+	Containers []string
+	Waiting    string
+	Log        []string
+	Previous   []string
+
+	generation  int64 // Of the template it was made from.
+	created     time.Time
+	terminating int // Reads it takes to go, once it terminates.
 }
 
 // Cluster is a pretend cluster's API.
@@ -83,6 +110,9 @@ type Cluster struct {
 	asked    int // How often the token secret was read.
 	requests []string
 	pageSize int
+	// followers are the readings of each pod's log that follow it, by
+	// namespace and pod.
+	followers map[string][]chan string
 }
 
 // New starts a pretend cluster holding state, with its kube-system,
@@ -93,6 +123,18 @@ func New(t testing.TB, state State) *Cluster {
 	if c.state.Version == "" {
 		c.state.Version = "v1.34.2+k3s1"
 	}
+	for i := range c.state.Workloads {
+		w := &c.state.Workloads[i]
+		w.generation = 1
+		for j := range w.Pods {
+			p := &w.Pods[j]
+			p.generation, p.created = 1, time.Date(2026, 11, 25, 9, 0, j, 0, time.UTC)
+			if len(p.Containers) == 0 {
+				p.Containers = []string{"main"}
+			}
+		}
+	}
+	c.followers = map[string][]chan string{}
 	for _, ns := range []string{"default", "kube-system"} {
 		if !slices.Contains(c.state.Namespaces, ns) {
 			c.state.Namespaces = append(c.state.Namespaces, ns)
@@ -218,6 +260,11 @@ func (c *Cluster) lanvoyMay(verb, resource string) bool {
 }
 
 func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
+	// A log followed holds its request open; it takes the lock itself.
+	if strings.HasSuffix(r.URL.Path, "/log") && r.URL.Query().Get("follow") == "true" {
+		c.followLog(w, r)
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.requests = append(c.requests, r.Method+" "+r.URL.Path)
@@ -227,6 +274,10 @@ func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Path
+	if r.Method == http.MethodPatch && r.Header.Get("Content-Type") == "application/strategic-merge-patch+json" {
+		c.restart(w, r, who)
+		return
+	}
 	if r.Method == http.MethodPatch {
 		if who != "admin" {
 			refuse(w, http.StatusForbidden, "forbidden")
@@ -281,6 +332,26 @@ func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		c.tokens[token] = true
 		answer(w, map[string]any{"data": map[string]string{"token": base64.StdEncoding.EncodeToString([]byte(token))}})
+	case strings.HasPrefix(path, "/apis/apps/v1/namespaces/"):
+		c.serveWorkload(w, path, who)
+	case strings.HasPrefix(path, "/api/v1/namespaces/") && strings.HasSuffix(path, "/pods"):
+		if who == "lanvoy" && !c.lanvoyMay("list", "pods") {
+			refuse(w, http.StatusForbidden, "pods is forbidden")
+			return
+		}
+		namespace := strings.Split(path, "/")[4]
+		app := strings.TrimPrefix(r.URL.Query().Get("labelSelector"), "app=")
+		items := []map[string]any{}
+		for _, wl := range c.state.Workloads {
+			if wl.Namespace == namespace && (app == "" || wl.Name == app) {
+				for _, p := range wl.Pods {
+					items = append(items, podObject(wl, p))
+				}
+			}
+		}
+		answer(w, map[string]any{"items": items})
+	case strings.HasPrefix(path, "/api/v1/namespaces/") && strings.HasSuffix(path, "/log"):
+		c.serveLog(w, r, who)
 	case resource != "":
 		if who == "lanvoy" && !c.lanvoyMay("list", resource) {
 			refuse(w, http.StatusForbidden, fmt.Sprintf("%s is forbidden", resource))
@@ -340,18 +411,7 @@ func (c *Cluster) items(resource string) []map[string]any {
 			if wl.Kind != kind {
 				continue
 			}
-			o := map[string]any{"metadata": map[string]string{"name": wl.Name, "namespace": wl.Namespace, "uid": uid(wl.Kind, wl.Namespace, wl.Name)}}
-			switch kind {
-			case "Deployment", "StatefulSet":
-				o["spec"] = map[string]any{"replicas": wl.Desired}
-				o["status"] = map[string]any{"readyReplicas": wl.Ready}
-			case "DaemonSet":
-				o["status"] = map[string]any{"desiredNumberScheduled": wl.Desired, "numberReady": wl.Ready}
-			case "Job":
-				o["spec"] = map[string]any{"completions": wl.Desired}
-				o["status"] = map[string]any{"succeeded": wl.Ready}
-			}
-			items = append(items, o)
+			items = append(items, workloadObject(wl))
 		}
 	case "replicasets":
 		for _, wl := range c.state.Workloads {
@@ -369,18 +429,9 @@ func (c *Cluster) items(resource string) []map[string]any {
 				ownerKind, owner = "ReplicaSet", uid("ReplicaSet", wl.Namespace, wl.Name)
 			}
 			for _, p := range wl.Pods {
-				ready := "False"
-				if p.Ready {
-					ready = "True"
-				}
-				items = append(items, map[string]any{
-					"metadata": map[string]any{"name": p.Name, "namespace": wl.Namespace,
-						"ownerReferences": []map[string]any{{"kind": ownerKind, "uid": owner, "controller": true}}},
-					"spec": map[string]string{"nodeName": p.Node},
-					"status": map[string]any{"phase": p.Phase, "startTime": "2026-11-25T09:00:00Z",
-						"conditions":        []map[string]string{{"type": "Ready", "status": ready}},
-						"containerStatuses": []map[string]any{{"restartCount": p.Restarts}}},
-				})
+				o := podObject(wl, p)
+				o["metadata"].(map[string]any)["ownerReferences"] = []map[string]any{{"kind": ownerKind, "uid": owner, "controller": true}}
+				items = append(items, o)
 			}
 		}
 		// A pod no workload owns, as a static pod, belongs to none.
@@ -390,6 +441,363 @@ func (c *Cluster) items(resource string) []map[string]any {
 		items = append(items, map[string]any{"metadata": map[string]string{"name": "lanvoy-token"}})
 	}
 	return items
+}
+
+// podObject is a pod, as Kubernetes shows it.
+func podObject(wl Workload, p Pod) map[string]any {
+	ready := "False"
+	if p.Ready {
+		ready = "True"
+	}
+	var containers []map[string]string
+	for _, name := range p.Containers {
+		containers = append(containers, map[string]string{"name": name})
+	}
+	status := map[string]any{"restartCount": p.Restarts, "state": map[string]any{}}
+	if p.Waiting != "" {
+		status["state"] = map[string]any{"waiting": map[string]string{"reason": p.Waiting}}
+	}
+	return map[string]any{
+		"metadata": map[string]any{"name": p.Name, "namespace": wl.Namespace, "labels": map[string]string{"app": wl.Name},
+			"creationTimestamp": p.created.Format(time.RFC3339)},
+		"spec": map[string]any{"nodeName": p.Node, "containers": containers},
+		"status": map[string]any{"phase": p.Phase, "startTime": "2026-11-25T09:00:00Z",
+			"conditions":        []map[string]string{{"type": "Ready", "status": ready}},
+			"containerStatuses": []map[string]any{status}},
+	}
+}
+
+// workloadObject is a workload, as Kubernetes shows it, its status counted
+// from its pods.
+func workloadObject(wl Workload) map[string]any {
+	var updated, ready int64
+	oldest := wl.generation
+	for _, p := range wl.Pods {
+		if p.generation == wl.generation {
+			updated++
+		}
+		if p.Ready {
+			ready++
+		}
+		oldest = min(oldest, p.generation)
+	}
+	total := int64(len(wl.Pods))
+	rolling := map[string]any{}
+	if wl.MaxUnavailable != "" {
+		rolling["maxUnavailable"] = intOrPercent(wl.MaxUnavailable)
+	}
+	if wl.MaxSurge != "" {
+		rolling["maxSurge"] = intOrPercent(wl.MaxSurge)
+	}
+	strategy := map[string]any{"type": cmpOr(wl.Strategy, "RollingUpdate"), "rollingUpdate": rolling}
+	o := map[string]any{"metadata": map[string]any{"name": wl.Name, "namespace": wl.Namespace, "uid": uid(wl.Kind, wl.Namespace, wl.Name), "generation": wl.generation}}
+	selector := map[string]any{"matchLabels": map[string]string{"app": wl.Name}}
+	switch wl.Kind {
+	case "Deployment":
+		var conditions []map[string]string
+		if wl.stalls >= 3 {
+			conditions = append(conditions, map[string]string{"type": "Progressing", "status": "False", "reason": "ProgressDeadlineExceeded"})
+		}
+		o["spec"] = map[string]any{"replicas": wl.Desired, "selector": selector, "strategy": strategy}
+		// Kubernetes sees a new template a moment after it is stamped.
+		observed := wl.generation
+		if wl.lagging {
+			observed--
+		}
+		o["status"] = map[string]any{"observedGeneration": observed, "replicas": total, "updatedReplicas": updated,
+			"readyReplicas": ready, "availableReplicas": ready, "conditions": conditions}
+	case "StatefulSet":
+		o["spec"] = map[string]any{"replicas": wl.Desired, "selector": selector, "updateStrategy": strategy}
+		o["status"] = map[string]any{"observedGeneration": wl.generation, "replicas": total, "updatedReplicas": updated, "readyReplicas": ready,
+			"currentRevision": fmt.Sprintf("r%d", oldest), "updateRevision": fmt.Sprintf("r%d", wl.generation)}
+	case "DaemonSet":
+		o["spec"] = map[string]any{"selector": selector, "updateStrategy": strategy}
+		o["status"] = map[string]any{"observedGeneration": wl.generation, "desiredNumberScheduled": wl.Desired, "currentNumberScheduled": total,
+			"updatedNumberScheduled": updated, "numberReady": ready, "numberAvailable": ready}
+	case "Job":
+		o["spec"] = map[string]any{"completions": wl.Desired}
+		o["status"] = map[string]any{"succeeded": wl.Ready}
+	}
+	return o
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// intOrPercent writes a bound as Kubernetes does: a number, or a string
+// percentage.
+func intOrPercent(text string) any {
+	if n, err := strconv.Atoi(text); err == nil {
+		return n
+	}
+	return text
+}
+
+// workload returns the workload a path of the apps API names, if any.
+func (c *Cluster) workload(path string) (*Workload, string, bool) {
+	parts := strings.Split(strings.TrimPrefix(path, "/apis/apps/v1/namespaces/"), "/")
+	if len(parts) != 3 {
+		return nil, "", false
+	}
+	kind := map[string]string{"deployments": "Deployment", "statefulsets": "StatefulSet", "daemonsets": "DaemonSet"}[parts[1]]
+	for i := range c.state.Workloads {
+		w := &c.state.Workloads[i]
+		if w.Kind == kind && w.Namespace == parts[0] && w.Name == parts[2] {
+			return w, parts[1], true
+		}
+	}
+	return nil, parts[1], false
+}
+
+// restart stamps a workload's template, as a strategic merge patch does,
+// which starts its rollout.
+func (c *Cluster) restart(w http.ResponseWriter, r *http.Request, who string) {
+	wl, resource, ok := c.workload(r.URL.Path)
+	switch {
+	case who == "lanvoy" && !c.lanvoyMay("patch", resource):
+		refuse(w, http.StatusForbidden, resource+" is forbidden")
+		return
+	case !ok:
+		refuse(w, http.StatusNotFound, "not found")
+		return
+	}
+	body, _ := io.ReadAll(r.Body)
+	if !strings.Contains(string(body), "kubectl.kubernetes.io/restartedAt") {
+		refuse(w, http.StatusUnprocessableEntity, "the pretend cluster takes no other patch")
+		return
+	}
+	wl.generation++
+	// The verdict on the rollout before stays until the status sees the new
+	// template, at the next read.
+	wl.lagging = true
+	answer(w, workloadObject(*wl))
+}
+
+// serveWorkload answers one workload, moving its rollout on by a pod: a
+// rolling update replaces an old pod with a new one; a template that cannot
+// start makes a pod that never becomes ready, and keeps the old ones of a
+// deployment.
+func (c *Cluster) serveWorkload(w http.ResponseWriter, path, who string) {
+	wl, resource, ok := c.workload(path)
+	switch {
+	case who == "lanvoy" && !c.lanvoyMay("get", resource):
+		refuse(w, http.StatusForbidden, resource+" is forbidden")
+		return
+	case !ok:
+		refuse(w, http.StatusNotFound, "not found")
+		return
+	}
+	if wl.lagging {
+		// This read still shows the rollout before, its verdict included.
+		answer(w, workloadObject(*wl))
+		wl.lagging, wl.stalls = false, 0
+		return
+	}
+	old := slices.IndexFunc(wl.Pods, func(p Pod) bool { return p.generation < wl.generation })
+	failing := slices.ContainsFunc(wl.Pods, func(p Pod) bool { return p.generation == wl.generation && !p.Ready })
+	switch {
+	case old < 0 && wl.CrashAfterReady && wl.generation > 1:
+		// Its rollout ended: its pods crash.
+		for i := range wl.Pods {
+			wl.Pods[i].Ready, wl.Pods[i].Waiting, wl.Pods[i].Restarts = false, "CrashLoopBackOff", 1
+			wl.Pods[i].Log = []string{"2026-11-25T10:00:01Z panic: no configuration"}
+		}
+	case old < 0:
+	case wl.FailNewPods && failing:
+		wl.stalls++
+	case wl.FailNewPods:
+		node := wl.Pods[old].Node
+		if wl.Kind != "Deployment" {
+			wl.Pods = slices.Delete(wl.Pods, old, old+1)
+		}
+		wl.Pods = append(wl.Pods, Pod{Name: fmt.Sprintf("%s-g%d-%d", wl.Name, wl.generation, len(wl.Pods)), Node: node, Phase: "Running",
+			Containers: []string{"main"}, Waiting: "CrashLoopBackOff", Restarts: 4, generation: wl.generation, created: time.Now(),
+			// Waiting to start again, its current run has written nothing.
+			Previous: []string{"2026-11-25T09:59:00Z FATAL: could not open the data folder"}})
+	case wl.Kind == "Deployment":
+		// A deployment surges: a new pod starts first; with more pods than
+		// it wants, an old one terminates, still counted, then goes.
+		updated := int64(0)
+		for _, p := range wl.Pods {
+			if p.generation == wl.generation {
+				updated++
+			}
+		}
+		switch {
+		case updated < wl.Desired && int64(len(wl.Pods)) <= wl.Desired:
+			wl.Pods = append(wl.Pods, Pod{Name: fmt.Sprintf("%s-g%d-%d", wl.Name, wl.generation, updated), Node: wl.Pods[old].Node, Phase: "Running",
+				Ready: true, Containers: wl.Pods[old].Containers, generation: wl.generation, created: time.Now(), Log: []string{"2026-11-25T10:00:00Z started"}})
+		case wl.Pods[old].Ready:
+			// Terminating takes a few reads, as it takes Kubernetes a few
+			// seconds.
+			wl.Pods[old].Ready, wl.Pods[old].Phase, wl.Pods[old].terminating = false, "Terminating", 3
+		case wl.Pods[old].terminating > 1:
+			wl.Pods[old].terminating--
+		default:
+			wl.Pods = slices.Delete(wl.Pods, old, old+1)
+		}
+	default:
+		p := wl.Pods[old]
+		name := fmt.Sprintf("%s-g%d-%d", wl.Name, wl.generation, old)
+		if wl.Kind == "StatefulSet" {
+			name = p.Name
+		}
+		wl.Pods = slices.Delete(wl.Pods, old, old+1)
+		wl.Pods = append(wl.Pods, Pod{Name: name, Node: p.Node, Phase: "Running", Ready: true, Containers: p.Containers,
+			generation: wl.generation, created: time.Now(), Log: []string{"2026-11-25T10:00:00Z started"}})
+	}
+	answer(w, workloadObject(*wl))
+}
+
+// pod returns the pod a log path names, with its workload.
+func (c *Cluster) pod(path string) (*Pod, string, bool) {
+	parts := strings.Split(strings.TrimPrefix(path, "/api/v1/namespaces/"), "/")
+	if len(parts) != 4 {
+		return nil, "", false
+	}
+	for i := range c.state.Workloads {
+		wl := &c.state.Workloads[i]
+		if wl.Namespace != parts[0] {
+			continue
+		}
+		for j := range wl.Pods {
+			if wl.Pods[j].Name == parts[2] {
+				return &wl.Pods[j], parts[0] + "/" + parts[2], true
+			}
+		}
+	}
+	return nil, "", false
+}
+
+// logLines returns the lines a log request asks for: the latest, of the
+// current run or the one before.
+func logLines(p *Pod, r *http.Request) ([]string, int, string) {
+	if !slices.Contains(p.Containers, r.URL.Query().Get("container")) {
+		return nil, http.StatusBadRequest, "container " + r.URL.Query().Get("container") + " is not valid for pod " + p.Name
+	}
+	lines := p.Log
+	if r.URL.Query().Get("previous") == "true" {
+		if p.Previous == nil {
+			return nil, http.StatusBadRequest, "previous terminated container not found"
+		}
+		lines = p.Previous
+	}
+	if n, err := strconv.Atoi(r.URL.Query().Get("tailLines")); err == nil && n < len(lines) {
+		lines = lines[len(lines)-n:]
+	}
+	return slices.Clone(lines), 0, ""
+}
+
+// serveLog answers a pod's log, at once.
+func (c *Cluster) serveLog(w http.ResponseWriter, r *http.Request, who string) {
+	if who == "lanvoy" && !c.lanvoyMay("get", "pods/log") {
+		refuse(w, http.StatusForbidden, "pods/log is forbidden")
+		return
+	}
+	p, _, ok := c.pod(r.URL.Path)
+	if !ok {
+		refuse(w, http.StatusNotFound, "pod not found")
+		return
+	}
+	lines, status, message := logLines(p, r)
+	if status != 0 {
+		refuse(w, status, message)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	for _, line := range lines {
+		_, _ = fmt.Fprintln(w, line) //nolint:gosec // The pretend pod's own log, as plain text.
+	}
+}
+
+// followLog follows a pod's log: its latest lines, then each new one, until
+// the reading closes.
+func (c *Cluster) followLog(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	who := c.who(r)
+	c.requests = append(c.requests, r.Method+" "+r.URL.Path)
+	if who == "" || who == "lanvoy" && !c.lanvoyMay("get", "pods/log") {
+		c.mu.Unlock()
+		refuse(w, http.StatusForbidden, "pods/log is forbidden")
+		return
+	}
+	p, key, ok := c.pod(r.URL.Path)
+	if !ok {
+		c.mu.Unlock()
+		refuse(w, http.StatusNotFound, "pod not found")
+		return
+	}
+	lines, status, message := logLines(p, r)
+	if status != 0 {
+		c.mu.Unlock()
+		refuse(w, status, message)
+		return
+	}
+	ch := make(chan string, 100)
+	c.followers[key] = append(c.followers[key], ch)
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.followers[key] = slices.DeleteFunc(c.followers[key], func(f chan string) bool { return f == ch })
+		c.mu.Unlock()
+	}()
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	for _, line := range lines {
+		_, _ = fmt.Fprintln(w, line) //nolint:gosec // The pretend pod's own log, as plain text.
+	}
+	if flusher != nil {
+		flusher.Flush()
+	}
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case line := <-ch:
+			if _, err := fmt.Fprintln(w, line); err != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+	}
+}
+
+// Log adds a line to a pod's log, and sends it to its readings.
+func (c *Cluster) Log(namespace, pod, line string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if p, key, ok := c.pod("/api/v1/namespaces/" + namespace + "/pods/" + pod + "/log"); ok {
+		p.Log = append(p.Log, line)
+		for _, ch := range c.followers[key] {
+			ch <- line
+		}
+	}
+}
+
+// Followers returns how many readings follow a pod's log.
+func (c *Cluster) Followers(namespace, pod string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.followers[namespace+"/"+pod])
+}
+
+// Workload returns a workload as the cluster holds it now.
+func (c *Cluster) Workload(kind, namespace, name string) (Workload, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, w := range c.state.Workloads {
+		if w.Kind == kind && w.Namespace == namespace && w.Name == name {
+			w.Pods = slices.Clone(w.Pods)
+			return w, true
+		}
+	}
+	return Workload{}, false
 }
 
 // uid is an object's UID, made from what names it.

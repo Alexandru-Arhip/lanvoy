@@ -41,14 +41,17 @@ func (l ScopeLevel) valid() bool {
 }
 
 // Scope is a machine or a cluster a person may change, at a level: Machine
-// and HostName name a machine, Cluster and ClusterName a cluster.
+// and HostName name a machine, Cluster and ClusterName a cluster, Kubernetes
+// and KubernetesName a Kubernetes cluster.
 type Scope struct {
-	Machine     int64
-	HostName    string
-	Cluster     int64
-	ClusterName string
-	Level       ScopeLevel
-	GivenAt     time.Time
+	Machine        int64
+	HostName       string
+	Cluster        int64
+	ClusterName    string
+	Kubernetes     int64
+	KubernetesName string
+	Level          ScopeLevel
+	GivenAt        time.Time
 }
 
 // Scopes lists the scopes of person: on clusters, then on machines.
@@ -61,11 +64,12 @@ func (s *Service) Scopes(ctx context.Context, person int64) ([]Scope, error) {
 func (s *Service) allScopes(ctx context.Context) (map[int64][]Scope, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT s.person_id, coalesce(s.machine_id, 0), coalesce(m.host_name, ''), coalesce(s.cluster_id, 0), coalesce(c.name, ''),
-		       s.level, s.given_at
+		       coalesce(s.kubernetes_cluster_id, 0), coalesce(k.name, ''), s.level, s.given_at
 		FROM accounts.scopes s
 		LEFT JOIN live.machines m ON m.id = s.machine_id
 		LEFT JOIN live.clusters c ON c.id = s.cluster_id
-		ORDER BY s.cluster_id IS NULL, c.name, c.id, m.host_name, m.id`)
+		LEFT JOIN live.kubernetes_clusters k ON k.id = s.kubernetes_cluster_id
+		ORDER BY s.machine_id IS NOT NULL, s.cluster_id IS NULL, c.name, k.name, c.id, k.id, m.host_name, m.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +78,7 @@ func (s *Service) allScopes(ctx context.Context) (map[int64][]Scope, error) {
 	for rows.Next() {
 		var person int64
 		var sc Scope
-		if err := rows.Scan(&person, &sc.Machine, &sc.HostName, &sc.Cluster, &sc.ClusterName, &sc.Level, &sc.GivenAt); err != nil {
+		if err := rows.Scan(&person, &sc.Machine, &sc.HostName, &sc.Cluster, &sc.ClusterName, &sc.Kubernetes, &sc.KubernetesName, &sc.Level, &sc.GivenAt); err != nil {
 			return nil, err
 		}
 		all[person] = append(all[person], sc)
@@ -92,6 +96,25 @@ func machineTarget(id int64) string {
 // package does.
 func clusterTarget(id int64) string {
 	return fmt.Sprintf("cluster:%d", id)
+}
+
+// kubernetesTarget names a Kubernetes cluster for the engine's locks, as
+// the machines package does.
+func kubernetesTarget(id int64) string {
+	return fmt.Sprintf("kubernetes:%d", id)
+}
+
+// targetKubernetes returns the Kubernetes clusters among a change's
+// targets, which a whole scope on them covers.
+func targetKubernetes(targets []string) []int64 {
+	return targetIDs(targets, "kubernetes:")
+}
+
+// targetKubernetesWorkloads returns the Kubernetes clusters among a
+// change's targets whose workloads alone it acts on, as restarting one
+// does: a scope on the cluster at any level covers them.
+func targetKubernetesWorkloads(targets []string) []int64 {
+	return targetIDs(targets, "kubernetes-workloads:")
 }
 
 // targetMachines returns the machines among a change's targets.
@@ -139,7 +162,8 @@ type reach struct {
 // scopes, whatever the level.
 func (s *Service) reaches(ctx context.Context, person int64, targets []string) ([]reach, error) {
 	ids, clusters, workloads := targetMachines(targets), targetClusters(targets), targetWorkloads(targets)
-	if len(ids) == 0 && len(clusters) == 0 && len(workloads) == 0 {
+	kubernetes, kubernetesWorkloads := targetKubernetes(targets), targetKubernetesWorkloads(targets)
+	if len(ids) == 0 && len(clusters) == 0 && len(workloads) == 0 && len(kubernetes) == 0 && len(kubernetesWorkloads) == 0 {
 		return nil, nil
 	}
 	rows, err := s.db.Query(ctx, `
@@ -163,7 +187,15 @@ func (s *Service) reaches(ctx context.Context, person int64, targets []string) (
 		                   WHERE s.cluster_id = c.id AND s.level = 'whole' AND a.role = 'admin'
 		                     AND a.disabled_at IS NULL AND a.password_hash IS NOT NULL)
 		FROM live.clusters c WHERE c.id = ANY($3)
-		ORDER BY 2, 1`, ids, person, clusters, workloads)
+		UNION ALL
+		SELECT k.id, 'the Kubernetes cluster ' || k.name, false,
+		       EXISTS (SELECT FROM accounts.scopes s WHERE s.kubernetes_cluster_id = k.id AND s.person_id = $2
+		                 AND (s.level = 'whole' OR k.id = ANY($6))),
+		       NOT EXISTS (SELECT FROM accounts.scopes s JOIN accounts.accounts a ON a.person_id = s.person_id
+		                   WHERE s.kubernetes_cluster_id = k.id AND (s.level = 'whole' OR k.id = ANY($6)) AND a.role = 'admin'
+		                     AND a.disabled_at IS NULL AND a.password_hash IS NOT NULL)
+		FROM live.kubernetes_clusters k WHERE k.id = ANY($5) OR k.id = ANY($6)
+		ORDER BY 2, 1`, ids, person, clusters, workloads, kubernetes, kubernetesWorkloads)
 	if err != nil {
 		return nil, err
 	}
@@ -237,33 +269,40 @@ func (s *Service) MayDecide(ctx context.Context, person, machine int64) (bool, e
 	return s.MayApprove(ctx, person, targets)
 }
 
-// GiveScopeParameters give a person a scope on a machine or a cluster, and
-// name the level they had there, if any, which undoing gives back.
+// GiveScopeParameters give a person a scope on a machine, a cluster or a
+// Kubernetes cluster, and name the level they had there, if any, which
+// undoing gives back.
 type GiveScopeParameters struct {
-	Person   int64      `json:"person"`
-	Machine  int64      `json:"machine,omitempty"`
-	Cluster  int64      `json:"cluster,omitempty"`
-	Level    ScopeLevel `json:"level"`
-	Previous ScopeLevel `json:"previous,omitempty"`
+	Person     int64      `json:"person"`
+	Machine    int64      `json:"machine,omitempty"`
+	Cluster    int64      `json:"cluster,omitempty"`
+	Kubernetes int64      `json:"kubernetes,omitempty"`
+	Level      ScopeLevel `json:"level"`
+	Previous   ScopeLevel `json:"previous,omitempty"`
 }
 
-// RemoveScopeParameters remove a person's scope on a machine or a cluster,
-// and name its level, which undoing gives back.
+// RemoveScopeParameters remove a person's scope on a machine, a cluster or a
+// Kubernetes cluster, and name its level, which undoing gives back.
 type RemoveScopeParameters struct {
-	Person   int64      `json:"person"`
-	Machine  int64      `json:"machine,omitempty"`
-	Cluster  int64      `json:"cluster,omitempty"`
-	Previous ScopeLevel `json:"previous"`
+	Person     int64      `json:"person"`
+	Machine    int64      `json:"machine,omitempty"`
+	Cluster    int64      `json:"cluster,omitempty"`
+	Kubernetes int64      `json:"kubernetes,omitempty"`
+	Previous   ScopeLevel `json:"previous"`
 }
 
-// scopeOn names what a scope is on: a machine or a cluster.
+// scopeOn names what a scope is on: a machine, a cluster or a Kubernetes
+// cluster.
 type scopeOn struct {
-	machine, cluster int64
+	machine, cluster, kubernetes int64
 }
 
 func (o scopeOn) where() (string, int64) {
-	if o.cluster != 0 {
+	switch {
+	case o.cluster != 0:
 		return "cluster_id", o.cluster
+	case o.kubernetes != 0:
+		return "kubernetes_cluster_id", o.kubernetes
 	}
 	return "machine_id", o.machine
 }
@@ -301,6 +340,23 @@ func (s *Service) GiveClusterScopeParametersFor(ctx context.Context, person, clu
 	return GiveScopeParameters{Person: person, Cluster: cluster, Level: level, Previous: previous}, err
 }
 
+// GiveKubernetesScopeParametersFor gives person a scope at level on a
+// Kubernetes cluster.
+func (s *Service) GiveKubernetesScopeParametersFor(ctx context.Context, person, cluster int64, level ScopeLevel) (GiveScopeParameters, error) {
+	previous, err := s.currentLevel(ctx, person, scopeOn{kubernetes: cluster})
+	return GiveScopeParameters{Person: person, Kubernetes: cluster, Level: level, Previous: previous}, err
+}
+
+// RemoveKubernetesScopeParametersFor removes person's scope on a Kubernetes
+// cluster.
+func (s *Service) RemoveKubernetesScopeParametersFor(ctx context.Context, person, cluster int64) (RemoveScopeParameters, error) {
+	previous, err := s.currentLevel(ctx, person, scopeOn{kubernetes: cluster})
+	if err == nil && previous == "" {
+		err = errors.New("the person holds no scope on that Kubernetes cluster")
+	}
+	return RemoveScopeParameters{Person: person, Kubernetes: cluster, Previous: previous}, err
+}
+
 // RemoveClusterScopeParametersFor removes person's scope on cluster.
 func (s *Service) RemoveClusterScopeParametersFor(ctx context.Context, person, cluster int64) (RemoveScopeParameters, error) {
 	previous, err := s.currentLevel(ctx, person, scopeOn{cluster: cluster})
@@ -321,6 +377,14 @@ func (s *Service) machineName(ctx context.Context, id int64) (string, error) {
 
 // scopeName is what a scope's steps call what it is on.
 func (s *Service) scopeName(ctx context.Context, on scopeOn) (string, error) {
+	if on.kubernetes != 0 {
+		var name string
+		err := s.db.QueryRow(ctx, "SELECT name FROM live.kubernetes_clusters WHERE id = $1", on.kubernetes).Scan(&name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("no Kubernetes cluster %d", on.kubernetes)
+		}
+		return "the Kubernetes cluster " + name, err
+	}
 	if on.cluster == 0 {
 		return s.machineName(ctx, on.machine)
 	}
@@ -333,12 +397,18 @@ func (s *Service) scopeName(ctx context.Context, on scopeOn) (string, error) {
 }
 
 // scopeTarget returns what a scope is on from parameters, which name a
-// machine or a cluster.
-func scopeTarget(machine, cluster int64) (scopeOn, error) {
-	if (machine == 0) == (cluster == 0) {
-		return scopeOn{}, errors.New("a scope is on a machine or a cluster")
+// machine, a cluster or a Kubernetes cluster.
+func scopeTarget(machine, cluster, kubernetes int64) (scopeOn, error) {
+	named := 0
+	for _, id := range []int64{machine, cluster, kubernetes} {
+		if id != 0 {
+			named++
+		}
 	}
-	return scopeOn{machine: machine, cluster: cluster}, nil
+	if named != 1 {
+		return scopeOn{}, errors.New("a scope is on a machine, a cluster or a Kubernetes cluster")
+	}
+	return scopeOn{machine: machine, cluster: cluster, kubernetes: kubernetes}, nil
 }
 
 func (s *Service) giveScopeAction(raw json.RawMessage) (changes.Action, error) {
@@ -349,7 +419,7 @@ func (s *Service) giveScopeAction(raw json.RawMessage) (changes.Action, error) {
 	if !p.Level.valid() {
 		return nil, fmt.Errorf("the level is %s, %s or %s", Whole, Guests, Workloads)
 	}
-	on, err := scopeTarget(p.Machine, p.Cluster)
+	on, err := scopeTarget(p.Machine, p.Cluster, p.Kubernetes)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +431,7 @@ func (s *Service) removeScopeAction(raw json.RawMessage) (changes.Action, error)
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
-	on, err := scopeTarget(p.Machine, p.Cluster)
+	on, err := scopeTarget(p.Machine, p.Cluster, p.Kubernetes)
 	if err != nil {
 		return nil, err
 	}
@@ -391,6 +461,9 @@ func (s *Service) newScopeChange(person int64, on scopeOn, level, previous Scope
 }
 
 func (a *scopeChange) Targets() []string {
+	if a.on.kubernetes != 0 {
+		return []string{accountTarget(a.person.Username), kubernetesTarget(a.on.kubernetes)}
+	}
 	if a.on.cluster != 0 {
 		return []string{accountTarget(a.person.Username), clusterTarget(a.on.cluster)}
 	}
@@ -455,7 +528,8 @@ func (a *scopeChange) accountChanges(ctx context.Context) ([]int64, []int64, err
 // whole scope, and its guests for its guests scope.
 func (s *Service) accountCovered(ctx context.Context, on scopeOn, level ScopeLevel) ([]int64, error) {
 	switch {
-	case !hasAccount(level):
+	case !hasAccount(level) || on.kubernetes != 0:
+		// A Kubernetes cluster gives no account on any machine.
 		return nil, nil
 	case on.cluster == 0:
 		return []int64{on.machine}, nil
@@ -493,9 +567,10 @@ func hasAccount(level ScopeLevel) bool {
 // Undo gives back the scope as it was.
 func (a *scopeChange) Undo() (string, any) {
 	if a.previous == "" {
-		return RemoveScopeKind, RemoveScopeParameters{Person: a.person.ID, Machine: a.on.machine, Cluster: a.on.cluster, Previous: a.level}
+		return RemoveScopeKind, RemoveScopeParameters{Person: a.person.ID, Machine: a.on.machine, Cluster: a.on.cluster, Kubernetes: a.on.kubernetes, Previous: a.level}
 	}
-	return GiveScopeKind, GiveScopeParameters{Person: a.person.ID, Machine: a.on.machine, Cluster: a.on.cluster, Level: a.previous, Previous: a.level}
+	return GiveScopeKind, GiveScopeParameters{Person: a.person.ID, Machine: a.on.machine, Cluster: a.on.cluster, Kubernetes: a.on.kubernetes,
+		Level: a.previous, Previous: a.level}
 }
 
 type scopeStep struct{ a *scopeChange }

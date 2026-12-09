@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 )
 
 // addMachine records a machine as connecting one would, and returns its id.
@@ -326,5 +328,65 @@ func TestAClustersScopeGivesAndTakesAccountsOnlyWhereNoOtherScopeCovers(t *testi
 	}
 	if gained, lost := changesOf(Workloads, ""); gained != nil || lost != nil {
 		t.Errorf("giving the workloads scope: gained %v, lost %v", gained, lost)
+	}
+}
+
+// addKubernetes records a Kubernetes cluster as connecting one would, and
+// returns its id.
+func (p *people) addKubernetes(t *testing.T, name string) int64 {
+	t.Helper()
+	var id int64
+	if err := p.db.Superuser.QueryRow(t.Context(), `
+		INSERT INTO live.kubernetes_clusters (name, platform_id, server, authority, connected_at)
+		VALUES ($1, $1 || '-uid', 'https://192.0.2.1:6443', '', now()) RETURNING id`, name).Scan(&id); err != nil {
+		t.Fatalf("add %s: %v", name, err)
+	}
+	return id
+}
+
+func TestAScopeOnAKubernetesClusterCoversItsWorkloadsAtAnyLevel(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	ctx := t.Context()
+	lab, other := p.addKubernetes(t, "lab"), p.addKubernetes(t, "prod")
+	ada := p.create(t, "Ada Example", "ada", Engineer)
+	if _, err := p.db.Superuser.Exec(ctx, "INSERT INTO accounts.scopes (person_id, kubernetes_cluster_id, level, given_at) VALUES ($1, $2, 'workloads', now())",
+		ada.ID, lab); err != nil {
+		t.Fatal(err)
+	}
+	if reasons, err := p.svc.ScopeReasons(ctx, ada.ID, []string{fmt.Sprintf("kubernetes-workloads:%d", lab)}); err != nil || len(reasons) != 0 {
+		t.Errorf("Ada's workloads scope on lab, restarting a workload there: %q, %v", reasons, err)
+	}
+	if reasons, _ := p.svc.ScopeReasons(ctx, ada.ID, []string{fmt.Sprintf("kubernetes:%d", lab)}); !slices.Equal(reasons,
+		[]string{"it reaches outside its requester's scopes: the Kubernetes cluster lab"}) {
+		t.Errorf("Ada's workloads scope on lab, changing the cluster itself: %q", reasons)
+	}
+	if reasons, _ := p.svc.ScopeReasons(ctx, ada.ID, []string{fmt.Sprintf("kubernetes-workloads:%d", other)}); !slices.Equal(reasons,
+		[]string{"it reaches outside its requester's scopes: the Kubernetes cluster prod"}) {
+		t.Errorf("Ada without a scope on prod: %q", reasons)
+	}
+
+	// Given and removed as an access change, with no account on any machine.
+	params, err := p.svc.GiveKubernetesScopeParametersFor(ctx, ada.ID, other, Whole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := p.run(t, GiveScopeKind, params)
+	if report.State != changes.Succeeded || len(report.Steps) != 1 || report.Steps[0].Name != "Give Ada Example (ada) the whole scope on the Kubernetes cluster prod" {
+		t.Fatalf("giving the scope: %s %+v", report.State, report.Steps)
+	}
+	scopes, _ := p.svc.Scopes(ctx, ada.ID)
+	if len(scopes) != 2 || scopes[0].KubernetesName != "lab" || scopes[1].KubernetesName != "prod" || scopes[1].Level != Whole {
+		t.Errorf("Ada's scopes: %+v", scopes)
+	}
+	removal, err := p.svc.RemoveKubernetesScopeParametersFor(ctx, ada.ID, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report := p.run(t, RemoveScopeKind, removal); report.State != changes.Succeeded {
+		t.Fatalf("removing the scope: %+v", report.Steps)
+	}
+	if _, err := p.svc.RemoveKubernetesScopeParametersFor(ctx, ada.ID, other); err == nil {
+		t.Error("a scope no longer held is removed again")
 	}
 }

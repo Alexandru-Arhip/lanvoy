@@ -22,6 +22,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/access"
+	"github.com/Alexandru-Arhip/lanvoy/internal/kube"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
@@ -82,6 +83,8 @@ type Machines interface {
 	ConsoleOffered(ctx context.Context, id int64) (machines.Machine, error)
 	OpenConsole(ctx context.Context, id int64) (machines.TextConsole, error)
 	Logs(ctx context.Context, machine int64, w machines.Workload) (io.ReadCloser, error)
+	PodOf(ctx context.Context, cluster int64, namespace, pod string) (machines.KubernetesCluster, kube.Pod, error)
+	PodLogs(ctx context.Context, cluster int64, namespace, pod, container string, previous bool) (io.ReadCloser, error)
 }
 
 // People reads people; the access package provides it.

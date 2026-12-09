@@ -26,7 +26,8 @@ func (s *Server) ListPeople(ctx context.Context, _ ListPeopleRequestObject) (Lis
 		scopes := make([]Scope, len(p.Scopes))
 		for j, sc := range p.Scopes {
 			scopes[j] = Scope{Machine: optionalID(sc.Machine), HostName: optionalText(sc.HostName),
-				Cluster: optionalID(sc.Cluster), ClusterName: optionalText(sc.ClusterName), Level: ScopeLevel(sc.Level)}
+				Cluster: optionalID(sc.Cluster), ClusterName: optionalText(sc.ClusterName),
+				Kubernetes: optionalID(sc.Kubernetes), KubernetesName: optionalText(sc.KubernetesName), Level: ScopeLevel(sc.Level)}
 		}
 		out[i] = Account{Person: p.ID, Name: p.Name, Username: p.Username, Role: AccountRole(p.Role), State: AccountState(p.State), CreatedAt: p.CreatedAt, Scopes: scopes, Keys: sshKeys(keys)}
 	}
@@ -38,8 +39,16 @@ func (s *Server) PreviewGiveScope(ctx context.Context, req PreviewGiveScopeReque
 	if err := onlyAdmins(ctx, "give scopes"); err != nil {
 		return nil, err
 	}
-	if req.Body == nil || (req.Body.Machine == nil) == (req.Body.Cluster == nil) {
-		return nil, fail(http.StatusBadRequest, errors.New("send a machine or a cluster, and the level"))
+	named := 0
+	if req.Body != nil {
+		for _, id := range []*int64{req.Body.Machine, req.Body.Cluster, req.Body.Kubernetes} {
+			if id != nil {
+				named++
+			}
+		}
+	}
+	if named != 1 {
+		return nil, fail(http.StatusBadRequest, errors.New("send a machine, a cluster or a Kubernetes cluster, and the level"))
 	}
 	if _, err := s.Access.Person(ctx, req.Person); err != nil {
 		return nil, personError(err)
@@ -47,9 +56,12 @@ func (s *Server) PreviewGiveScope(ctx context.Context, req PreviewGiveScopeReque
 	level := access.ScopeLevel(req.Body.Level)
 	var params access.GiveScopeParameters
 	var err error
-	if req.Body.Cluster != nil {
+	switch {
+	case req.Body.Kubernetes != nil:
+		params, err = s.Access.GiveKubernetesScopeParametersFor(ctx, req.Person, *req.Body.Kubernetes, level)
+	case req.Body.Cluster != nil:
 		params, err = s.Access.GiveClusterScopeParametersFor(ctx, req.Person, *req.Body.Cluster, level)
-	} else {
+	default:
 		params, err = s.Access.GiveScopeParametersFor(ctx, req.Person, *req.Body.Machine, level)
 	}
 	if err != nil {

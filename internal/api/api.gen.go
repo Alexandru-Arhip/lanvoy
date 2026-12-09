@@ -2596,7 +2596,11 @@ type KubernetesNodeOf struct {
 
 // KubernetesPod defines model for KubernetesPod.
 type KubernetesPod struct {
-	Name string `json:"name"`
+	Containers []string `json:"containers"`
+
+	// Default The container Kubernetes' tools read first.
+	Default string `json:"default"`
+	Name    string `json:"name"`
 
 	// Node The node it runs on; empty while it waits for one.
 	Node     string     `json:"node"`
@@ -2604,6 +2608,9 @@ type KubernetesPod struct {
 	Ready    bool       `json:"ready"`
 	Restarts int64      `json:"restarts"`
 	Started  *time.Time `json:"started,omitempty"`
+
+	// Waiting Why its container waits, such as CrashLoopBackOff; absent when none does.
+	Waiting *string `json:"waiting,omitempty"`
 }
 
 // KubernetesWorkload defines model for KubernetesWorkload.
@@ -2616,10 +2623,17 @@ type KubernetesWorkload struct {
 	Kind      KubernetesWorkloadKind `json:"kind"`
 	Name      string                 `json:"name"`
 	Namespace string                 `json:"namespace"`
-	Pods      []KubernetesPod        `json:"pods"`
+
+	// Pace How Kubernetes replaces its pods when it restarts, as its strategy says.
+	Pace string          `json:"pace"`
+	Pods []KubernetesPod `json:"pods"`
 
 	// Ready Its pods ready; a job's pods that succeeded.
-	Ready int64 `json:"ready"`
+	Ready   int64   `json:"ready"`
+	Refusal *string `json:"refusal,omitempty"`
+
+	// Restartable Lanvoy offers to restart it; refusal says why it does not.
+	Restartable bool `json:"restartable"`
 }
 
 // KubernetesWorkloadKind defines model for KubernetesWorkload.Kind.
@@ -3182,11 +3196,12 @@ type NewReservedRange struct {
 	Purpose string `json:"purpose"`
 }
 
-// NewScope A scope on a machine or on a cluster, one of the two.
+// NewScope A scope on a machine, a cluster or a Kubernetes cluster, one of the three.
 type NewScope struct {
-	Cluster *int64        `json:"cluster,omitempty"`
-	Level   NewScopeLevel `json:"level"`
-	Machine *int64        `json:"machine,omitempty"`
+	Cluster    *int64        `json:"cluster,omitempty"`
+	Kubernetes *int64        `json:"kubernetes,omitempty"`
+	Level      NewScopeLevel `json:"level"`
+	Machine    *int64        `json:"machine,omitempty"`
 }
 
 // NewScopeLevel defines model for NewScope.Level.
@@ -3508,13 +3523,15 @@ type Scanning struct {
 	On bool `json:"on"`
 }
 
-// Scope A machine or a cluster a person may change, at a level.
+// Scope A machine, a cluster or a Kubernetes cluster a person may change, at a level.
 type Scope struct {
-	Cluster     *int64     `json:"cluster,omitempty"`
-	ClusterName *string    `json:"clusterName,omitempty"`
-	HostName    *string    `json:"hostName,omitempty"`
-	Level       ScopeLevel `json:"level"`
-	Machine     *int64     `json:"machine,omitempty"`
+	Cluster        *int64     `json:"cluster,omitempty"`
+	ClusterName    *string    `json:"clusterName,omitempty"`
+	HostName       *string    `json:"hostName,omitempty"`
+	Kubernetes     *int64     `json:"kubernetes,omitempty"`
+	KubernetesName *string    `json:"kubernetesName,omitempty"`
+	Level          ScopeLevel `json:"level"`
+	Machine        *int64     `json:"machine,omitempty"`
 }
 
 // ScopeLevel defines model for Scope.Level.
@@ -3900,6 +3917,12 @@ type ClusterID = int64
 // ContainerName defines model for ContainerName.
 type ContainerName = string
 
+// KubernetesClusterID defines model for KubernetesClusterID.
+type KubernetesClusterID = int64
+
+// KubernetesNamespace defines model for KubernetesNamespace.
+type KubernetesNamespace = string
+
 // LocalUsername defines model for LocalUsername.
 type LocalUsername = string
 
@@ -3908,6 +3931,15 @@ type MachineID = int64
 
 // PersonID defines model for PersonID.
 type PersonID = int64
+
+// PodContainer defines model for PodContainer.
+type PodContainer = string
+
+// PodName defines model for PodName.
+type PodName = string
+
+// PodPrevious defines model for PodPrevious.
+type PodPrevious = bool
 
 // PoolName defines model for PoolName.
 type PoolName = string
@@ -3995,6 +4027,15 @@ type ExportAssetsParams struct {
 // ListKubeconfigContextsJSONBody defines body for ListKubeconfigContexts for application/json ContentType.
 type ListKubeconfigContextsJSONBody struct {
 	Kubeconfig string `json:"kubeconfig"`
+}
+
+// CheckPodLogsParams defines parameters for CheckPodLogs.
+type CheckPodLogsParams struct {
+	// Container The container whose logs to read; the pod's default container when absent.
+	Container *PodContainer `form:"container,omitempty" json:"container,omitempty"`
+
+	// Previous Read the container's run before the current one, as after a crash.
+	Previous *PodPrevious `form:"previous,omitempty" json:"previous,omitempty"`
 }
 
 // PreviewBackupDestinationJSONRequestBody defines body for PreviewBackupDestination for application/json ContentType.
@@ -4404,6 +4445,12 @@ type ServerInterface interface {
 	// GetKubernetesCluster A Kubernetes cluster
 	// (GET /kubernetes-clusters/{kubernetesCluster})
 	GetKubernetesCluster(w http.ResponseWriter, r *http.Request, kubernetesCluster int64)
+	// CheckPodLogs Whether one may read a pod's container's logs now
+	// (GET /kubernetes-clusters/{kubernetesCluster}/pods/{namespace}/{pod}/logs/check)
+	CheckPodLogs(w http.ResponseWriter, r *http.Request, kubernetesCluster KubernetesClusterID, namespace KubernetesNamespace, pod PodName, params CheckPodLogsParams)
+	// PreviewRestartWorkload Preview restarting a Kubernetes workload
+	// (POST /kubernetes-clusters/{kubernetesCluster}/workloads/{namespace}/{kind}/{name}/restart)
+	PreviewRestartWorkload(w http.ResponseWriter, r *http.Request, kubernetesCluster KubernetesClusterID, namespace KubernetesNamespace, kind string, name string)
 	// ListLocalUsers The local users Lanvoy created
 	// (GET /local-users)
 	ListLocalUsers(w http.ResponseWriter, r *http.Request)
@@ -4551,6 +4598,9 @@ type ServerInterface interface {
 	// PreviewRemovePersonKey Preview removing a key from a person's profile
 	// (POST /people/{person}/keys/remove)
 	PreviewRemovePersonKey(w http.ResponseWriter, r *http.Request, person PersonID)
+	// PreviewRemoveKubernetesScope Preview removing a person's scope on a Kubernetes cluster
+	// (POST /people/{person}/kubernetes-scopes/{kubernetesCluster}/remove)
+	PreviewRemoveKubernetesScope(w http.ResponseWriter, r *http.Request, person PersonID, kubernetesCluster KubernetesClusterID)
 	// PreviewSetRole Preview changing a person's role
 	// (POST /people/{person}/role)
 	PreviewSetRole(w http.ResponseWriter, r *http.Request, person PersonID)
@@ -6292,6 +6342,132 @@ func (siw *ServerInterfaceWrapper) GetKubernetesCluster(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// CheckPodLogs operation middleware
+func (siw *ServerInterfaceWrapper) CheckPodLogs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "kubernetesCluster" -------------
+	var kubernetesCluster KubernetesClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kubernetesCluster", r.PathValue("kubernetesCluster"), &kubernetesCluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kubernetesCluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "namespace" -------------
+	var namespace KubernetesNamespace
+
+	err = runtime.BindStyledParameterWithOptions("simple", "namespace", r.PathValue("namespace"), &namespace, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "namespace", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "pod" -------------
+	var pod PodName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "pod", r.PathValue("pod"), &pod, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pod", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CheckPodLogsParams
+
+	// ------------- Optional query parameter "container" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "container", r.URL.Query(), &params.Container, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "container"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "container", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "previous" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "previous", r.URL.Query(), &params.Previous, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "previous"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "previous", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckPodLogs(w, r, kubernetesCluster, namespace, pod, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewRestartWorkload operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRestartWorkload(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "kubernetesCluster" -------------
+	var kubernetesCluster KubernetesClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kubernetesCluster", r.PathValue("kubernetesCluster"), &kubernetesCluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kubernetesCluster", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "namespace" -------------
+	var namespace KubernetesNamespace
+
+	err = runtime.BindStyledParameterWithOptions("simple", "namespace", r.PathValue("namespace"), &namespace, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "namespace", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "kind" -------------
+	var kind string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kind", r.PathValue("kind"), &kind, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRestartWorkload(w, r, kubernetesCluster, namespace, kind, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListLocalUsers operation middleware
 func (siw *ServerInterfaceWrapper) ListLocalUsers(w http.ResponseWriter, r *http.Request) {
 
@@ -7527,6 +7703,41 @@ func (siw *ServerInterfaceWrapper) PreviewRemovePersonKey(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewRemoveKubernetesScope operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRemoveKubernetesScope(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "person" -------------
+	var person PersonID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "kubernetesCluster" -------------
+	var kubernetesCluster KubernetesClusterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kubernetesCluster", r.PathValue("kubernetesCluster"), &kubernetesCluster, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kubernetesCluster", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRemoveKubernetesScope(w, r, person, kubernetesCluster)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewSetRole operation middleware
 func (siw *ServerInterfaceWrapper) PreviewSetRole(w http.ResponseWriter, r *http.Request) {
 
@@ -8397,6 +8608,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/kubernetes-clusters/contexts", wrapper.ListKubeconfigContexts)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/kubernetes-clusters/connect", wrapper.PreviewConnectKubernetes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/kubernetes-clusters/{kubernetesCluster}", wrapper.GetKubernetesCluster)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/kubernetes-clusters/{kubernetesCluster}/workloads/{namespace}/{kind}/{name}/restart", wrapper.PreviewRestartWorkload)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/kubernetes-clusters/{kubernetesCluster}/pods/{namespace}/{pod}/logs/check", wrapper.CheckPodLogs)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/kubernetes-scopes/{kubernetesCluster}/remove", wrapper.PreviewRemoveKubernetesScope)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/connect", wrapper.PreviewConnectCluster)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/clusters/form", wrapper.PreviewFormCluster)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/clusters/{cluster}", wrapper.GetCluster)
@@ -12286,6 +12500,126 @@ func (response GetKubernetesCluster404JSONResponse) VisitGetKubernetesClusterRes
 	return err
 }
 
+type CheckPodLogsRequestObject struct {
+	KubernetesCluster KubernetesClusterID `json:"kubernetesCluster"`
+	Namespace         KubernetesNamespace `json:"namespace"`
+	Pod               PodName             `json:"pod"`
+	Params            CheckPodLogsParams
+}
+
+type CheckPodLogsResponseObject interface {
+	VisitCheckPodLogsResponse(w http.ResponseWriter) error
+}
+
+type CheckPodLogs200JSONResponse TerminalCheck
+
+func (response CheckPodLogs200JSONResponse) VisitCheckPodLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckPodLogs401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CheckPodLogs401JSONResponse) VisitCheckPodLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckPodLogs404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CheckPodLogs404JSONResponse) VisitCheckPodLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartWorkloadRequestObject struct {
+	KubernetesCluster KubernetesClusterID `json:"kubernetesCluster"`
+	Namespace         KubernetesNamespace `json:"namespace"`
+	Kind              string              `json:"kind"`
+	Name              string              `json:"name"`
+}
+
+type PreviewRestartWorkloadResponseObject interface {
+	VisitPreviewRestartWorkloadResponse(w http.ResponseWriter) error
+}
+
+type PreviewRestartWorkload201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRestartWorkload201JSONResponse) VisitPreviewRestartWorkloadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartWorkload401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRestartWorkload401JSONResponse) VisitPreviewRestartWorkloadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartWorkload404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRestartWorkload404JSONResponse) VisitPreviewRestartWorkloadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRestartWorkload422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRestartWorkload422JSONResponse) VisitPreviewRestartWorkloadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListLocalUsersRequestObject struct {
 }
 
@@ -15607,6 +15941,85 @@ func (response PreviewRemovePersonKey422JSONResponse) VisitPreviewRemovePersonKe
 	return err
 }
 
+type PreviewRemoveKubernetesScopeRequestObject struct {
+	Person            PersonID            `json:"person"`
+	KubernetesCluster KubernetesClusterID `json:"kubernetesCluster"`
+}
+
+type PreviewRemoveKubernetesScopeResponseObject interface {
+	VisitPreviewRemoveKubernetesScopeResponse(w http.ResponseWriter) error
+}
+
+type PreviewRemoveKubernetesScope201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRemoveKubernetesScope201JSONResponse) VisitPreviewRemoveKubernetesScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveKubernetesScope401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRemoveKubernetesScope401JSONResponse) VisitPreviewRemoveKubernetesScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveKubernetesScope403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewRemoveKubernetesScope403JSONResponse) VisitPreviewRemoveKubernetesScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveKubernetesScope404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRemoveKubernetesScope404JSONResponse) VisitPreviewRemoveKubernetesScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveKubernetesScope422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRemoveKubernetesScope422JSONResponse) VisitPreviewRemoveKubernetesScopeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewSetRoleRequestObject struct {
 	Person PersonID `json:"person"`
 	Body   *PreviewSetRoleJSONRequestBody
@@ -18352,6 +18765,12 @@ type StrictServerInterface interface {
 	// GetKubernetesCluster A Kubernetes cluster
 	// (GET /kubernetes-clusters/{kubernetesCluster})
 	GetKubernetesCluster(ctx context.Context, request GetKubernetesClusterRequestObject) (GetKubernetesClusterResponseObject, error)
+	// CheckPodLogs Whether one may read a pod's container's logs now
+	// (GET /kubernetes-clusters/{kubernetesCluster}/pods/{namespace}/{pod}/logs/check)
+	CheckPodLogs(ctx context.Context, request CheckPodLogsRequestObject) (CheckPodLogsResponseObject, error)
+	// PreviewRestartWorkload Preview restarting a Kubernetes workload
+	// (POST /kubernetes-clusters/{kubernetesCluster}/workloads/{namespace}/{kind}/{name}/restart)
+	PreviewRestartWorkload(ctx context.Context, request PreviewRestartWorkloadRequestObject) (PreviewRestartWorkloadResponseObject, error)
 	// ListLocalUsers The local users Lanvoy created
 	// (GET /local-users)
 	ListLocalUsers(ctx context.Context, request ListLocalUsersRequestObject) (ListLocalUsersResponseObject, error)
@@ -18499,6 +18918,9 @@ type StrictServerInterface interface {
 	// PreviewRemovePersonKey Preview removing a key from a person's profile
 	// (POST /people/{person}/keys/remove)
 	PreviewRemovePersonKey(ctx context.Context, request PreviewRemovePersonKeyRequestObject) (PreviewRemovePersonKeyResponseObject, error)
+	// PreviewRemoveKubernetesScope Preview removing a person's scope on a Kubernetes cluster
+	// (POST /people/{person}/kubernetes-scopes/{kubernetesCluster}/remove)
+	PreviewRemoveKubernetesScope(ctx context.Context, request PreviewRemoveKubernetesScopeRequestObject) (PreviewRemoveKubernetesScopeResponseObject, error)
 	// PreviewSetRole Preview changing a person's role
 	// (POST /people/{person}/role)
 	PreviewSetRole(ctx context.Context, request PreviewSetRoleRequestObject) (PreviewSetRoleResponseObject, error)
@@ -20384,6 +20806,64 @@ func (sh *strictHandler) GetKubernetesCluster(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// CheckPodLogs operation middleware
+func (sh *strictHandler) CheckPodLogs(w http.ResponseWriter, r *http.Request, kubernetesCluster KubernetesClusterID, namespace KubernetesNamespace, pod PodName, params CheckPodLogsParams) {
+	var request CheckPodLogsRequestObject
+
+	request.KubernetesCluster = kubernetesCluster
+	request.Namespace = namespace
+	request.Pod = pod
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckPodLogs(ctx, request.(CheckPodLogsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckPodLogs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckPodLogsResponseObject); ok {
+		if err := validResponse.VisitCheckPodLogsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRestartWorkload operation middleware
+func (sh *strictHandler) PreviewRestartWorkload(w http.ResponseWriter, r *http.Request, kubernetesCluster KubernetesClusterID, namespace KubernetesNamespace, kind string, name string) {
+	var request PreviewRestartWorkloadRequestObject
+
+	request.KubernetesCluster = kubernetesCluster
+	request.Namespace = namespace
+	request.Kind = kind
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRestartWorkload(ctx, request.(PreviewRestartWorkloadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRestartWorkload")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRestartWorkloadResponseObject); ok {
+		if err := validResponse.VisitPreviewRestartWorkloadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListLocalUsers operation middleware
 func (sh *strictHandler) ListLocalUsers(w http.ResponseWriter, r *http.Request) {
 	var request ListLocalUsersRequestObject
@@ -21808,6 +22288,33 @@ func (sh *strictHandler) PreviewRemovePersonKey(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewRemovePersonKeyResponseObject); ok {
 		if err := validResponse.VisitPreviewRemovePersonKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRemoveKubernetesScope operation middleware
+func (sh *strictHandler) PreviewRemoveKubernetesScope(w http.ResponseWriter, r *http.Request, person PersonID, kubernetesCluster KubernetesClusterID) {
+	var request PreviewRemoveKubernetesScopeRequestObject
+
+	request.Person = person
+	request.KubernetesCluster = kubernetesCluster
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRemoveKubernetesScope(ctx, request.(PreviewRemoveKubernetesScopeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRemoveKubernetesScope")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRemoveKubernetesScopeResponseObject); ok {
+		if err := validResponse.VisitPreviewRemoveKubernetesScopeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
