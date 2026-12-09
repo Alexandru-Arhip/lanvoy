@@ -71,6 +71,13 @@ func (s *Server) machineOut(ctx context.Context, m machines.Machine) (Machine, e
 		}
 		out.Asset = optionalID(asset)
 	}
+	node, err := s.Machines.KubernetesNodeOf(ctx, m)
+	if err != nil {
+		return Machine{}, err
+	}
+	if node != nil {
+		out.KubernetesNode = &KubernetesNodeOf{Cluster: node.Cluster, ClusterName: node.ClusterName, Node: node.Node}
+	}
 	return out, nil
 }
 

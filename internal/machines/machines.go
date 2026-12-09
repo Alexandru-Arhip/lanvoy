@@ -131,8 +131,10 @@ type Service struct {
 	assets Assets
 
 	// clusterNotified is called whenever the service records something
-	// about a cluster; nil for none.
-	clusterNotified func(clusterID int64)
+	// about a cluster; nil for none. kubernetesNotified, about a Kubernetes
+	// cluster.
+	clusterNotified    func(clusterID int64)
+	kubernetesNotified func(clusterID int64)
 	// clusterAddress maps a member's address to where its API answers;
 	// tests point it at a pretend cluster. Nil leaves it as it is.
 	clusterAddress func(address string) string
@@ -208,30 +210,31 @@ func New(db *pgxpool.Pool, box *secrets.Box, dialer sshconn.Dialer) *Service {
 // Kinds returns the actions this package provides, for the change engine.
 func (s *Service) Kinds() map[string]changes.Kind {
 	return map[string]changes.Kind{
-		ConnectKind:          s.connectAction,
-		ConnectInterfaceKind: s.connectInterfaceAction,
-		ConnectClusterKind:   s.connectClusterAction,
-		FormClusterKind:      s.formClusterAction,
-		AddMemberKind:        s.addMemberAction,
-		RemoveMemberKind:     s.removeMemberAction,
-		CreateGuestKind:      s.createGuestAction,
-		ChangeGuestKind:      s.changeGuestAction,
-		DeleteGuestKind:      s.deleteGuestAction,
-		CloneGuestKind:       s.cloneGuestAction,
-		SnapshotGuestKind:    s.snapshotGuestAction,
-		RollbackGuestKind:    s.rollbackGuestAction,
-		DeleteSnapshotKind:   s.deleteSnapshotAction,
-		MigrateGuestKind:     s.migrateGuestAction,
-		MaintainMemberKind:   s.maintainMemberAction,
-		ReturnMemberKind:     s.returnMemberAction,
-		UpdateClusterKind:    s.updateClusterAction,
-		CreatePoolKind:       s.createPoolAction,
-		AddPoolKind:          s.addPoolAction,
-		ReplaceDiskKind:      s.replaceDiskAction,
-		DestroyPoolKind:      s.destroyPoolAction,
-		EmergencyKeysKind:    s.emergencyKeysAction,
-		AdoptKind:            s.adoptAction,
-		TimeZoneKind:         s.timeZoneAction,
+		ConnectKind:           s.connectAction,
+		ConnectInterfaceKind:  s.connectInterfaceAction,
+		ConnectClusterKind:    s.connectClusterAction,
+		ConnectKubernetesKind: s.connectKubernetesAction,
+		FormClusterKind:       s.formClusterAction,
+		AddMemberKind:         s.addMemberAction,
+		RemoveMemberKind:      s.removeMemberAction,
+		CreateGuestKind:       s.createGuestAction,
+		ChangeGuestKind:       s.changeGuestAction,
+		DeleteGuestKind:       s.deleteGuestAction,
+		CloneGuestKind:        s.cloneGuestAction,
+		SnapshotGuestKind:     s.snapshotGuestAction,
+		RollbackGuestKind:     s.rollbackGuestAction,
+		DeleteSnapshotKind:    s.deleteSnapshotAction,
+		MigrateGuestKind:      s.migrateGuestAction,
+		MaintainMemberKind:    s.maintainMemberAction,
+		ReturnMemberKind:      s.returnMemberAction,
+		UpdateClusterKind:     s.updateClusterAction,
+		CreatePoolKind:        s.createPoolAction,
+		AddPoolKind:           s.addPoolAction,
+		ReplaceDiskKind:       s.replaceDiskAction,
+		DestroyPoolKind:       s.destroyPoolAction,
+		EmergencyKeysKind:     s.emergencyKeysAction,
+		AdoptKind:             s.adoptAction,
+		TimeZoneKind:          s.timeZoneAction,
 
 		CreateLocalUserKind: s.createLocalUserAction,
 		LocalUserKeysKind:   s.localUserKeysAction,

@@ -2220,6 +2220,239 @@ describe("a machine's containers", () => {
   });
 });
 
+describe("Kubernetes clusters", () => {
+  const summary = {
+    id: 4,
+    name: "lab",
+    server: "https://192.168.150.11:6443",
+    version: "v1.34.2+k3s1",
+    nodes: 2,
+    readyNodes: 1,
+    workloads: 3,
+    reachable: true,
+    readAt: "2026-11-26T10:05:00Z",
+  };
+  const node = (over: Record<string, unknown>) => ({
+    name: "k3s-server",
+    ready: "True",
+    unschedulable: false,
+    roles: ["control-plane"],
+    address: "192.168.150.11",
+    kubelet: "v1.34.2+k3s1",
+    osImage: "Debian GNU/Linux 13 (trixie)",
+    milliCpus: 2000,
+    memory: 2 * 2 ** 30,
+    pods: 110,
+    ...over,
+  });
+  const cluster = {
+    id: 4,
+    name: "lab",
+    server: "https://192.168.150.11:6443",
+    authorityFingerprint: "AB:CD",
+    connectedAt: "2026-11-26T10:00:00Z",
+    readAt: "2026-11-26T10:05:00Z",
+    reachable: true,
+    readError: "",
+    version: "v1.34.2+k3s1",
+    namespaces: ["default", "kube-system", "shop"],
+    nodes: [
+      node({
+        machine: 3,
+        machineName: "lab-1",
+        physical: 3,
+        physicalName: "lab-1",
+      }),
+      node({
+        name: "worker-a",
+        roles: [],
+        machine: 9,
+        machineName: "kube-worker-vm",
+        physical: 7,
+        physicalName: "lab-pve",
+      }),
+      node({ name: "k3s-agent", ready: "False", roles: [] }),
+    ],
+    workloads: [
+      {
+        kind: "Deployment",
+        namespace: "shop",
+        name: "web",
+        desired: 2,
+        ready: 1,
+        failed: 0,
+        pods: [
+          {
+            name: "web-a",
+            node: "k3s-server",
+            phase: "Running",
+            ready: true,
+            restarts: 0,
+          },
+          {
+            name: "web-b",
+            node: "",
+            phase: "Pending",
+            ready: false,
+            restarts: 3,
+          },
+        ],
+      },
+    ],
+  };
+
+  test("the Clusters page lists them, and connects one from a kubeconfig", async () => {
+    const requests = renderApp("/clusters", [
+      session,
+      { method: "GET", path: "/clusters", status: 200, body: [] },
+      {
+        method: "GET",
+        path: "/kubernetes-clusters",
+        status: 200,
+        body: [summary],
+      },
+      {
+        method: "POST",
+        path: "/kubernetes-clusters/contexts",
+        status: 200,
+        body: [
+          { name: "lab", cluster: "lab", current: true },
+          { name: "prod", cluster: "prod", current: false },
+        ],
+      },
+      {
+        method: "POST",
+        path: "/kubernetes-clusters/connect",
+        status: 201,
+        body: { ...report, change: 24 },
+      },
+      { method: "GET", path: "/changes/24", status: 200, body: report },
+    ]);
+    const rows = within(await screen.findByTestId("kubernetes-clusters"))
+      .getAllByRole("row")
+      .slice(1);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      `lab1 of 2 ready3v1.34.2+k3s1${when("2026-11-26T10:05:00Z")}`,
+    ]);
+    fireEvent.change(screen.getByLabelText("Kubeconfig"), {
+      target: { value: "apiVersion: v1" },
+    });
+    fireEvent.change(await screen.findByRole("combobox", { name: "Context" }), {
+      target: { value: "prod" },
+    });
+    fireEvent.change(screen.getByLabelText(/Name, if not/), {
+      target: { value: "production" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview connecting" }));
+    await waitFor(() => {
+      const sent = requests.find(
+        (r) =>
+          r.method === "POST" &&
+          r.path === "/api/v1/kubernetes-clusters/connect",
+      );
+      expect(sent?.body).toEqual({
+        kubeconfig: "apiVersion: v1",
+        context: "prod",
+        name: "production",
+      });
+    });
+  });
+
+  test("a cluster's page traces its nodes to their machines, and shows its workloads with their pods", async () => {
+    renderApp("/kubernetes/4", [
+      session,
+      {
+        method: "GET",
+        path: "/kubernetes-clusters/4",
+        status: 200,
+        body: cluster,
+      },
+    ]);
+    const nodes = within(await screen.findByTestId("kubernetes-nodes"))
+      .getAllByRole("row")
+      .slice(1);
+    expect(nodes.map((r) => r.textContent)).toEqual([
+      "k3s-serverreadycontrol-plane2 CPUs, 2.0 GiB, 110 podslab-1",
+      "worker-aready2 CPUs, 2.0 GiB, 110 podskube-worker-vm, on lab-pve",
+      "k3s-agentnot ready2 CPUs, 2.0 GiB, 110 podsnot traced",
+    ]);
+    expect(
+      within(screen.getByTestId("node-worker-a")).getByRole("link", {
+        name: "lab-pve",
+      }),
+    ).toBeTruthy();
+    expect(screen.getByTestId("workload-web").textContent).toBe(
+      "web (Deployment)1 of 2web-a on k3s-server, running, ready; web-b on no node yet, pending, 3 restarts",
+    );
+  });
+
+  test("a machine that is a node links to its cluster", async () => {
+    renderApp("/machines/3", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/3",
+        status: 200,
+        body: {
+          id: 3,
+          systemUuid: "8d81009b-2d94-4d01-bfd9-f92ebd3808c6",
+          serialNumber: "",
+          osReached: true,
+          address: "192.168.150.11",
+          state: "adopted",
+          connectedAt: "2026-11-26T10:00:00Z",
+          hostName: "lab-1",
+          distribution: "debian",
+          version: "13",
+          kernel: "6.12",
+          timeZone: "Etc/UTC",
+          products: [],
+          approvalForEveryChange: false,
+          localUsers: [],
+          reachable: true,
+          missedReads: 0,
+          readError: "",
+          kubernetesNode: {
+            cluster: 4,
+            clusterName: "lab",
+            node: "k3s-server",
+          },
+        },
+      },
+    ]);
+    const line = await screen.findByTestId("kubernetes-node");
+    expect(line.textContent).toBe(
+      "A node of the Kubernetes cluster lab, as k3s-server.",
+    );
+    expect(
+      within(line).getByRole("link", { name: "lab" }).getAttribute("href"),
+    ).toBe("/kubernetes/4");
+  });
+
+  test("an unreachable cluster says so, with what it read last", async () => {
+    renderApp("/kubernetes/4", [
+      session,
+      {
+        method: "GET",
+        path: "/kubernetes-clusters/4",
+        status: 200,
+        body: {
+          ...cluster,
+          reachable: false,
+          readError: "dial tcp: connection refused",
+        },
+      },
+    ]);
+    expect(
+      (await screen.findByTestId("kubernetes-summary")).textContent,
+    ).toContain(
+      "Unreachable since " +
+        when("2026-11-26T10:05:00Z") +
+        ": dial tcp: connection refused. What shows is what was last read.",
+    );
+  });
+});
+
 describe("the console", () => {
   test("a machine where every change needs approval asks for a console grant first", async () => {
     const requests = renderApp("/machines/5/console", [
