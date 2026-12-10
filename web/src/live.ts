@@ -29,7 +29,7 @@ const stale: Record<Schemas["Event"]["kind"], string[]> = {
   ],
   backup: ["/backups", "/history"],
   update: ["/updates", "/history"],
-  flag: ["/flags"],
+  flag: ["/flags", "/history"],
   plan: ["/plan", "/sticks", "/history"],
   catalog: ["/catalog"],
   inventory: [
@@ -56,6 +56,7 @@ const stale: Record<Schemas["Event"]["kind"], string[]> = {
     "/emergency-keys",
     "/certificate",
     "/backups",
+    "/mail",
     "/updates",
     "/people",
     "/profile/keys",

@@ -57,6 +57,24 @@ func (e AccountState) Valid() bool {
 	}
 }
 
+// Defines values for AcknowledgmentLevel.
+const (
+	AcknowledgmentLevelActNow    AcknowledgmentLevel = "act now"
+	AcknowledgmentLevelAttention AcknowledgmentLevel = "attention"
+)
+
+// Valid indicates whether the value is a known member of the AcknowledgmentLevel enum.
+func (e AcknowledgmentLevel) Valid() bool {
+	switch e {
+	case AcknowledgmentLevelActNow:
+		return true
+	case AcknowledgmentLevelAttention:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AddMemberRequestRepository.
 const (
 	AddMemberRequestRepositoryEnterprise     AddMemberRequestRepository = "enterprise"
@@ -399,11 +417,13 @@ const (
 	EntryKindAccountCaughtUp          EntryKind = "account caught up"
 	EntryKindAccountCreated           EntryKind = "account created"
 	EntryKindAccountSetUp             EntryKind = "account set up"
+	EntryKindAcknowledgmentWithdrawn  EntryKind = "acknowledgment withdrawn"
 	EntryKindApproval                 EntryKind = "approval"
 	EntryKindBackup                   EntryKind = "backup"
 	EntryKindChange                   EntryKind = "change"
 	EntryKindConsoleSession           EntryKind = "console session"
 	EntryKindEncryptionKeyShown       EntryKind = "encryption key shown"
+	EntryKindFlagAcknowledged         EntryKind = "flag acknowledged"
 	EntryKindIdentityChange           EntryKind = "identity change"
 	EntryKindInventoryEdit            EntryKind = "inventory edit"
 	EntryKindLogReading               EntryKind = "log reading"
@@ -436,6 +456,8 @@ func (e EntryKind) Valid() bool {
 		return true
 	case EntryKindAccountSetUp:
 		return true
+	case EntryKindAcknowledgmentWithdrawn:
+		return true
 	case EntryKindApproval:
 		return true
 	case EntryKindBackup:
@@ -445,6 +467,8 @@ func (e EntryKind) Valid() bool {
 	case EntryKindConsoleSession:
 		return true
 	case EntryKindEncryptionKeyShown:
+		return true
+	case EntryKindFlagAcknowledged:
 		return true
 	case EntryKindIdentityChange:
 		return true
@@ -533,16 +557,52 @@ func (e EventKind) Valid() bool {
 
 // Defines values for FlagLevel.
 const (
-	ActNow    FlagLevel = "act now"
-	Attention FlagLevel = "attention"
+	FlagLevelActNow    FlagLevel = "act now"
+	FlagLevelAttention FlagLevel = "attention"
 )
 
 // Valid indicates whether the value is a known member of the FlagLevel enum.
 func (e FlagLevel) Valid() bool {
 	switch e {
-	case ActNow:
+	case FlagLevelActNow:
 		return true
-	case Attention:
+	case FlagLevelAttention:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FlagThingKind.
+const (
+	FlagThingKindAsset             FlagThingKind = "asset"
+	FlagThingKindBackups           FlagThingKind = "backups"
+	FlagThingKindCluster           FlagThingKind = "cluster"
+	FlagThingKindEmail             FlagThingKind = "email"
+	FlagThingKindKubernetesCluster FlagThingKind = "kubernetes cluster"
+	FlagThingKindMachine           FlagThingKind = "machine"
+	FlagThingKindSubnet            FlagThingKind = "subnet"
+	FlagThingKindUpdates           FlagThingKind = "updates"
+)
+
+// Valid indicates whether the value is a known member of the FlagThingKind enum.
+func (e FlagThingKind) Valid() bool {
+	switch e {
+	case FlagThingKindAsset:
+		return true
+	case FlagThingKindBackups:
+		return true
+	case FlagThingKindCluster:
+		return true
+	case FlagThingKindEmail:
+		return true
+	case FlagThingKindKubernetesCluster:
+		return true
+	case FlagThingKindMachine:
+		return true
+	case FlagThingKindSubnet:
+		return true
+	case FlagThingKindUpdates:
 		return true
 	default:
 		return false
@@ -720,6 +780,27 @@ func (e MachineDockerState) Valid() bool {
 	case MachineDockerStateRunning:
 		return true
 	case MachineDockerStateStopped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MailSecurity.
+const (
+	MailSecurityNone     MailSecurity = "none"
+	MailSecurityStarttls MailSecurity = "starttls"
+	MailSecurityTls      MailSecurity = "tls"
+)
+
+// Valid indicates whether the value is a known member of the MailSecurity enum.
+func (e MailSecurity) Valid() bool {
+	switch e {
+	case MailSecurityNone:
+		return true
+	case MailSecurityStarttls:
+		return true
+	case MailSecurityTls:
 		return true
 	default:
 		return false
@@ -965,19 +1046,19 @@ func (e SessionRole) Valid() bool {
 
 // Defines values for SettingsTimeDaemon.
 const (
-	Chrony    SettingsTimeDaemon = "chrony"
-	None      SettingsTimeDaemon = "none"
-	Timesyncd SettingsTimeDaemon = "timesyncd"
+	SettingsTimeDaemonChrony    SettingsTimeDaemon = "chrony"
+	SettingsTimeDaemonNone      SettingsTimeDaemon = "none"
+	SettingsTimeDaemonTimesyncd SettingsTimeDaemon = "timesyncd"
 )
 
 // Valid indicates whether the value is a known member of the SettingsTimeDaemon enum.
 func (e SettingsTimeDaemon) Valid() bool {
 	switch e {
-	case Chrony:
+	case SettingsTimeDaemonChrony:
 		return true
-	case None:
+	case SettingsTimeDaemonNone:
 		return true
-	case Timesyncd:
+	case SettingsTimeDaemonTimesyncd:
 		return true
 	default:
 		return false
@@ -1252,6 +1333,20 @@ type AccountRole string
 
 // AccountState Pending until its person sets it up from a setup code.
 type AccountState string
+
+// Acknowledgment An engineer's word that a flag can wait.
+type Acknowledgment struct {
+	At time.Time `json:"at"`
+
+	// Level The flag's level when it was acknowledged.
+	Level  AcknowledgmentLevel `json:"level"`
+	Name   string              `json:"name"`
+	Note   string              `json:"note"`
+	Person int64               `json:"person"`
+}
+
+// AcknowledgmentLevel The flag's level when it was acknowledged.
+type AcknowledgmentLevel string
 
 // AddMemberRequest defines model for AddMemberRequest.
 type AddMemberRequest struct {
@@ -2245,14 +2340,33 @@ type Firmware struct {
 
 // Flag defines model for Flag.
 type Flag struct {
+	// Acknowledgment An engineer's word that a flag can wait.
+	Acknowledgment *Acknowledgment `json:"acknowledgment,omitempty"`
+
+	// Kind The kind of flag, such as security updates.
+	Kind     string    `json:"kind"`
 	Level    FlagLevel `json:"level"`
 	Message  string    `json:"message"`
 	RaisedAt time.Time `json:"raisedAt"`
 	Subject  string    `json:"subject"`
+
+	// Thing What a flag is on.
+	Thing *FlagThing `json:"thing,omitempty"`
 }
 
 // FlagLevel defines model for Flag.Level.
 type FlagLevel string
+
+// FlagThing What a flag is on.
+type FlagThing struct {
+	// Id The thing's in the model; absent for Lanvoy's own parts.
+	Id   *int64        `json:"id,omitempty"`
+	Kind FlagThingKind `json:"kind"`
+	Name string        `json:"name"`
+}
+
+// FlagThingKind defines model for FlagThing.Kind.
+type FlagThingKind string
 
 // FormClusterRequest defines model for FormClusterRequest.
 type FormClusterRequest struct {
@@ -2903,6 +3017,32 @@ type MachinesRequest struct {
 	Machines []int64 `json:"machines"`
 }
 
+// MailSecurity STARTTLS, TLS from the start, or none, which sends emails readable across the network.
+type MailSecurity string
+
+// MailSettings defines model for MailSettings.
+type MailSettings struct {
+	HasAuthority bool   `json:"hasAuthority"`
+	Host         string `json:"host"`
+
+	// Link Lanvoy's address, which each email links to.
+	Link       string   `json:"link"`
+	Port       int      `json:"port"`
+	Recipients []string `json:"recipients"`
+
+	// Security STARTTLS, TLS from the start, or none, which sends emails readable across the network.
+	Security MailSecurity `json:"security"`
+	Sender   string       `json:"sender"`
+
+	// Username The account Lanvoy signs in as; absent when it signs in to none.
+	Username *string `json:"username,omitempty"`
+}
+
+// MailSetup defines model for MailSetup.
+type MailSetup struct {
+	Settings *MailSettings `json:"settings,omitempty"`
+}
+
 // MaintenanceGuest A guest the maintenance dealt with: moved to another member, or left
 // on the member, shut down by the maintenance or stopped already.
 type MaintenanceGuest struct {
@@ -3129,6 +3269,13 @@ type NewAccount struct {
 // NewAccountRole defines model for NewAccount.Role.
 type NewAccountRole string
 
+// NewAcknowledgment defines model for NewAcknowledgment.
+type NewAcknowledgment struct {
+	// Note Why the flag can wait, such as "the disk is ordered, arrives Friday".
+	Note    string `json:"note"`
+	Subject string `json:"subject"`
+}
+
 // NewAssignment defines model for NewAssignment.
 type NewAssignment struct {
 	Address string `json:"address"`
@@ -3187,6 +3334,29 @@ type NewLocalUser struct {
 	Keys     []string `json:"keys"`
 	Machines []int64  `json:"machines"`
 	Name     string   `json:"name"`
+}
+
+// NewMailSettings defines model for NewMailSettings.
+type NewMailSettings struct {
+	// Authority The company's own authority certificate, in PEM, for a server whose certificate it signed.
+	Authority *string `json:"authority,omitempty"`
+
+	// Host The mail server's name or address, such as mail.example.com.
+	Host string `json:"host"`
+
+	// Password The account's password; Lanvoy never sends it back.
+	Password *string `json:"password,omitempty"`
+	Port     int     `json:"port"`
+
+	// Recipients The addresses emails go to, such as the on-call team's shared mailbox.
+	Recipients []string `json:"recipients"`
+
+	// Security STARTTLS, TLS from the start, or none, which sends emails readable across the network.
+	Security MailSecurity `json:"security"`
+
+	// Sender The address emails come from, such as lanvoy@example.com.
+	Sender   string  `json:"sender"`
+	Username *string `json:"username,omitempty"`
 }
 
 // NewReservedRange defines model for NewReservedRange.
@@ -3996,6 +4166,12 @@ type GetClusterRoomParams struct {
 // GetClusterRoomParamsKind defines parameters for GetClusterRoom.
 type GetClusterRoomParamsKind string
 
+// WithdrawAcknowledgmentParams defines parameters for WithdrawAcknowledgment.
+type WithdrawAcknowledgmentParams struct {
+	// Subject The flag's subject.
+	Subject string `form:"subject" json:"subject"`
+}
+
 // ListHistoryParams defines parameters for ListHistory.
 type ListHistoryParams struct {
 	Machine *int64 `form:"machine,omitempty" json:"machine,omitempty"`
@@ -4098,6 +4274,9 @@ type GiveCredentialsJSONRequestBody = Credentials
 // PreviewEmergencyKeysJSONRequestBody defines body for PreviewEmergencyKeys for application/json ContentType.
 type PreviewEmergencyKeysJSONRequestBody = EmergencyKeys
 
+// AcknowledgeFlagJSONRequestBody defines body for AcknowledgeFlag for application/json ContentType.
+type AcknowledgeFlagJSONRequestBody = NewAcknowledgment
+
 // PreviewForceOffJSONRequestBody defines body for PreviewForceOff for application/json ContentType.
 type PreviewForceOffJSONRequestBody = MachinesRequest
 
@@ -4181,6 +4360,9 @@ type PreviewTimeZoneJSONRequestBody = TimeZoneRequest
 
 // PreviewWipeJSONRequestBody defines body for PreviewWipe for application/json ContentType.
 type PreviewWipeJSONRequestBody = WipeRequest
+
+// PreviewMailJSONRequestBody defines body for PreviewMail for application/json ContentType.
+type PreviewMailJSONRequestBody = NewMailSettings
 
 // PreviewInstallPackagesJSONRequestBody defines body for PreviewInstallPackages for application/json ContentType.
 type PreviewInstallPackagesJSONRequestBody = PackagesRequest
@@ -4391,6 +4573,12 @@ type ServerInterface interface {
 	// ListFlags What someone should act on
 	// (GET /flags)
 	ListFlags(w http.ResponseWriter, r *http.Request)
+	// WithdrawAcknowledgment Withdraw a flag's acknowledgment
+	// (DELETE /flags/acknowledgments)
+	WithdrawAcknowledgment(w http.ResponseWriter, r *http.Request, params WithdrawAcknowledgmentParams)
+	// AcknowledgeFlag Acknowledge a flag
+	// (POST /flags/acknowledgments)
+	AcknowledgeFlag(w http.ResponseWriter, r *http.Request)
 	// PreviewForceOff Preview cutting machines' power through their management interfaces, one at a time
 	// (POST /force-off)
 	PreviewForceOff(w http.ResponseWriter, r *http.Request)
@@ -4574,6 +4762,15 @@ type ServerInterface interface {
 	// PreviewWipe Preview wiping every disk of a machine through Lanvoy's boot image
 	// (POST /machines/{machine}/wipe)
 	PreviewWipe(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// GetMail How Lanvoy sends email
+	// (GET /mail)
+	GetMail(w http.ResponseWriter, r *http.Request)
+	// PreviewMail Preview setting how Lanvoy sends email
+	// (POST /mail)
+	PreviewMail(w http.ResponseWriter, r *http.Request)
+	// TestMail Send a test email
+	// (POST /mail/test)
+	TestMail(w http.ResponseWriter, r *http.Request)
 	// PreviewInstallPackages Preview installing packages on machines
 	// (POST /packages/install)
 	PreviewInstallPackages(w http.ResponseWriter, r *http.Request)
@@ -5835,6 +6032,53 @@ func (siw *ServerInterfaceWrapper) ListFlags(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListFlags(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithdrawAcknowledgment operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawAcknowledgment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params WithdrawAcknowledgmentParams
+
+	// ------------- Required query parameter "subject" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "subject", r.URL.Query(), &params.Subject, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "subject"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subject", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawAcknowledgment(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcknowledgeFlag operation middleware
+func (siw *ServerInterfaceWrapper) AcknowledgeFlag(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcknowledgeFlag(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7534,6 +7778,48 @@ func (siw *ServerInterfaceWrapper) PreviewWipe(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetMail operation middleware
+func (siw *ServerInterfaceWrapper) GetMail(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMail(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewMail operation middleware
+func (siw *ServerInterfaceWrapper) PreviewMail(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewMail(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestMail operation middleware
+func (siw *ServerInterfaceWrapper) TestMail(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestMail(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewInstallPackages operation middleware
 func (siw *ServerInterfaceWrapper) PreviewInstallPackages(w http.ResponseWriter, r *http.Request) {
 
@@ -8714,6 +9000,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inventory/assets.csv", wrapper.ExportAssets)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inventory/imports", wrapper.ImportAssets)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/flags/acknowledgments", wrapper.WithdrawAcknowledgment)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/flags/acknowledgments", wrapper.AcknowledgeFlag)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/mail", wrapper.GetMail)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/mail", wrapper.PreviewMail)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/mail/test", wrapper.TestMail)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/backups", wrapper.GetBackups)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups", wrapper.BackUp)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups/destination", wrapper.PreviewBackupDestination)
@@ -11455,6 +11746,164 @@ func (response ListFlags401JSONResponse) VisitListFlagsResponse(w http.ResponseW
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawAcknowledgmentRequestObject struct {
+	Params WithdrawAcknowledgmentParams
+}
+
+type WithdrawAcknowledgmentResponseObject interface {
+	VisitWithdrawAcknowledgmentResponse(w http.ResponseWriter) error
+}
+
+type WithdrawAcknowledgment204Response struct {
+}
+
+func (response WithdrawAcknowledgment204Response) VisitWithdrawAcknowledgmentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type WithdrawAcknowledgment401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response WithdrawAcknowledgment401JSONResponse) VisitWithdrawAcknowledgmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawAcknowledgment403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response WithdrawAcknowledgment403JSONResponse) VisitWithdrawAcknowledgmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawAcknowledgment404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response WithdrawAcknowledgment404JSONResponse) VisitWithdrawAcknowledgmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawAcknowledgment409JSONResponse struct{ ConflictJSONResponse }
+
+func (response WithdrawAcknowledgment409JSONResponse) VisitWithdrawAcknowledgmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeFlagRequestObject struct {
+	Body *AcknowledgeFlagJSONRequestBody
+}
+
+type AcknowledgeFlagResponseObject interface {
+	VisitAcknowledgeFlagResponse(w http.ResponseWriter) error
+}
+
+type AcknowledgeFlag204Response struct {
+}
+
+func (response AcknowledgeFlag204Response) VisitAcknowledgeFlagResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AcknowledgeFlag400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AcknowledgeFlag400JSONResponse) VisitAcknowledgeFlagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeFlag401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AcknowledgeFlag401JSONResponse) VisitAcknowledgeFlagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeFlag404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response AcknowledgeFlag404JSONResponse) VisitAcknowledgeFlagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeFlag409JSONResponse struct{ ConflictJSONResponse }
+
+func (response AcknowledgeFlag409JSONResponse) VisitAcknowledgeFlagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeFlag422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response AcknowledgeFlag422JSONResponse) VisitAcknowledgeFlagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -15330,6 +15779,190 @@ func (response PreviewWipe422JSONResponse) VisitPreviewWipeResponse(w http.Respo
 	return err
 }
 
+type GetMailRequestObject struct {
+}
+
+type GetMailResponseObject interface {
+	VisitGetMailResponse(w http.ResponseWriter) error
+}
+
+type GetMail200JSONResponse MailSetup
+
+func (response GetMail200JSONResponse) VisitGetMailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMail401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetMail401JSONResponse) VisitGetMailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewMailRequestObject struct {
+	Body *PreviewMailJSONRequestBody
+}
+
+type PreviewMailResponseObject interface {
+	VisitPreviewMailResponse(w http.ResponseWriter) error
+}
+
+type PreviewMail201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewMail201JSONResponse) VisitPreviewMailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewMail400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewMail400JSONResponse) VisitPreviewMailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewMail401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewMail401JSONResponse) VisitPreviewMailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewMail403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewMail403JSONResponse) VisitPreviewMailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewMail422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewMail422JSONResponse) VisitPreviewMailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestMailRequestObject struct {
+}
+
+type TestMailResponseObject interface {
+	VisitTestMailResponse(w http.ResponseWriter) error
+}
+
+type TestMail204Response struct {
+}
+
+func (response TestMail204Response) VisitTestMailResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type TestMail401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response TestMail401JSONResponse) VisitTestMailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestMail403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response TestMail403JSONResponse) VisitTestMailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestMail409JSONResponse struct{ ConflictJSONResponse }
+
+func (response TestMail409JSONResponse) VisitTestMailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestMail422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response TestMail422JSONResponse) VisitTestMailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewInstallPackagesRequestObject struct {
 	Body *PreviewInstallPackagesJSONRequestBody
 }
@@ -18711,6 +19344,12 @@ type StrictServerInterface interface {
 	// ListFlags What someone should act on
 	// (GET /flags)
 	ListFlags(ctx context.Context, request ListFlagsRequestObject) (ListFlagsResponseObject, error)
+	// WithdrawAcknowledgment Withdraw a flag's acknowledgment
+	// (DELETE /flags/acknowledgments)
+	WithdrawAcknowledgment(ctx context.Context, request WithdrawAcknowledgmentRequestObject) (WithdrawAcknowledgmentResponseObject, error)
+	// AcknowledgeFlag Acknowledge a flag
+	// (POST /flags/acknowledgments)
+	AcknowledgeFlag(ctx context.Context, request AcknowledgeFlagRequestObject) (AcknowledgeFlagResponseObject, error)
 	// PreviewForceOff Preview cutting machines' power through their management interfaces, one at a time
 	// (POST /force-off)
 	PreviewForceOff(ctx context.Context, request PreviewForceOffRequestObject) (PreviewForceOffResponseObject, error)
@@ -18894,6 +19533,15 @@ type StrictServerInterface interface {
 	// PreviewWipe Preview wiping every disk of a machine through Lanvoy's boot image
 	// (POST /machines/{machine}/wipe)
 	PreviewWipe(ctx context.Context, request PreviewWipeRequestObject) (PreviewWipeResponseObject, error)
+	// GetMail How Lanvoy sends email
+	// (GET /mail)
+	GetMail(ctx context.Context, request GetMailRequestObject) (GetMailResponseObject, error)
+	// PreviewMail Preview setting how Lanvoy sends email
+	// (POST /mail)
+	PreviewMail(ctx context.Context, request PreviewMailRequestObject) (PreviewMailResponseObject, error)
+	// TestMail Send a test email
+	// (POST /mail/test)
+	TestMail(ctx context.Context, request TestMailRequestObject) (TestMailResponseObject, error)
 	// PreviewInstallPackages Preview installing packages on machines
 	// (POST /packages/install)
 	PreviewInstallPackages(ctx context.Context, request PreviewInstallPackagesRequestObject) (PreviewInstallPackagesResponseObject, error)
@@ -20293,6 +20941,63 @@ func (sh *strictHandler) ListFlags(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListFlagsResponseObject); ok {
 		if err := validResponse.VisitListFlagsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WithdrawAcknowledgment operation middleware
+func (sh *strictHandler) WithdrawAcknowledgment(w http.ResponseWriter, r *http.Request, params WithdrawAcknowledgmentParams) {
+	var request WithdrawAcknowledgmentRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.WithdrawAcknowledgment(ctx, request.(WithdrawAcknowledgmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WithdrawAcknowledgment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WithdrawAcknowledgmentResponseObject); ok {
+		if err := validResponse.VisitWithdrawAcknowledgmentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcknowledgeFlag operation middleware
+func (sh *strictHandler) AcknowledgeFlag(w http.ResponseWriter, r *http.Request) {
+	var request AcknowledgeFlagRequestObject
+
+	var body AcknowledgeFlagJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AcknowledgeFlag(ctx, request.(AcknowledgeFlagRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcknowledgeFlag")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcknowledgeFlagResponseObject); ok {
+		if err := validResponse.VisitAcknowledgeFlagResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -22059,6 +22764,85 @@ func (sh *strictHandler) PreviewWipe(w http.ResponseWriter, r *http.Request, mac
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewWipeResponseObject); ok {
 		if err := validResponse.VisitPreviewWipeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMail operation middleware
+func (sh *strictHandler) GetMail(w http.ResponseWriter, r *http.Request) {
+	var request GetMailRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMail(ctx, request.(GetMailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMailResponseObject); ok {
+		if err := validResponse.VisitGetMailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewMail operation middleware
+func (sh *strictHandler) PreviewMail(w http.ResponseWriter, r *http.Request) {
+	var request PreviewMailRequestObject
+
+	var body PreviewMailJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewMail(ctx, request.(PreviewMailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewMail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewMailResponseObject); ok {
+		if err := validResponse.VisitPreviewMailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestMail operation middleware
+func (sh *strictHandler) TestMail(w http.ResponseWriter, r *http.Request) {
+	var request TestMailRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TestMail(ctx, request.(TestMailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestMail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestMailResponseObject); ok {
+		if err := validResponse.VisitTestMailResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

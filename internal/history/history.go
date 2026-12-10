@@ -1,7 +1,7 @@
 // Package history lists what design/concepts/record.md calls the history:
 // every change, approval and run, every outside change, machines lost and
-// regained, accounts created and sign-in locks, in one shape, filtered by
-// machine, person and time.
+// regained, accounts created, sign-in locks and flags acknowledged, in one
+// shape, filtered by machine, person and time.
 package history
 
 import (
@@ -14,31 +14,33 @@ import (
 
 // The kinds of entries.
 const (
-	Change          = "change"
-	AccessChange    = "access change"
-	Approval        = "approval"
-	SelfApproval    = "self-approval"
-	Run             = "run"
-	OutsideChange   = "outside change"
-	MachineLost     = "machine lost"
-	MachineRegained = "machine regained"
-	AccountCreated  = "account created"
-	SignInLock      = "sign-in lock"
-	Recovery        = "recovery"
-	Backup          = "backup"
-	Update          = "update"
-	SetupCode       = "setup code"
-	AccountSetUp    = "account set up"
-	AccountCaughtUp = "account caught up"
-	TerminalSession = "terminal session"
-	ConsoleSession  = "console session"
-	LogReading      = "log reading"
-	PlanEdit        = "plan edit"
-	USBStick        = "USB stick"
-	InventoryEdit   = "inventory edit"
-	IdentityChange  = "identity change"
-	MachineGone     = "machine gone"
-	KeyShown        = "encryption key shown"
+	Change                  = "change"
+	AccessChange            = "access change"
+	Approval                = "approval"
+	SelfApproval            = "self-approval"
+	Run                     = "run"
+	OutsideChange           = "outside change"
+	MachineLost             = "machine lost"
+	MachineRegained         = "machine regained"
+	AccountCreated          = "account created"
+	SignInLock              = "sign-in lock"
+	Recovery                = "recovery"
+	Backup                  = "backup"
+	Update                  = "update"
+	SetupCode               = "setup code"
+	AccountSetUp            = "account set up"
+	AccountCaughtUp         = "account caught up"
+	TerminalSession         = "terminal session"
+	ConsoleSession          = "console session"
+	LogReading              = "log reading"
+	PlanEdit                = "plan edit"
+	USBStick                = "USB stick"
+	InventoryEdit           = "inventory edit"
+	IdentityChange          = "identity change"
+	MachineGone             = "machine gone"
+	KeyShown                = "encryption key shown"
+	FlagAcknowledged        = "flag acknowledged"
+	AcknowledgmentWithdrawn = "acknowledgment withdrawn"
 )
 
 // Entry is one event in the history.

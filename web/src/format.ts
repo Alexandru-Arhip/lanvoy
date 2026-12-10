@@ -53,3 +53,23 @@ export function addressesText(g: Schemas["Guest"]): string {
   }
   return g.addressesNote ? `not known: ${g.addressesNote}` : "none";
 }
+
+/** How long ago a time was, as people say it: "just now", "5 minutes ago", "3 days ago". */
+export function ago(iso: string, now: Date = new Date()): string {
+  const minutes = Math.floor(
+    (now.getTime() - new Date(iso).getTime()) / 60_000,
+  );
+  const say = (n: number, unit: string) =>
+    `${String(n)} ${unit}${n === 1 ? "" : "s"} ago`;
+  if (minutes < 1) {
+    return "just now";
+  }
+  if (minutes < 60) {
+    return say(minutes, "minute");
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) {
+    return say(hours, "hour");
+  }
+  return say(Math.floor(hours / 24), "day");
+}

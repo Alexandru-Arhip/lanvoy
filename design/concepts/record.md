@@ -54,5 +54,7 @@ Every flag has one of two levels, fixed by Lanvoy for each kind of flag:
 | Attention | Something will become a problem           | A disagreement; an address that answers its probe; a job of a machine's that runs once and failed; a container without a policy that restarts it, exited with an error; a two-member cluster; Ceph reporting a warning; a backup server running on the cluster it backs up, as a guest or a member; the printable copy of a backup key not opened yet; hardware in a warning state; a warranty ending or ended; security updates waiting; a version at the end of its support; capacity, at the thresholds the dashboard sets; an email or a documentation export that could not be sent                                                                                                                |
 
 - A flag clears itself when its condition ends.
-- An engineer can acknowledge a flag with a note. It stays visible until it clears, but no longer counts as new.
-- Act-now flags can also be sent by email through the company's own mail server, once an admin sets it up.
+- An engineer can acknowledge a flag with a note, which says why it can wait. It stays visible until it clears, but no longer counts as new, and is not emailed.
+- An acknowledgment holds while its flag keeps its level, or falls. A flag that rises from attention to act now counts as new again, and one that clears and is raised later is new.
+- Whoever acknowledged a flag, or an admin, can withdraw the acknowledgment. The history keeps every acknowledgment, with its note, and every withdrawal.
+- Act-now flags can also be sent by email through the company's own mail server, once an admin sets it up, as the [dashboard](../features/dashboard.md) describes.

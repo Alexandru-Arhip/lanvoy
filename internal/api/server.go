@@ -25,6 +25,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/mail"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/terminal"
 	"github.com/Alexandru-Arhip/lanvoy/internal/updates"
@@ -55,9 +56,11 @@ type Options struct {
 	// Certificates serves Lanvoy's certificate and replaces it.
 	Certificates *certificate.Service
 
-	// Backups backs Lanvoy up; Flags tells what to act on.
+	// Backups backs Lanvoy up; Flags tells what to act on, and Mail emails
+	// act-now flags.
 	Backups *backups.Service
 	Flags   *flags.Service
+	Mail    *mail.Service
 
 	// Updates keeps the Lanvoy machine up to date.
 	Updates *updates.Service
@@ -120,6 +123,7 @@ const (
 	tokenKey
 	addressKey
 	hostKey
+	originKey
 )
 
 // public lists the operations that need no session: signing in, and a new
@@ -142,6 +146,7 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), addressKey, clientAddress(r))
 		ctx = context.WithValue(ctx, hostKey, hostOf(r))
+		ctx = context.WithValue(ctx, originKey, "https://"+r.Host)
 		if !public(r) {
 			cookie, err := r.Cookie(cookieName)
 			if err != nil {

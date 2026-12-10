@@ -16,6 +16,9 @@ DEV_KEY_FILE      := .dev/data.key
 DEV_TLS_CERT      := .dev/tls/cert.pem
 DEV_TLS_KEY       := .dev/tls/key.pem
 
+# The certificate of the lab's mail server, which Lanvoy is given to trust.
+MAILPIT_CERT := .dev/mailpit/cert.pem
+
 # The package's version rises with every commit, so a newer build always
 # upgrades an older one, until Lanvoy has releases.
 DEB_VERSION ?= 0.1.0~dev.$(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S).$(shell git rev-parse --short HEAD)
@@ -56,7 +59,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build package repository image check clean generate serve web-dev db-up db-down create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
+.PHONY: help fmt lint test build package repository image check clean generate serve web-dev db-up db-down mail-up create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
 	boot-image lab-boot lab-install lab-cluster \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
@@ -123,8 +126,11 @@ db-up: $(DEV_KEY_FILE) ## Start PostgreSQL, with a migrated development database
 		| docker compose exec -T postgres psql --quiet --username=postgres
 	LANVOY_MIGRATION_DATABASE_URL='$(DEV_MIGRATION_URL)' go run -tags $(TAGS) ./cmd/lanvoy migrate
 
-db-down: ## Stop PostgreSQL and discard its data
-	docker compose down
+db-down: ## Stop PostgreSQL and the lab's mail server, and discard their data
+	docker compose --profile lab down
+
+mail-up: $(MAILPIT_CERT) ## Start the lab's mail server, Mailpit, at 127.0.0.1:1025, with its API at http://127.0.0.1:8025
+	docker compose --profile lab up --detach --wait mailpit
 
 create-admin: db-up ## Create the first admin in the development database
 	LANVOY_DATABASE_URL='$(DEV_DATABASE_URL)' LANVOY_DEV_KEY_FILE=$(DEV_KEY_FILE) \
@@ -139,18 +145,19 @@ lab-pve-base: ## Build again the disk lab-pve is made from, from today's Proxmox
 lab-down: ## Destroy the lab machines, their management interfaces and the copies of virtual media left in the pool; the verified images and the Proxmox disk stay
 	lab/lab.sh down
 
-lab-test: db-up repository ## Prove the connector, people's accounts, the package and the repository on the lab machines, one package at a time; run make lab-up first
-	LANVOY_PACKAGE=$(abspath $(PACKAGE)) LANVOY_REPOSITORY=$(abspath bin/repository) \
-		go test -tags '$(TAGS) lab' -count=1 -p 1 -timeout 45m -v -run '^TestLab' ./internal/machines/ ./internal/access/ ./internal/terminal/ ./internal/plan/ ./internal/catalog/ ./packaging/
+lab-test: db-up mail-up repository ## Prove the connector, people's accounts, the package and the repository on the lab machines, one package at a time; run make lab-up first
+	LANVOY_PACKAGE=$(abspath $(PACKAGE)) LANVOY_REPOSITORY=$(abspath bin/repository) LANVOY_LAB_MAIL_AUTHORITY=$(abspath $(MAILPIT_CERT)) \
+		go test -tags '$(TAGS) lab' -count=1 -p 1 -timeout 45m -v -run '^TestLab' ./internal/machines/ ./internal/access/ ./internal/terminal/ ./internal/plan/ ./internal/catalog/ ./internal/mail/ ./packaging/
 
-lab-e2e: db-up build $(BOOT_IMAGE) ## Walk the done condition in a browser on the lab; run make lab-up first
+lab-e2e: db-up mail-up build $(BOOT_IMAGE) ## Walk the done condition in a browser on the lab; run make lab-up first
 	echo "DROP DATABASE IF EXISTS lanvoy_e2e WITH (FORCE)" | docker compose exec -T postgres psql --quiet --username=postgres
 	echo "CREATE DATABASE lanvoy_e2e" | docker compose exec -T postgres psql --quiet --username=postgres
 	LANVOY_MIGRATION_DATABASE_URL='$(E2E_MIGRATION_URL)' bin/lanvoy migrate
 	cd web && npx playwright install chromium
 	cd web && LANVOY_DATABASE_URL='$(E2E_DATABASE_URL)' LANVOY_DEV_KEY_FILE=../$(DEV_KEY_FILE) \
 		LANVOY_TLS_CERT=../$(DEV_TLS_CERT) LANVOY_TLS_KEY=../$(DEV_TLS_KEY) \
-		LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) STATE_DIRECTORY=$(abspath .dev/e2e) npx playwright test
+		LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) LANVOY_E2E_MAIL_AUTHORITY=$(abspath $(MAILPIT_CERT)) \
+		STATE_DIRECTORY=$(abspath .dev/e2e) npx playwright test
 
 lab-boot: $(BOOT_IMAGE) ## Start the boot image on lab-metal from a USB stick, with Secure Boot, and as virtual media; run make lab-up first
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab' -count=1 -timeout 15m -v -run '^TestLabBoot' ./internal/boot/
@@ -184,6 +191,15 @@ $(REPOSITORY_GNUPG):
 	mkdir -p .dev
 	$(call in_tools,mkdir -m 0700 /src/$@ && GNUPGHOME=/src/$@ gpg --batch --passphrase "" --quick-generate-key \
 		"Lanvoy repository (development) <development@lanvoy.invalid>" ed25519 sign never,/src/$@)
+
+# The lab's mail server's certificate, self-signed for 127.0.0.1, with a key
+# its container reads.
+$(MAILPIT_CERT):
+	mkdir -p $(@D)
+	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+		-subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1,DNS:localhost \
+		-keyout $(@D)/key.pem -out $@ 2>/dev/null
+	chmod 0644 $(@D)/key.pem
 
 # A random data key, readable by its owner only.
 $(DEV_KEY_FILE):

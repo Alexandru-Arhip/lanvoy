@@ -30,6 +30,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/mail"
 	"github.com/Alexandru-Arhip/lanvoy/internal/media"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/probe"
@@ -122,11 +123,13 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	backup := backups.New(pool, box, fl, backups.Options{Dump: pgDump(url), Settings: settingsFile, Version: version})
 	backup.OnChange(func() { broker.Publish(events.Event{Kind: events.Backup}) })
 	upd := updates.New(pool, backup, fl, updates.Options{Helper: updateSocket, Marker: updateMarker, Outcomes: updateOutcomes})
+	mailer := mail.New(pool, box, fl, mail.DefaultOptions)
 	upd.OnChange(func() { broker.Publish(events.Event{Kind: events.Update}) })
 	kinds := mach.Kinds()
 	maps.Copy(kinds, certs.Kinds())
 	maps.Copy(kinds, backup.Kinds())
 	maps.Copy(kinds, upd.Kinds())
+	maps.Copy(kinds, mailer.Kinds())
 	maps.Copy(kinds, acc.Kinds())
 	maps.Copy(kinds, term.Kinds())
 	maps.Copy(kinds, addresses.Kinds())
@@ -174,7 +177,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 		return x509.ParseCertificate(cert.Certificate[0])
 	})
 	apiServer := api.New(api.Options{
-		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term, Plan: addresses,
+		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Mail: mailer, Updates: upd, Terminal: term, Plan: addresses,
 		Catalog: images, Inventory: assets, Engine: engine, Events: broker, Background: background,
 	})
 	routes := http.NewServeMux()
@@ -191,7 +194,8 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 
 	var wg sync.WaitGroup
 	wg.Go(func() { mach.Observe(background) })
-	wg.Go(func() { sweep(background, mach, certs) })
+	wg.Go(func() { sweep(background, mach, certs, mailer) })
+	wg.Go(func() { mailer.Run(background) })
 	wg.Go(func() { backup.Run(background) })
 	wg.Go(func() { upd.Run(background) })
 	wg.Go(func() { addresses.RunScans(background) })
@@ -253,9 +257,9 @@ func pgDump(url string) backups.Dumper {
 	}
 }
 
-// sweep forgets the credentials and the certificates that waited too long,
-// every hour.
-func sweep(ctx context.Context, mach *machines.Service, certs *certificate.Service) {
+// sweep forgets the credentials, the certificates and the mail settings that
+// waited too long, every hour.
+func sweep(ctx context.Context, mach *machines.Service, certs *certificate.Service, mailer *mail.Service) {
 	ticker := time.NewTicker(sweepInterval)
 	defer ticker.Stop()
 	for {
@@ -265,6 +269,7 @@ func sweep(ctx context.Context, mach *machines.Service, certs *certificate.Servi
 		case <-ticker.C:
 			_ = mach.ForgetExpiredCredentials(ctx)
 			_ = certs.Sweep(ctx)
+			_ = mailer.Sweep(ctx)
 		}
 	}
 }

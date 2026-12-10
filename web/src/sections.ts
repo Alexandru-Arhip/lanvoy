@@ -10,7 +10,7 @@ export interface Page {
 
 /** One entry of the rail, with the pages it holds. */
 export interface Section {
-  label: "Infrastructure" | "Records" | "History" | "Lanvoy";
+  label: "Flags" | "Infrastructure" | "Records" | "History" | "Lanvoy";
   /** Its pages; the rail opens the first. */
   pages: [Page, ...Page[]];
   /** Paths below these prefixes belong to the section, such as a machine's page. */
@@ -18,10 +18,15 @@ export interface Section {
 }
 
 /**
- * The rail's sections, in the order the interface concept gives. Overview,
- * Flags and Layers join them with the pages that fill them.
+ * The rail's sections, in the order the interface concept gives. Overview and
+ * Layers join them with the pages that fill them.
  */
 export const sections: Section[] = [
+  {
+    label: "Flags",
+    pages: [{ label: "Flags", to: "/flags" }],
+    prefixes: [],
+  },
   {
     label: "Infrastructure",
     pages: [
@@ -57,6 +62,7 @@ export const sections: Section[] = [
       { label: "Your SSH keys", to: "/profile" },
       { label: "Emergency keys", to: "/emergency-keys" },
       { label: "Time servers, console and DNS servers", to: "/settings" },
+      { label: "Email", to: "/email" },
       { label: "Certificate", to: "/certificate" },
       { label: "Updates", to: "/updates" },
       { label: "Backups", to: "/backups" },

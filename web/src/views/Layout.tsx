@@ -8,6 +8,7 @@ import {
 import {
   BookOpen,
   Clock,
+  Flag,
   LogOut,
   type LucideIcon,
   Moon,
@@ -20,11 +21,11 @@ import { $api } from "../api/client";
 import { useLiveState } from "../live";
 import { type Section, sectionOf, sections } from "../sections";
 import { useTheme } from "../theme";
-import { Flags } from "./Flags";
 import { Notices } from "./Notices";
 import { Tree } from "./Tree";
 
 const icons: Record<Section["label"], LucideIcon> = {
+  Flags: Flag,
   Infrastructure: Server,
   Records: BookOpen,
   History: Clock,
@@ -62,9 +63,10 @@ export function Layout() {
       await navigate({ to: "/sign-in" });
     },
   });
-  const actNow = flags.data?.filter((f) => f.level === "act now").length ?? 0;
-  const attention =
-    flags.data?.filter((f) => f.level === "attention").length ?? 0;
+  // The counts are of new flags: acknowledged ones wait apart.
+  const fresh = flags.data?.filter((f) => !f.acknowledgment) ?? [];
+  const actNow = fresh.filter((f) => f.level === "act now").length;
+  const attention = fresh.filter((f) => f.level === "attention").length;
   const tabs = section && section.pages.length > 1 ? section.pages : [];
   const onTab = tabs.some((p) => p.to === path);
 
@@ -76,9 +78,19 @@ export function Layout() {
           Lanvoy
         </Link>
         <div className="counts">
-          {actNow > 0 && <span className="pill now">{actNow} act now</span>}
+          {actNow > 0 && (
+            <Link to="/flags" search={{ level: "now" }} className="pill now">
+              {actNow} act now
+            </Link>
+          )}
           {attention > 0 && (
-            <span className="pill attn">{attention} attention</span>
+            <Link
+              to="/flags"
+              search={{ level: "attention" }}
+              className="pill attn"
+            >
+              {attention} attention
+            </Link>
           )}
         </div>
         <div className="right">
@@ -155,7 +167,6 @@ export function Layout() {
           </nav>
         )}
         <div className="page">
-          {session.data && <Flags />}
           {session.data && <Notices notices={session.data.notices} />}
           <Outlet />
         </div>

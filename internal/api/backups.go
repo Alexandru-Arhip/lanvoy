@@ -14,19 +14,6 @@ import (
 // latestBackups is how many backups the API lists.
 const latestBackups = 20
 
-// ListFlags lists what someone should act on.
-func (s *Server) ListFlags(ctx context.Context, _ ListFlagsRequestObject) (ListFlagsResponseObject, error) {
-	list, err := s.Flags.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make(ListFlags200JSONResponse, len(list))
-	for i, f := range list {
-		out[i] = Flag{Subject: f.Subject, Level: FlagLevel(f.Level), Message: f.Message, RaisedAt: f.RaisedAt}
-	}
-	return out, nil
-}
-
 // GetBackups describes where backups go, and lists the latest.
 func (s *Server) GetBackups(ctx context.Context, _ GetBackupsRequestObject) (GetBackupsResponseObject, error) {
 	var out GetBackups200JSONResponse

@@ -2630,11 +2630,82 @@ export interface paths {
         };
         /**
          * What someone should act on
-         * @description The raised flags, those to act on now first.
+         * @description The raised flags, those to act on now first, then the newest, each with what it is on and its acknowledgment.
          */
         get: operations["listFlags"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flags/acknowledgments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge a flag
+         * @description Anyone signed in may. The note says why the flag can wait; the flag
+         *     stays listed until its condition ends, no longer counts as new, and
+         *     sends no email. The acknowledgment enters the history.
+         */
+        post: operations["acknowledgeFlag"];
+        /**
+         * Withdraw a flag's acknowledgment
+         * @description Whoever acknowledged the flag, or an admin, may. The flag counts as new
+         *     again; the withdrawal enters the history.
+         */
+        delete: operations["withdrawAcknowledgment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How Lanvoy sends email */
+        get: operations["getMail"];
+        put?: never;
+        /**
+         * Preview setting how Lanvoy sends email
+         * @description Only admins may. Lanvoy connects to the mail server, secured and
+         *     signed in as the settings say, keeps the password encrypted, and
+         *     previews the access change that sets them. Emails link to Lanvoy at
+         *     the address the admin opened it at.
+         */
+        post: operations["previewMail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mail/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test email
+         * @description Only admins may. The email goes at once, with the current settings, to their addresses.
+         */
+        post: operations["testMail"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3395,11 +3466,80 @@ export interface components {
         };
         Flag: {
             subject: string;
+            /** @description The kind of flag, such as security updates. */
+            kind: string;
             /** @enum {string} */
             level: "act now" | "attention";
             message: string;
             /** Format: date-time */
             raisedAt: string;
+            thing?: components["schemas"]["FlagThing"];
+            acknowledgment?: components["schemas"]["Acknowledgment"];
+        };
+        /** @description What a flag is on. */
+        FlagThing: {
+            /** @enum {string} */
+            kind: "machine" | "cluster" | "kubernetes cluster" | "asset" | "subnet" | "backups" | "updates" | "email";
+            /**
+             * Format: int64
+             * @description The thing's in the model; absent for Lanvoy's own parts.
+             */
+            id?: number;
+            name: string;
+        };
+        /** @description An engineer's word that a flag can wait. */
+        Acknowledgment: {
+            /** Format: int64 */
+            person: number;
+            name: string;
+            /** Format: date-time */
+            at: string;
+            note: string;
+            /**
+             * @description The flag's level when it was acknowledged.
+             * @enum {string}
+             */
+            level: "act now" | "attention";
+        };
+        NewAcknowledgment: {
+            subject: string;
+            /** @description Why the flag can wait, such as "the disk is ordered, arrives Friday". */
+            note: string;
+        };
+        MailSetup: {
+            settings?: components["schemas"]["MailSettings"];
+        };
+        MailSettings: {
+            host: string;
+            port: number;
+            security: components["schemas"]["MailSecurity"];
+            hasAuthority: boolean;
+            /** @description The account Lanvoy signs in as; absent when it signs in to none. */
+            username?: string;
+            sender: string;
+            recipients: string[];
+            /** @description Lanvoy's address, which each email links to. */
+            link: string;
+        };
+        /**
+         * @description STARTTLS, TLS from the start, or none, which sends emails readable across the network.
+         * @enum {string}
+         */
+        MailSecurity: "starttls" | "tls" | "none";
+        NewMailSettings: {
+            /** @description The mail server's name or address, such as mail.example.com. */
+            host: string;
+            port: number;
+            security: components["schemas"]["MailSecurity"];
+            /** @description The company's own authority certificate, in PEM, for a server whose certificate it signed. */
+            authority?: string;
+            username?: string;
+            /** @description The account's password; Lanvoy never sends it back. */
+            password?: string;
+            /** @description The address emails come from, such as lanvoy@example.com. */
+            sender: string;
+            /** @description The addresses emails go to, such as the on-call team's shared mailbox. */
+            recipients: string[];
         };
         Destination: {
             endpoint: string;
@@ -5167,7 +5307,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "log reading" | "plan edit" | "USB stick" | "inventory edit" | "identity change" | "machine gone" | "encryption key shown";
+            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "log reading" | "plan edit" | "USB stick" | "inventory edit" | "identity change" | "machine gone" | "encryption key shown" | "flag acknowledged" | "acknowledgment withdrawn";
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -8463,6 +8603,121 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    acknowledgeFlag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAcknowledgment"];
+            };
+        };
+        responses: {
+            /** @description The flag is acknowledged. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    withdrawAcknowledgment: {
+        parameters: {
+            query: {
+                /** @description The flag's subject. */
+                subject: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The acknowledgment is withdrawn. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getMail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings, without the password, if an admin set up email. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSetup"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    previewMail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMailSettings"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    testMail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mail server took the email. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     getBackups: {

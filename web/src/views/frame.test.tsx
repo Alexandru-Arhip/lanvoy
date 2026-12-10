@@ -137,7 +137,7 @@ describe("the rail and the section tabs", () => {
       within(rail)
         .getAllByRole("link")
         .map((l) => l.getAttribute("aria-label")),
-    ).toEqual(["Infrastructure", "Records", "History", "Lanvoy"]);
+    ).toEqual(["Flags", "Infrastructure", "Records", "History", "Lanvoy"]);
     expect(
       within(rail)
         .getByRole("link", { name: "Infrastructure" })
@@ -308,7 +308,7 @@ describe("the tree", () => {
 });
 
 describe("the top bar", () => {
-  test("it counts the flags of each level", async () => {
+  test("it counts the new flags of each level, each count opening the Flags page at its level", async () => {
     renderApp("/", [
       session,
       {
@@ -334,13 +334,35 @@ describe("the top bar", () => {
             message: "10.20.0.0/24 is 91% used.",
             raisedAt: "2026-12-10T08:00:00Z",
           },
+          {
+            subject: "warranty:2",
+            level: "act now",
+            message: "The warranty of r1 ended.",
+            raisedAt: "2026-12-10T08:00:00Z",
+            acknowledgment: {
+              person: 1,
+              name: "Grace Example",
+              at: "2026-12-10T09:00:00Z",
+              note: "Renewal signed.",
+              level: "act now",
+            },
+          },
         ],
       },
     ]);
 
+    // Acknowledged flags wait apart, and are not counted.
     const top = await screen.findByRole("banner");
-    expect(await within(top).findByText("1 act now")).toBeDefined();
-    expect(within(top).getByText("2 attention")).toBeDefined();
+    expect(
+      (
+        await within(top).findByRole("link", { name: "1 act now" })
+      ).getAttribute("href"),
+    ).toBe("/flags?level=now");
+    expect(
+      within(top)
+        .getByRole("link", { name: "2 attention" })
+        .getAttribute("href"),
+    ).toBe("/flags?level=attention");
   });
 
   test("the theme follows the system until someone picks one, which the browser keeps", async () => {

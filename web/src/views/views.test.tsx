@@ -219,7 +219,7 @@ describe("the certificate", () => {
 });
 
 describe("backups", () => {
-  test("the destination, the latest backups and a flag are shown, and a backup starts", async () => {
+  test("the destination, the latest backups and the flag's count are shown, and a backup starts", async () => {
     const requests = renderApp("/backups", [
       session,
       {
@@ -229,6 +229,7 @@ describe("backups", () => {
         body: [
           {
             subject: "backups",
+            kind: "backups",
             level: "act now",
             message: "No backup has succeeded since 2026-11-24T02:00:00Z.",
             raisedAt: "2026-11-25T04:00:00Z",
@@ -265,9 +266,12 @@ describe("backups", () => {
       "the bucket lanvoy, under lanvoy/, at https://s3.example.com",
     );
     expect(screen.getByText(/failed: connection refused/)).toBeDefined();
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "No backup has succeeded since",
-    );
+    // The flag counts in the top bar; the Flags page lists it.
+    expect(
+      (await screen.findByRole("link", { name: "1 act now" })).getAttribute(
+        "href",
+      ),
+    ).toBe("/flags?level=now");
     fireEvent.click(screen.getByRole("button", { name: "Back up now" }));
     await waitFor(() => {
       expect(
