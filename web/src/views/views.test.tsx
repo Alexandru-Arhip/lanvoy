@@ -323,7 +323,9 @@ describe("updates", () => {
       screen.getByText("failed and undone: apt-get full-upgrade failed"),
     ).toBeDefined();
     expect(screen.getByText("Lanvoy, within the window")).toBeDefined();
-    expect(screen.getByText("Grace Example")).toBeDefined();
+    expect(
+      within(screen.getByRole("main")).getByText("Grace Example"),
+    ).toBeDefined();
 
     // Nothing is applied before the admin confirms.
     fireEvent.click(screen.getByRole("button", { name: "Apply 0.2.0 now" }));

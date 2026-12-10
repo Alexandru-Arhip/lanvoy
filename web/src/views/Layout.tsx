@@ -1,67 +1,165 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet, useNavigate } from "@tanstack/react-router";
+import {
+  Link,
+  Outlet,
+  useNavigate,
+  useRouterState,
+} from "@tanstack/react-router";
+import {
+  BookOpen,
+  Clock,
+  LogOut,
+  type LucideIcon,
+  Moon,
+  Server,
+  Settings,
+  Sun,
+} from "lucide-react";
 
 import { $api } from "../api/client";
 import { useLiveState } from "../live";
+import { type Section, sectionOf, sections } from "../sections";
+import { useTheme } from "../theme";
 import { Flags } from "./Flags";
 import { Notices } from "./Notices";
+import { Tree } from "./Tree";
 
+const icons: Record<Section["label"], LucideIcon> = {
+  Infrastructure: Server,
+  Records: BookOpen,
+  History: Clock,
+  Lanvoy: Settings,
+};
+
+/** A person's initials, for their avatar: "Grace Example" is GE. */
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w.charAt(0).toUpperCase())
+    .join("");
+}
+
+/**
+ * The frame around every page after signing in: the top bar, the rail of
+ * sections, the infrastructure tree, and the page with its section's tabs.
+ */
 export function Layout() {
   useLiveState();
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const section = sectionOf(path);
   const navigate = useNavigate();
   const client = useQueryClient();
+  const [theme, toggleTheme] = useTheme();
   const session = $api.useQuery("get", "/session");
+  const flags = $api.useQuery("get", "/flags", undefined, {
+    enabled: session.isSuccess,
+  });
   const signOut = $api.useMutation("delete", "/session", {
     onSuccess: async () => {
       client.clear();
       await navigate({ to: "/sign-in" });
     },
   });
+  const actNow = flags.data?.filter((f) => f.level === "act now").length ?? 0;
+  const attention =
+    flags.data?.filter((f) => f.level === "attention").length ?? 0;
+  const tabs = section && section.pages.length > 1 ? section.pages : [];
+  const onTab = tabs.some((p) => p.to === path);
 
   return (
-    <>
-      <header>
-        <nav>
-          <strong>Lanvoy</strong>
-          <Link to="/">Machines</Link>
-          <Link to="/clusters">Clusters</Link>
-          <Link to="/connect">Connect a machine</Link>
-          <Link to="/connect-interface">Connect a management interface</Link>
-          <Link to="/emergency-keys">Emergency keys</Link>
-          <Link to="/certificate">Certificate</Link>
-          <Link to="/backups">Backups</Link>
-          <Link to="/updates">Updates</Link>
-          <Link to="/plan">Address plan</Link>
-          <Link to="/catalog">Catalog</Link>
-          <Link to="/inventory">Inventory</Link>
-          <Link to="/places">Places</Link>
-          <Link to="/machine-updates">Machine updates</Link>
-          <Link to="/packages">Packages</Link>
-          <Link to="/settings">Time servers, console and DNS servers</Link>
-          <Link to="/local-users">Local users</Link>
-          <Link to="/people">People</Link>
-          <Link to="/profile">Your SSH keys</Link>
-          <Link to="/history">History</Link>
-        </nav>
-        {session.data && (
-          <span>
-            {session.data.name}, {session.data.role}{" "}
-            <button
-              type="button"
-              onClick={() => {
-                signOut.mutate({});
-              }}
-            >
-              Sign out
-            </button>
-          </span>
-        )}
+    <div className="app">
+      <header className="top">
+        <Link to="/" className="logo">
+          <span className="mark" aria-hidden="true" />
+          Lanvoy
+        </Link>
+        <div className="counts">
+          {actNow > 0 && <span className="pill now">{actNow} act now</span>}
+          {attention > 0 && (
+            <span className="pill attn">{attention} attention</span>
+          )}
+        </div>
+        <div className="right">
+          <button
+            type="button"
+            className="iconbtn"
+            aria-label={
+              theme === "dark" ? "Use the light theme" : "Use the dark theme"
+            }
+            title={
+              theme === "dark" ? "Use the light theme" : "Use the dark theme"
+            }
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+          {session.data && (
+            <details className="menu">
+              <summary>
+                <span className="who">{session.data.name}</span>
+                <span className="avatar" aria-hidden="true">
+                  {initials(session.data.name)}
+                </span>
+              </summary>
+              <div className="menu-body">
+                <p>
+                  {session.data.name}, {session.data.role}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    signOut.mutate({});
+                  }}
+                >
+                  <LogOut size={14} aria-hidden="true" />
+                  Sign out
+                </button>
+              </div>
+            </details>
+          )}
+        </div>
       </header>
-      <main>
-        {session.data && <Flags />}
-        {session.data && <Notices notices={session.data.notices} />}
-        <Outlet />
+      <nav className="rail" aria-label="Sections">
+        {sections.map((s) => {
+          const Icon = icons[s.label];
+          return (
+            <Link
+              key={s.label}
+              to={s.pages[0].to}
+              aria-label={s.label}
+              title={s.label}
+              aria-current={s === section ? "true" : undefined}
+              className={s === section ? "here" : undefined}
+            >
+              <Icon size={18} aria-hidden="true" />
+            </Link>
+          );
+        })}
+      </nav>
+      <Tree />
+      <main className="main">
+        {onTab && section && (
+          <nav className="tabs" aria-label={section.label}>
+            {tabs.map((p) => (
+              <Link
+                key={p.to}
+                to={p.to}
+                aria-current={p.to === path ? "page" : undefined}
+                className={p.to === path ? "here" : undefined}
+              >
+                {p.label}
+              </Link>
+            ))}
+          </nav>
+        )}
+        <div className="page">
+          {session.data && <Flags />}
+          {session.data && <Notices notices={session.data.notices} />}
+          <Outlet />
+        </div>
       </main>
-    </>
+    </div>
   );
 }

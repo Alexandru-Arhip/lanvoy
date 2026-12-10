@@ -1,33 +1,126 @@
-/* A plain stylesheet: the visual design is #42. */
+/*
+ * Lanvoy's look, as design/concepts/interface.md decides it. Colors carry
+ * meaning only: blue for what is selected or possible, red for act now and
+ * what stops or destroys, amber for attention, green for what is healthy.
+ * Each color gives its light and its dark value; the theme picks one.
+ */
 :root {
-  font-family: system-ui, sans-serif;
-  line-height: 1.4;
   color-scheme: light dark;
+  --font: "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --bg: light-dark(#f6f7f9, #12151a);
+  --panel: light-dark(#ffffff, #181c22);
+  --sunken: light-dark(#eef0f3, #1f242b);
+  --line: light-dark(#e2e5ea, #2a3038);
+  --line-strong: light-dark(#cfd4dc, #39414c);
+  --text: light-dark(#1b1f24, #e6e9ee);
+  --text-2: light-dark(#5a6372, #a3abb7);
+  --text-3: light-dark(#6b7482, #8a93a1);
+  --accent: light-dark(#2563d4, #6a9ef2);
+  --accent-soft: light-dark(#e8f0fd, #1d2b44);
+  --on-accent: light-dark(#ffffff, #0b1220);
+  --now: light-dark(#c62f25, #f0675d);
+  --now-soft: light-dark(#fdecea, #3a1f1d);
+  --attn: light-dark(#8f5e05, #e0a43a);
+  --attn-soft: light-dark(#fdf3dc, #372b15);
+  --ok: light-dark(#17803f, #45c47c);
+  --ok-soft: light-dark(#e4f5ec, #173326);
+  --off: light-dark(#8a93a1, #6b7480);
+  --shadow: 0 8px 28px light-dark(rgb(20 30 50 / 16%), rgb(0 0 0 / 50%));
 }
+[data-theme="light"] {
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
 body {
   margin: 0;
 }
-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid currentColor;
+body {
+  font: 13px/1.45 var(--font);
+  color: var(--text);
+  background: var(--bg);
 }
-nav {
-  display: flex;
-  gap: 1rem;
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
-main {
-  padding: 1rem;
+
+/* Base elements, so every page takes on the look without changing. */
+h1 {
+  margin: 0 0 14px;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
-main.narrow {
-  max-width: 24rem;
-  margin: 4rem auto;
+h2 {
+  margin: 22px 0 8px;
+  font-size: 15px;
+  font-weight: 650;
+}
+h3 {
+  margin: 16px 0 6px;
+  font-size: 13px;
+  font-weight: 650;
+}
+p {
+  margin: 6px 0;
+}
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+code,
+pre,
+kbd,
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+pre {
+  background: var(--sunken);
+  border-radius: 7px;
+  padding: 8px 10px;
+  overflow: auto;
+}
+table {
+  border-collapse: separate;
+  border-spacing: 0;
+  margin: 8px 0 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+}
+th {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+td {
+  font-variant-numeric: tabular-nums;
+}
+tr:last-child td {
+  border-bottom: none;
 }
 form {
   display: grid;
-  gap: 0.5rem;
+  gap: 10px;
   max-width: 36rem;
 }
 form.filters {
@@ -37,20 +130,373 @@ form.filters {
 }
 label {
   display: grid;
-  gap: 0.2rem;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 12px;
 }
-table {
-  border-collapse: collapse;
-  margin: 0.5rem 0 1rem;
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px 14px;
+  background: var(--panel);
 }
-th,
-td {
-  text-align: left;
-  padding: 0.25rem 0.75rem 0.25rem 0;
-  vertical-align: top;
+legend {
+  padding: 0 4px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+input,
+select,
+textarea {
+  font: 13px var(--font);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  padding: 6px 9px;
+}
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+}
+label:has(> input[type="checkbox"]),
+label:has(> input[type="radio"]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 13px;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  justify-self: start;
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  font: 500 12.5px var(--font);
+  cursor: pointer;
+}
+button:hover {
+  background: var(--sunken);
+}
+button[type="submit"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+details > summary {
+  cursor: pointer;
 }
 [role="alert"] {
-  font-weight: bold;
+  color: var(--now);
+  font-weight: 600;
+}
+
+/* The frame: the top bar, the rail, the tree and the page. */
+.app {
+  display: grid;
+  height: 100vh;
+  grid-template-rows: 44px 1fr;
+  grid-template-columns: 56px 248px 1fr;
+}
+.top {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 280px;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--text);
+}
+.logo:hover {
+  text-decoration: none;
+}
+/* A placeholder until the logo is designed, #11. */
+.logo .mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--accent);
+}
+.counts {
+  display: flex;
+  gap: 8px;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 12px;
+}
+.pill.now {
+  background: var(--now-soft);
+  color: var(--now);
+}
+.pill.attn {
+  background: var(--attn-soft);
+  color: var(--attn);
+}
+.top .right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-2);
+}
+.iconbtn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+  color: var(--text-2);
+}
+.menu {
+  position: relative;
+}
+.menu > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+}
+.menu > summary::-webkit-details-marker {
+  display: none;
+}
+.avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  font-size: 11px;
+}
+.menu-body {
+  position: absolute;
+  right: 0;
+  top: 34px;
+  z-index: 20;
+  min-width: 200px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.rail a {
+  display: flex;
+  justify-content: center;
+  margin: 0 8px;
+  padding: 8px;
+  border-radius: 8px;
+  color: var(--text-2);
+}
+.rail a:hover {
+  background: var(--sunken);
+}
+.rail a.here {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tree {
+  overflow: auto;
+  padding: 10px 0;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.tree .filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px 8px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--sunken);
+  color: var(--text-3);
+}
+.tree .filter input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  padding: 5px 0;
+}
+.tree .filter input:focus-visible {
+  outline: none;
+}
+.tree .filter:focus-within {
+  outline: 2px solid var(--accent);
+}
+.tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tree-heading {
+  margin: 12px 14px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+.node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  white-space: nowrap;
+  color: var(--text);
+}
+.node[data-depth="1"] {
+  padding-left: 26px;
+}
+.node:hover {
+  background: var(--sunken);
+  text-decoration: none;
+}
+.node.here {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.node:focus-visible {
+  outline-offset: -2px;
+}
+.node .twisty {
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  color: var(--text-3);
+}
+.node .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.node .kind {
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.dot.ok {
+  background: var(--ok);
+}
+.dot.now {
+  background: var(--now);
+}
+.dot.attn {
+  background: var(--attn);
+}
+.dot.off {
+  background: var(--off);
+}
+.main {
+  overflow: auto;
+  position: relative;
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 0 24px;
+  margin-top: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs a {
+  padding: 8px 12px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-2);
+}
+.tabs a:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+.tabs a.here {
+  color: var(--text);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.page {
+  padding: 18px 24px 32px;
+}
+
+/* Flags at the top of the page, until the Flags page takes them. */
+section[aria-label="Flags"] p {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--attn-soft);
+}
+section[aria-label="Flags"] p[role="alert"] {
+  background: var(--now-soft);
+  color: var(--text);
+  font-weight: 400;
+}
+section[aria-label="Flags"] strong {
+  color: var(--attn);
+}
+section[aria-label="Flags"] p[role="alert"] strong {
+  color: var(--now);
+}
+
+/* The sign-in and setup pages, outside the frame. */
+main.narrow {
+  max-width: 24rem;
+  margin: 4rem auto;
+  padding: 24px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+/* A narrow window keeps the page and the rail; the tree gives way. */
+@media (width < 900px) {
+  .app {
+    grid-template-columns: 56px 1fr;
+  }
+  .tree {
+    display: none;
+  }
 }
 
 /* A key's printable copy prints alone, without the page around it. */
@@ -59,7 +505,17 @@ td {
   word-break: break-all;
 }
 @media print {
-  body * {
+  .app {
+    display: block;
+    height: auto;
+  }
+  .top,
+  .rail,
+  .tree,
+  .tabs {
+    display: none;
+  }
+  body:has(.key-copy) * {
     visibility: hidden;
   }
   .key-copy,

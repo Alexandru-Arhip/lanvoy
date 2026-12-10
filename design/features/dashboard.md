@@ -26,7 +26,7 @@ The cluster flag uses the same calculation that lets maintenance refuse to start
 
 ## Views
 
-These are what the dashboard shows, not its layout, which belongs to the design of the interface.
+These are what the dashboard shows; the [interface](../concepts/interface.md) gives their layout.
 
 - **Layers:** everything, grouped by layer and by cluster.
 - **Trace:** for anything chosen, what it runs on down to the hardware, and what runs on it up to the services.
