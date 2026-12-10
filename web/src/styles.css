@@ -461,22 +461,183 @@ details > summary {
   padding: 18px 24px 32px;
 }
 
-/* Flags at the top of the page, until the Flags page takes them. */
-section[aria-label="Flags"] p {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--attn-soft);
+/* A page's heading, with its facts below and its actions on the right. */
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
 }
-section[aria-label="Flags"] p[role="alert"] {
-  background: var(--now-soft);
+.page-head h1 {
+  margin-bottom: 0;
+}
+.page-head .facts {
+  margin: 4px 0 0;
+  color: var(--text-3);
+}
+.page-head > :last-child:not(:first-child) {
+  margin-left: auto;
+}
+a.button {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
   color: var(--text);
-  font-weight: 400;
+  font: 500 12.5px var(--font);
+  text-decoration: none;
 }
-section[aria-label="Flags"] strong {
+a.button:hover {
+  background: var(--sunken);
+}
+div.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+  margin: 14px 0 4px;
+}
+div.filters .grow {
+  flex: 1;
+  min-width: 14rem;
+}
+
+/* Flags: a list of rows, each with its level in words and an edge of its color. */
+.flag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.flag-row {
+  display: grid;
+  grid-template-columns: 96px 1fr auto auto;
+  gap: 14px;
+  align-items: center;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+.flag-row:first-child {
+  border-top: none;
+}
+.flag-row.now {
+  box-shadow: inset 3px 0 0 var(--now);
+}
+.flag-row.attn {
+  box-shadow: inset 3px 0 0 var(--attn);
+}
+.flag-row .on {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.flag-row .ack {
+  display: block;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--sunken);
+  color: var(--text-2);
+}
+.tag {
+  justify-self: start;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.tag.now,
+.notice.now {
+  background: var(--now-soft);
+  color: var(--now);
+}
+.tag.attn,
+.notice.attn {
+  background: var(--attn-soft);
   color: var(--attn);
 }
-section[aria-label="Flags"] p[role="alert"] strong {
-  color: var(--now);
+button.mini {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+.notice {
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.notice strong {
+  color: inherit;
+}
+
+/* The side panel, over the page on the right, and the scrim beside it. */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgb(10 15 25 / 18%);
+}
+.side-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  width: min(470px, 100vw);
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.side-panel header {
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.side-panel .kicker {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.side-panel h2 {
+  margin: 3px 0 0;
+  font-size: 15px;
+}
+.side-panel form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  max-width: none;
+}
+.side-panel .content {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 12px;
+  padding: 14px 18px;
+  overflow: auto;
+}
+.side-panel .content p {
+  margin: 0;
+}
+.side-panel textarea {
+  min-height: 80px;
+  resize: vertical;
+}
+.side-panel footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
 }
 
 /* The sign-in and setup pages, outside the frame. */

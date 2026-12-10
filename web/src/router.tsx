@@ -12,7 +12,9 @@ import { Connect } from "./views/Connect";
 import { ConnectInterface } from "./views/ConnectInterface";
 import { Backups } from "./views/Backups";
 import { Certificate } from "./views/Certificate";
+import { Email } from "./views/Email";
 import { EmergencyKeys } from "./views/EmergencyKeys";
+import { Flags } from "./views/Flags";
 import { History } from "./views/History";
 import { ImportAssets } from "./views/ImportAssets";
 import { Inventory } from "./views/Inventory";
@@ -276,6 +278,35 @@ export const historyRoute = createRoute({
   component: History,
 });
 
+/** The Flags page's filters, kept in its address. */
+export interface FlagsSearch {
+  level?: "now" | "attention";
+  kind?: string;
+  thing?: string;
+  q?: string;
+}
+
+export const flagsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/flags",
+  validateSearch: (search: Record<string, unknown>): FlagsSearch => ({
+    level:
+      search.level === "now" || search.level === "attention"
+        ? search.level
+        : undefined,
+    kind: text(search.kind),
+    thing: text(search.thing),
+    q: text(search.q),
+  }),
+  component: Flags,
+});
+
+const emailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/email",
+  component: Email,
+});
+
 export const routeTree = rootRoute.addChildren([
   signInRoute,
   setupRoute,
@@ -307,6 +338,8 @@ export const routeTree = rootRoute.addChildren([
     consoleRoute,
     changeRoute,
     historyRoute,
+    flagsRoute,
+    emailRoute,
   ]),
 ]);
 

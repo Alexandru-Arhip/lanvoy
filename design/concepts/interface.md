@@ -55,6 +55,7 @@ A light, calm look was chosen over a dark, dense console, which engineers know f
 - Focus is always visible.
 - Ctrl K opens the command bar from any page.
 - Escape closes the side panel or the command bar.
+- The side panel keeps the keyboard inside it while it is open, and gives focus back to what opened it once it closes.
 - The arrow keys move through the tree, opening and closing clusters.
 - Every action reachable with the mouse is reachable with the keyboard.
 
@@ -94,7 +95,10 @@ A page of its own for every change, opened as soon as it is previewed, was rejec
 
 ## Flags
 
-The Flags page lists new flags first, act now above attention, newest first within each level; each with what is wrong, what to do or why it matters, the thing it is on and when it was raised. Acknowledged flags follow, apart, each with its note, who acknowledged it and when. Acknowledging opens the side panel, which asks for the note. The counts in the top bar are of new flags only, and open this page filtered to their level.
+The Flags page lists new flags first, act now above attention, newest first within each level; each with what is wrong, what to do or why it matters, the thing it is on and when it was raised. Acknowledged flags follow, apart, each with its note, who acknowledged it and when, and a button that withdraws it for whoever gave it or an admin. Acknowledging opens the side panel, which asks for the note. The counts in the top bar are of new flags only, and open this page filtered to their level.
+
+- Filters for level, kind and thing, and a search through the messages, things and notes, are kept in the page's address, so a filtered list can be shared.
+- For admins, the page links to the Email page, under Lanvoy in the rail, which sets up email for act-now flags.
 
 ## History
 

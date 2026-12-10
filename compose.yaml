@@ -1,6 +1,7 @@
-# PostgreSQL for development and tests only: it listens on this machine
-# alone, trusts every connection and keeps its data in memory.
-# The version matches Debian 13, which the Lanvoy machine runs.
+# For development and tests only: PostgreSQL, which listens on this machine
+# alone, trusts every connection and keeps its data in memory, and the lab's
+# mail server. PostgreSQL's version matches Debian 13, which the Lanvoy
+# machine runs.
 
 name: lanvoy
 
@@ -19,6 +20,29 @@ services:
       # Over TCP, so the server that runs only during setup is not mistaken
       # for the ready one.
       test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  # The lab's mail server, Mailpit, which make mail-up starts for the lab's
+  # tests of email. It takes emails over STARTTLS alone, with the certificate
+  # make gives it, from the account lanvoy, keeps them in memory, and shows
+  # them through its API on port 8025.
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    profiles: [lab]
+    environment:
+      MP_SMTP_TLS_CERT: /certificate/cert.pem
+      MP_SMTP_TLS_KEY: /certificate/key.pem
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_SMTP_AUTH: "lanvoy:correct-horse-battery"
+    volumes:
+      - ./.dev/mailpit:/certificate:ro
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
       interval: 1s
       timeout: 3s
       retries: 30

@@ -18,17 +18,28 @@ export interface Answer {
 }
 
 /**
- * Renders the interface at path, with an API that gives the answers listed
- * and records every request.
+ * Renders the interface at path, with an API that gives the answers listed.
+ * It returns every request, with its query when it has one, and the router,
+ * whose location tests read.
  */
 export function renderApp(path: string, answers: Answer[]) {
-  const requests: { method: string; path: string; body: unknown }[] = [];
+  const requests: {
+    method: string;
+    path: string;
+    query?: string;
+    body: unknown;
+  }[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (request: Request) => {
       const url = new URL(request.url);
       const body: unknown = request.body ? await request.json() : undefined;
-      requests.push({ method: request.method, path: url.pathname, body });
+      requests.push({
+        method: request.method,
+        path: url.pathname,
+        query: url.search || undefined,
+        body,
+      });
       const answer = answers.find(
         (a) =>
           a.method === request.method && url.pathname === `/api/v1${a.path}`,
@@ -59,7 +70,7 @@ export function renderApp(path: string, answers: Answer[]) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return requests;
+  return Object.assign(requests, { router });
 }
 
 export const session = {

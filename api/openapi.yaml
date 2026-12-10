@@ -2914,7 +2914,7 @@ paths:
     get:
       operationId: listFlags
       summary: What someone should act on
-      description: The raised flags, those to act on now first.
+      description: The raised flags, those to act on now first, then the newest, each with what it is on and its acknowledgment.
       responses:
         "200":
           description: The flags.
@@ -2926,6 +2926,111 @@ paths:
                   $ref: "#/components/schemas/Flag"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /flags/acknowledgments:
+    post:
+      operationId: acknowledgeFlag
+      summary: Acknowledge a flag
+      description: |
+        Anyone signed in may. The note says why the flag can wait; the flag
+        stays listed until its condition ends, no longer counts as new, and
+        sends no email. The acknowledgment enters the history.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewAcknowledgment"
+      responses:
+        "204":
+          description: The flag is acknowledged.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+    delete:
+      operationId: withdrawAcknowledgment
+      summary: Withdraw a flag's acknowledgment
+      description: |
+        Whoever acknowledged the flag, or an admin, may. The flag counts as new
+        again; the withdrawal enters the history.
+      parameters:
+        - name: subject
+          in: query
+          required: true
+          description: The flag's subject.
+          schema:
+            type: string
+      responses:
+        "204":
+          description: The acknowledgment is withdrawn.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /mail:
+    get:
+      operationId: getMail
+      summary: How Lanvoy sends email
+      responses:
+        "200":
+          description: The settings, without the password, if an admin set up email.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MailSetup"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: previewMail
+      summary: Preview setting how Lanvoy sends email
+      description: |
+        Only admins may. Lanvoy connects to the mail server, secured and
+        signed in as the settings say, keeps the password encrypted, and
+        previews the access change that sets them. Emails link to Lanvoy at
+        the address the admin opened it at.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewMailSettings"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /mail/test:
+    post:
+      operationId: testMail
+      summary: Send a test email
+      description: Only admins may. The email goes at once, with the current settings, to their addresses.
+      responses:
+        "204":
+          description: The mail server took the email.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /backups:
     get:
       operationId: getBackups
@@ -4043,9 +4148,12 @@ components:
           type: string
     Flag:
       type: object
-      required: [subject, level, message, raisedAt]
+      required: [subject, kind, level, message, raisedAt]
       properties:
         subject:
+          type: string
+        kind:
+          description: The kind of flag, such as security updates.
           type: string
         level:
           type: string
@@ -4055,6 +4163,112 @@ components:
         raisedAt:
           type: string
           format: date-time
+        thing:
+          $ref: "#/components/schemas/FlagThing"
+        acknowledgment:
+          $ref: "#/components/schemas/Acknowledgment"
+    FlagThing:
+      description: What a flag is on.
+      type: object
+      required: [kind, name]
+      properties:
+        kind:
+          type: string
+          enum: [machine, cluster, kubernetes cluster, asset, subnet, backups, updates, email]
+        id:
+          description: The thing's in the model; absent for Lanvoy's own parts.
+          type: integer
+          format: int64
+        name:
+          type: string
+    Acknowledgment:
+      description: An engineer's word that a flag can wait.
+      type: object
+      required: [person, name, at, note, level]
+      properties:
+        person:
+          type: integer
+          format: int64
+        name:
+          type: string
+        at:
+          type: string
+          format: date-time
+        note:
+          type: string
+        level:
+          description: The flag's level when it was acknowledged.
+          type: string
+          enum: [act now, attention]
+    NewAcknowledgment:
+      type: object
+      required: [subject, note]
+      properties:
+        subject:
+          type: string
+        note:
+          description: Why the flag can wait, such as "the disk is ordered, arrives Friday".
+          type: string
+    MailSetup:
+      type: object
+      properties:
+        settings:
+          $ref: "#/components/schemas/MailSettings"
+    MailSettings:
+      type: object
+      required: [host, port, security, hasAuthority, sender, recipients, link]
+      properties:
+        host:
+          type: string
+        port:
+          type: integer
+        security:
+          $ref: "#/components/schemas/MailSecurity"
+        hasAuthority:
+          type: boolean
+        username:
+          description: The account Lanvoy signs in as; absent when it signs in to none.
+          type: string
+        sender:
+          type: string
+        recipients:
+          type: array
+          items:
+            type: string
+        link:
+          description: Lanvoy's address, which each email links to.
+          type: string
+    MailSecurity:
+      description: STARTTLS, TLS from the start, or none, which sends emails readable across the network.
+      type: string
+      enum: [starttls, tls, none]
+    NewMailSettings:
+      type: object
+      required: [host, port, security, sender, recipients]
+      properties:
+        host:
+          description: The mail server's name or address, such as mail.example.com.
+          type: string
+        port:
+          type: integer
+        security:
+          $ref: "#/components/schemas/MailSecurity"
+        authority:
+          description: The company's own authority certificate, in PEM, for a server whose certificate it signed.
+          type: string
+        username:
+          type: string
+        password:
+          description: The account's password; Lanvoy never sends it back.
+          type: string
+        sender:
+          description: The address emails come from, such as lanvoy@example.com.
+          type: string
+        recipients:
+          description: The addresses emails go to, such as the on-call team's shared mailbox.
+          type: array
+          items:
+            type: string
     Destination:
       type: object
       required: [endpoint, bucket, prefix, accessKey, hasAuthority]
@@ -7031,7 +7245,7 @@ components:
           format: date-time
         kind:
           type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, log reading, plan edit, USB stick, inventory edit, identity change, machine gone, encryption key shown]
+          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, log reading, plan edit, USB stick, inventory edit, identity change, machine gone, encryption key shown, flag acknowledged, acknowledgment withdrawn]
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.

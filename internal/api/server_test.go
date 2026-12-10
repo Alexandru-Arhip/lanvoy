@@ -26,6 +26,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/mail"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
@@ -116,9 +117,11 @@ func newFixture(t *testing.T) *fixture {
 	upd := updates.New(db.Core, backup, fl, updates.Options{
 		Helper: filepath.Join(state, "update.sock"), Marker: filepath.Join(state, "updating"), Outcomes: filepath.Join(state, "outcomes"),
 	})
+	mailer := mail.New(db.Core, box, fl, mail.DefaultOptions)
 	kinds := mach.Kinds()
 	maps.Copy(kinds, certs.Kinds())
 	maps.Copy(kinds, backup.Kinds())
+	maps.Copy(kinds, mailer.Kinds())
 	maps.Copy(kinds, upd.Kinds())
 	maps.Copy(kinds, acc.Kinds())
 	addresses := plan.New(db.Core)
@@ -141,7 +144,7 @@ func newFixture(t *testing.T) *fixture {
 
 	f := &fixture{clock: c, release: release, stop: stop, db: db, secret: secret, box: box}
 	f.server = New(Options{
-		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Updates: upd, Terminal: term, Plan: addresses,
+		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Mail: mailer, Updates: upd, Terminal: term, Plan: addresses,
 		Catalog: images, Inventory: assets, Engine: engine, Events: broker, Background: background,
 	})
 	f.https = httptest.NewTLSServer(f.server.Handler())

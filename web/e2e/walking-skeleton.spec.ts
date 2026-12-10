@@ -24,6 +24,10 @@ const labMetalInterface = "192.168.150.1:8016";
 const labMetalIPMI = "192.168.150.1:6216";
 const labInterfacePassword = "../.dev/lab_bmc_password";
 const secret = process.env.LANVOY_E2E_SECRET ?? "";
+// The lab's mail server, which make mail-up starts, and the certificate make
+// gave it.
+const mailpit = "http://127.0.0.1:8025/api/v1";
+const mailAuthority = process.env.LANVOY_E2E_MAIL_AUTHORITY ?? "";
 let lastStep = Number(process.env.LANVOY_E2E_LAST_STEP ?? "0");
 
 /** A code no one used yet: each works once, so this waits for a new step. */
@@ -50,6 +54,25 @@ async function freshCode(): Promise<string> {
   }
   lastStep = step();
   return code(secret, lastStep);
+}
+
+/** An email as the lab's mail server lists it. */
+interface Email {
+  ID: string;
+  Subject: string;
+  To: { Address: string }[];
+}
+
+/** The emails the lab's mail server holds, newest first. */
+async function inbox(): Promise<Email[]> {
+  const response = await fetch(`${mailpit}/messages`);
+  return ((await response.json()) as { messages: Email[] }).messages;
+}
+
+/** An email's text. */
+async function emailText(id: string): Promise<string> {
+  const response = await fetch(`${mailpit}/message/${id}`);
+  return ((await response.json()) as { Text: string }).Text;
 }
 
 /** Runs a command on the lab machine over SSH, as someone outside Lanvoy. */
@@ -221,6 +244,43 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(page.getByText("it changes access")).toBeVisible();
   await approveOwn(page);
   await startAndSucceed(page);
+
+  // Email: Grace sets up the lab's mail server, over STARTTLS with its own
+  // certificate, signed in: an access change, approved. A test email
+  // reaches it at once.
+  await fetch(`${mailpit}/messages`, { method: "DELETE" });
+  await goTo(page, "Lanvoy", "Email");
+  await expect(page.getByTestId("mail-settings")).toHaveText(
+    "Email is not set up.",
+  );
+  await page.getByLabel(/Mail server/).fill("127.0.0.1");
+  await page.getByLabel("Port", { exact: true }).fill("1025");
+  await page
+    .getByLabel(/authority certificate/)
+    .fill(readFileSync(mailAuthority, "utf8"));
+  await page.getByLabel(/User name/).fill("lanvoy");
+  await page.getByLabel("Its password").fill("correct-horse-battery");
+  await page.getByLabel(/^From/).fill("lanvoy@lab.invalid");
+  await page.getByLabel(/^To,/).fill("ops@lab.invalid");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(
+    page.getByText(
+      "Send Lanvoy's emails through 127.0.0.1:1025 with STARTTLS, signed in as lanvoy, from lanvoy@lab.invalid to ops@lab.invalid",
+    ),
+  ).toBeVisible();
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await goTo(page, "Lanvoy", "Email");
+  await expect(page.getByTestId("mail-settings")).toContainText(
+    "Emails go through 127.0.0.1:1025 with STARTTLS",
+  );
+  await page.getByRole("button", { name: "Send a test email" }).click();
+  await expect(
+    page.getByText(/The mail server took the test email/),
+  ).toBeVisible();
+  await expect
+    .poll(async () => (await inbox()).map((e) => e.Subject))
+    .toContain("Lanvoy: a test email");
 
   // Connecting lab-1: an access change, approved.
   await goTo(page, "Infrastructure", "Connect a machine");
@@ -976,8 +1036,40 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(ada.getByTestId("asset-summary")).toHaveText(
     `switch; in use; Bucharest / Room 2 / Rack A3, unit 40; warranty ends ${ends}, soon`,
   );
+
+  // The warranty's flag waits on the Flags page, on the switch. Ada
+  // acknowledges it with a note: it waits apart, and counts no more. Grace,
+  // an admin, withdraws the acknowledgment, and it is new again.
+  const warrantyText = `The warranty of Core switch (IT-0042) ends on ${ends}.`;
+  await goTo(ada, "Flags");
+  const adaNew = ada
+    .getByRole("region", { name: "New" })
+    .getByRole("listitem")
+    .filter({ hasText: warrantyText });
+  await expect(adaNew).toContainText("on Core switch");
+  await adaNew.getByRole("button", { name: "Acknowledge" }).click();
+  const panel = ada.getByRole("dialog", { name: warrantyText });
+  await panel.getByLabel(/^Note/).fill("The renewal is ordered.");
+  await panel.getByRole("button", { name: "Acknowledge" }).click();
+  await expect(panel).toHaveCount(0);
   await expect(
-    ada.getByText(`The warranty of Core switch (IT-0042) ends on ${ends}.`),
+    ada
+      .getByRole("region", { name: "Acknowledged, until their condition ends" })
+      .getByRole("listitem")
+      .filter({ hasText: warrantyText }),
+  ).toContainText(/Acknowledged by Ada Example .*: “The renewal is ordered\.”/);
+  await goTo(page, "Flags");
+  await page
+    .getByRole("region", { name: "Acknowledged, until their condition ends" })
+    .getByRole("listitem")
+    .filter({ hasText: warrantyText })
+    .getByRole("button", { name: "Withdraw" })
+    .click();
+  await expect(
+    page
+      .getByRole("region", { name: "New" })
+      .getByRole("listitem")
+      .filter({ hasText: warrantyText }),
   ).toBeVisible();
 
   await addAsset({ Name: "Old laptop", Kind: "laptop" });
@@ -1104,6 +1196,15 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
         .filter({ hasText: edit }),
     ).toHaveCount(1);
   }
+  await expect(
+    page
+      .getByRole("row")
+      .filter({ hasText: "flag acknowledged" })
+      .filter({ hasText: `${warrantyText} Note: The renewal is ordered.` }),
+  ).toHaveCount(1);
+  await expect(
+    page.getByRole("row").filter({ hasText: "acknowledgment withdrawn" }),
+  ).toHaveCount(1);
 
   // Scopes: Ada, an engineer without a scope on lab-1, needs approval to
   // change it; with the whole scope Grace gives her, she needs none; once
@@ -1400,11 +1501,16 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible();
   await approveOwn(page);
   await startAndSucceed(page, 180_000);
+  await goTo(page, "Flags");
   await expect(
-    page.getByText(
-      /lab-pve, a backup server of the cluster lab-pve, is a member of that cluster/,
-    ),
-  ).toBeVisible();
+    page
+      .getByRole("region", { name: "New" })
+      .getByRole("listitem")
+      .filter({
+        hasText:
+          /lab-pve, a backup server of the cluster lab-pve, is a member of that cluster/,
+      }),
+  ).toContainText("on lab-pve");
   await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await expect(page.getByTestId("backup-attachment")).toContainText(
@@ -1504,6 +1610,18 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     "web-ct, deleted",
     { timeout: 60_000 },
   );
+
+  // Lanvoy emailed its act-now flags, which no one acknowledged, to the
+  // lab's mail server, with a link to its Flags page.
+  const flagEmails = (await inbox()).filter((e) =>
+    e.Subject.endsWith(" to act on now"),
+  );
+  expect(flagEmails.length).toBeGreaterThan(0);
+  const emailed = await Promise.all(flagEmails.map((e) => emailText(e.ID)));
+  expect(emailed.join("\n")).toContain(
+    "Lanvoy is not backed up: no backup destination is set.",
+  );
+  expect(emailed.join("\n")).toContain("https://192.168.150.1:8444/flags");
 
   // The history, filtered by person: Grace's changes, approvals and runs.
   await goTo(page, "History");
