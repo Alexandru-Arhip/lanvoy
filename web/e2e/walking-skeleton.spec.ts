@@ -27,6 +27,23 @@ const secret = process.env.LANVOY_E2E_SECRET ?? "";
 let lastStep = Number(process.env.LANVOY_E2E_LAST_STEP ?? "0");
 
 /** A code no one used yet: each works once, so this waits for a new step. */
+/**
+ * Opens a page as a person would: its section in the rail, then the page in
+ * the section's tabs; a section of one page has no tabs.
+ */
+async function goTo(page: Page, section: string, label?: string) {
+  await page
+    .getByRole("navigation", { name: "Sections" })
+    .getByRole("link", { name: section, exact: true })
+    .click();
+  if (label !== undefined) {
+    await page
+      .getByRole("navigation", { name: section })
+      .getByRole("link", { name: label, exact: true })
+      .click();
+  }
+}
+
 async function freshCode(): Promise<string> {
   while (step() <= lastStep) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -191,10 +208,12 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await page.getByLabel("Password").fill("correct horse battery");
   await page.getByLabel(/Code/).fill(await freshCode());
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Machines" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Machines", level: 1 }),
+  ).toBeVisible();
 
   // Registering the emergency keys: an access change, approved.
-  await page.getByRole("link", { name: "Emergency keys" }).click();
+  await goTo(page, "Lanvoy", "Emergency keys");
   await page
     .getByLabel(/Keys to register/)
     .fill(process.env.LANVOY_E2E_EMERGENCY_KEY ?? "");
@@ -204,7 +223,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await startAndSucceed(page);
 
   // Connecting lab-1: an access change, approved.
-  await page.getByRole("link", { name: "Connect a machine" }).click();
+  await goTo(page, "Infrastructure", "Connect a machine");
   await page.getByLabel("Address").fill(lab1);
   await page.getByLabel(/User name/).fill("debian");
   await page.getByLabel(/private key/).fill(readFileSync(labKey, "utf8"));
@@ -218,7 +237,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await startAndSucceed(page);
 
   // Its live state.
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(page.getByRole("heading", { name: "lab-1" })).toBeVisible();
   await expect(page.getByTestId("time-zone")).toHaveText("Etc/UTC");
@@ -232,7 +251,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await startAndSucceed(page);
 
   // Changing its time zone: no approval needed. Then undoing it.
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(page.getByTestId("machine-state")).toHaveText("adopted");
   await page.getByLabel("New time zone").fill("Europe/Bucharest");
@@ -248,7 +267,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await startAndSucceed(page);
 
   // A change by hand appears live, then in the history as an outside change.
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(page.getByTestId("time-zone")).toHaveText("Etc/UTC");
   byHand("America/New_York");
@@ -260,7 +279,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(outside).toContainText("time zone: Etc/UTC → America/New_York");
 
   // The update window, set from the Updates page as a plain change.
-  await page.getByRole("link", { name: "Updates", exact: true }).click();
+  await goTo(page, "Lanvoy", "Updates");
   await expect(page.getByTestId("window")).toHaveText(
     "Fixes install themselves every day, from 03:00 to 05:00 UTC.",
   );
@@ -280,14 +299,14 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     page.getByText(/Install fixes Monday, from 22:00 to 00:00 UTC/),
   ).toBeVisible();
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Updates", exact: true }).click();
+  await goTo(page, "Lanvoy", "Updates");
   await expect(page.getByTestId("window")).toHaveText(
     "Fixes install themselves Monday, from 22:00 to 00:00 UTC.",
   );
 
   // A terminal on lab-1, signed in as Grace's own account, which adopting
   // put there.
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await page.getByRole("link", { name: "Open a terminal" }).click();
   await expect(page.getByTestId("terminal-state")).toHaveText(
@@ -303,7 +322,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // lab-1's services: ssh runs, and its logs show Grace's sign-in for the
   // terminal; restarting systemd-timesyncd, which no other unit needs,
   // needs no approval, and it runs again.
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(page.getByTestId("service-ssh.service")).toContainText(
     "running",
@@ -332,7 +351,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     ),
   ).toBeVisible({ timeout: 30_000 });
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(
     page.getByTestId("service-systemd-timesyncd.service"),
@@ -340,7 +359,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
 
   // A local user on lab-1: created, then removed with its files, which
   // needs approval.
-  await page.getByRole("link", { name: "Local users" }).click();
+  await goTo(page, "Infrastructure", "Local users");
   await page.getByLabel("User name").fill("svc-walk");
   await page.getByLabel("What it is for").fill("The walk's service");
   await page
@@ -351,7 +370,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await page.getByRole("checkbox", { name: "lab-1" }).check();
   await page.getByRole("button", { name: "Preview creating" }).click();
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Local users" }).click();
+  await goTo(page, "Infrastructure", "Local users");
   await expect(page.getByTestId("local-user-svc-walk")).toContainText(
     "signs in",
   );
@@ -360,23 +379,20 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .click();
   await approveOwn(page);
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Local users" }).click();
+  await goTo(page, "Infrastructure", "Local users");
   await expect(
     page.getByText("Lanvoy has created no local user yet."),
   ).toBeVisible();
 
   // lab-1's time servers set by Lanvoy, then the distribution's again.
-  const settings = page.getByRole("link", {
-    name: "Time servers, console and DNS servers",
-  });
-  await settings.click();
+  await goTo(page, "Lanvoy", "Time servers, console and DNS servers");
   await page.getByRole("checkbox", { name: "lab-1" }).check();
   await page.getByLabel(/Time servers, one per line/).fill("192.168.150.1");
   await page
     .getByRole("button", { name: "Preview setting the time servers" })
     .click();
   await startAndSucceed(page);
-  await settings.click();
+  await goTo(page, "Lanvoy", "Time servers, console and DNS servers");
   await expect(page.getByTestId("settings-lab-1")).toContainText(
     "192.168.150.1, set by Lanvoy",
   );
@@ -387,7 +403,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     })
     .click();
   await startAndSucceed(page);
-  await settings.click();
+  await goTo(page, "Lanvoy", "Time servers, console and DNS servers");
   await expect(page.getByTestId("settings-lab-1")).toContainText(
     "pool.ntp.org",
   );
@@ -396,16 +412,15 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   );
 
   // A package on lab-1, installed from Debian's repositories, then removed.
-  const packages = page.getByRole("link", { name: "Packages", exact: true });
-  await packages.click();
+  await goTo(page, "Infrastructure", "Packages");
   await page.getByRole("checkbox", { name: "lab-1" }).check();
   await page.getByLabel(/Package names/).fill("htop");
   await page.getByRole("button", { name: "Preview installing" }).click();
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(page.getByTestId("packages")).toContainText("htop");
-  await packages.click();
+  await goTo(page, "Infrastructure", "Packages");
   await page.getByRole("checkbox", { name: "lab-1" }).check();
   await page.getByLabel(/Package names/).fill("htop");
   await page.getByRole("button", { name: "Preview removing" }).click();
@@ -414,19 +429,19 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // Docker, installed from Debian's repositories, shows on lab-1's page,
   // running no containers; the lab test runs containers. Removed again, its
   // bridge goes with lab-1's restart below.
-  await packages.click();
+  await goTo(page, "Infrastructure", "Packages");
   await page.getByRole("checkbox", { name: "lab-1" }).check();
   await page.getByLabel(/Package names/).fill("docker.io");
   await page.getByRole("button", { name: "Preview installing" }).click();
   await approveIfAsked(page);
   await startAndSucceed(page, 300_000);
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(page.getByTestId("docker")).toContainText(
     "Docker runs no containers.",
     { timeout: 90_000 },
   );
-  await packages.click();
+  await goTo(page, "Infrastructure", "Packages");
   await page.getByRole("checkbox", { name: "lab-1" }).check();
   await page.getByLabel(/Package names/).fill("docker.io");
   await page.getByRole("button", { name: "Preview removing" }).click();
@@ -464,7 +479,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     "https://127.0.0.1:6443",
     `https://${lab1}:6443`,
   );
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByLabel("Kubeconfig", { exact: true }).fill(kubeconfig);
   await page.getByLabel(/Name, if not/).fill("walk");
   await page
@@ -472,7 +487,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .click();
   await approveOwn(page);
   await startAndSucceed(page, 120_000);
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "walk" }).click();
   await expect(page.getByTestId("workload-hello")).toContainText("2 of 2", {
     timeout: 60_000,
@@ -484,7 +499,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     ),
   ).toBeVisible({ timeout: 30_000 });
   await startAndSucceed(page, 300_000);
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "walk" }).click();
   await page
     .getByTestId("workload-hello")
@@ -504,7 +519,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
 
   // lab-1's updates show on its page; restarting it needs approval, and the
   // step waits until it answers again.
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(page.getByTestId("updates")).toContainText(/waiting|No update/, {
     timeout: 60_000,
@@ -521,7 +536,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // The address plan: the lab's subnet, its DHCP pool reserved, lab-1's
   // address assigned; the next free address skips them, and the subnet stays
   // while it holds the assignment.
-  await page.getByRole("link", { name: "Address plan" }).click();
+  await goTo(page, "Infrastructure", "Address plan");
   await page.getByLabel("Range").fill("192.168.150.0/24");
   await page.getByLabel("Gateway").fill("192.168.150.1");
   await page.getByLabel(/DNS servers/).fill("192.168.150.1");
@@ -549,7 +564,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .getByRole("button", { name: "Remove 192.168.150.0/24" })
     .click();
   await expect(labSubnet.getByRole("alert")).toContainText("move them first");
-  await page.getByRole("link", { name: "History" }).click();
+  await goTo(page, "History");
   await expect(
     page.getByText("address 192.168.150.11: none → lab-1 eth0"),
   ).toBeVisible();
@@ -557,7 +572,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // An address lab-1 talks to outside the plan shows among the subnet's
   // unknown addresses until it is assigned to the device it is.
   onLab1("ping -c 1 -W 2 192.168.150.12");
-  await page.getByRole("link", { name: "Address plan" }).click();
+  await goTo(page, "Infrastructure", "Address plan");
   await expect(labSubnet.getByTestId("unknown")).toContainText(
     "192.168.150.12",
     { timeout: 60_000 },
@@ -572,7 +587,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
 
   // lab-1's page shows its network as read, its card named enp1s0; the plan's
   // eth0 is a disagreement until the plan is fixed.
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(page.getByTestId("interface-enp1s0")).toContainText(
     "192.168.150.11/24",
@@ -589,14 +604,14 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await page.getByRole("button", { name: "Preview setting them up" }).click();
   await expect(page.getByText(/reverts on its own/)).toBeVisible();
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(page.getByTestId("lanvoy-interfaces")).toContainText(
     "br0: bridge over enp6s0",
   );
   await page.getByRole("button", { name: "Remove br0" }).click();
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(page.getByTestId("network-changes")).toContainText(
     "Lanvoy set up no bond, bridge or VLAN interface here.",
@@ -604,7 +619,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
 
   // lab-1 takes its subnet's DNS servers from the plan, under the timer,
   // then its own back.
-  await settings.click();
+  await goTo(page, "Lanvoy", "Time servers, console and DNS servers");
   await page.getByRole("checkbox", { name: "lab-1" }).check();
   await page
     .getByRole("button", {
@@ -612,12 +627,12 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     })
     .click();
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await expect(page.getByTestId("resolvers")).toHaveText(
     "192.168.150.1, set by Lanvoy; as the plan gives 192.168.150.0/24",
   );
-  await settings.click();
+  await goTo(page, "Lanvoy", "Time servers, console and DNS servers");
   await page.getByRole("checkbox", { name: "lab-1" }).check();
   await page
     .getByRole("button", { name: "Preview giving them back their own" })
@@ -626,15 +641,14 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
 
   // The catalog lists each version until its support ends; an admin sets
   // the company's proxy for its downloads, then takes it away.
-  const catalog = page.getByRole("link", { name: "Catalog", exact: true });
-  await catalog.click();
+  await goTo(page, "Infrastructure", "Catalog");
   await expect(page.getByTestId("release-debian-13")).toContainText(
     "Debian 132028-08-09",
   );
   await page.getByLabel(/HTTPS proxy/).fill("http://proxy.example.com:3128");
   await page.getByRole("button", { name: "Preview setting the proxy" }).click();
   await startAndSucceed(page);
-  await catalog.click();
+  await goTo(page, "Infrastructure", "Catalog");
   await expect(page.getByTestId("proxy")).toHaveText(
     "Lanvoy downloads through http://proxy.example.com:3128.",
   );
@@ -649,9 +663,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // the hardware, the firmware and the identity, and Lanvoy powers it on,
   // then forces it off.
   const connectInterface = async (protocol: string, address: string) => {
-    await page
-      .getByRole("link", { name: "Connect a management interface" })
-      .click();
+    await goTo(page, "Infrastructure", "Connect a management interface");
     await page.getByLabel("Protocol").selectOption(protocol);
     await page.getByLabel(/Interface address/).fill(address);
     await page.getByLabel("User name on the interface").fill("admin");
@@ -673,7 +685,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .replaceAll("-", "")
     .toUpperCase();
   const toMetal = async () => {
-    await page.getByRole("link", { name: "Machines" }).click();
+    await goTo(page, "Infrastructure", "Machines");
     await page.getByRole("link", { name: metalSerial }).click();
   };
   const power = page.getByTestId("power");
@@ -818,7 +830,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
 
   // A cluster of lab-metal alone, previewed: Proxmox VE installed on it, and
   // the cluster created; make lab-cluster forms one of three members.
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByLabel("Cluster name").fill("metal");
   await page.getByRole("checkbox", { name: metalSerial }).check();
   await page.getByLabel(`Host name of ${metalSerial}`).fill("metal-pve");
@@ -842,7 +854,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // A USB stick, for a machine without virtual media: made on the machines
   // list for the lab's subnet, it waits there, its image ready to download;
   // make lab-install starts lab-metal from one.
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   const sticks = page.getByTestId("sticks");
   await sticks.getByRole("button", { name: "Make a USB stick" }).click();
   const made = sticks.getByTestId("sticks-waiting").getByRole("row").nth(1);
@@ -856,7 +868,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
 
   // People: Grace creates Ada, who sets her account up from a setup link in
   // a browser of her own and signs in; once disabled, she is signed out.
-  await page.getByRole("link", { name: "People" }).click();
+  await goTo(page, "Lanvoy", "People");
   await page.getByLabel("Name", { exact: true }).fill("Ada Example");
   await page.getByLabel(/User name/).fill("ada");
   await page.getByRole("button", { name: "Preview the change" }).click();
@@ -865,7 +877,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible();
   await approveOwn(page);
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "People" }).click();
+  await goTo(page, "Lanvoy", "People");
   await page
     .getByTestId("person-ada")
     .getByRole("button", { name: "Make a setup code" })
@@ -898,7 +910,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .getByLabel("Code from the authenticator app")
     .fill(code(adaSecret, adaStep));
   await ada.getByRole("button", { name: "Sign in" }).click();
-  await expect(ada.getByRole("link", { name: "People" })).toBeVisible();
+  await expect(ada.getByRole("navigation", { name: "Sections" })).toBeVisible();
 
   // The inventory: Grace, an admin, defines a site, a room and a rack in
   // it. Ada, an engineer, enters a switch at a rack position, with its
@@ -906,7 +918,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // retires a laptop, deletes an asset entered by mistake, finds
   // lab-metal's asset, and imports a spreadsheet. The history shows each
   // edit.
-  await page.getByRole("link", { name: "Places" }).click();
+  await goTo(page, "Records", "Places");
   const addPlace = async (within: string, name: string, rack: boolean) => {
     await page.getByRole("combobox", { name: /^In/ }).selectOption(within);
     await page.getByRole("textbox", { name: "Name" }).fill(name);
@@ -921,7 +933,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(
     page.getByTestId("place-Bucharest / Room 2 / Rack A3"),
   ).toContainText("Rack A3, a rack of 42 units");
-  await ada.getByRole("link", { name: "Places" }).click();
+  await goTo(ada, "Records", "Places");
   await expect(ada.getByText(/Only admins define places/)).toBeVisible();
   await expect(ada.getByRole("button", { name: "Add the place" })).toHaveCount(
     0,
@@ -931,10 +943,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .toISOString()
     .slice(0, 10);
   const addAsset = async (fields: Record<string, string>) => {
-    await ada
-      .getByRole("navigation")
-      .getByRole("link", { name: "Inventory", exact: true })
-      .click();
+    await goTo(ada, "Records", "Inventory");
     for (const [label, value] of Object.entries(fields)) {
       const select = ada.getByRole("combobox", {
         name: new RegExp(`^${label}`),
@@ -1009,10 +1018,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     return readFileSync(await (await download).path(), "utf8");
   };
   const importSheet = async (text: string, counts: string) => {
-    await ada
-      .getByRole("navigation")
-      .getByRole("link", { name: "Inventory", exact: true })
-      .click();
+    await goTo(ada, "Records", "Inventory");
     await ada.getByRole("link", { name: "import a spreadsheet" }).click();
     await ada.getByLabel("Spreadsheet").setInputFiles({
       name: "assets.csv",
@@ -1021,10 +1027,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     });
     await expect(ada.getByTestId("import-counts")).toHaveText(counts);
   };
-  await ada
-    .getByRole("navigation")
-    .getByRole("link", { name: "Inventory", exact: true })
-    .click();
+  await goTo(ada, "Records", "Inventory");
   const laptopID = (
     (await ada
       .getByRole("link", { name: "Old laptop" })
@@ -1055,10 +1058,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(ada.getByTestId("import-line-6")).toContainText(
     `the serial number ${metalSerial.toLowerCase()} is ${metalSerial}'s already`,
   );
-  await page
-    .getByRole("navigation")
-    .getByRole("link", { name: "Inventory", exact: true })
-    .click();
+  await goTo(page, "Records", "Inventory");
   await expect(page.getByRole("link", { name: "Old laptop" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Printer" })).toHaveCount(0);
   await ada.getByRole("button", { name: "Write 4 rows" }).click();
@@ -1069,10 +1069,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(page.getByRole("link", { name: "Printer" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Copy" })).toHaveCount(0);
 
-  await ada
-    .getByRole("navigation")
-    .getByRole("link", { name: "Inventory", exact: true })
-    .click();
+  await goTo(ada, "Records", "Inventory");
   await ada
     .getByRole("combobox", { name: "Show state" })
     .selectOption("retired");
@@ -1088,7 +1085,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     ada.getByRole("button", { name: "Write 0 rows" }),
   ).toBeDisabled();
 
-  await page.getByRole("link", { name: "History" }).click();
+  await goTo(page, "History");
   for (const edit of [
     "place Bucharest / Room 2 / Rack A3: none → a rack of 42 units in Bucharest / Room 2",
     "asset Core switch (IT-0042): none → switch, in use",
@@ -1112,7 +1109,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // change it; with the whole scope Grace gives her, she needs none; once
   // Grace marks lab-1, every change there needs approval again.
   const adaPreviewsAZone = async (zone: string) => {
-    await ada.getByRole("link", { name: "Machines" }).click();
+    await goTo(ada, "Infrastructure", "Machines");
     await ada.getByRole("link", { name: "lab-1" }).click();
     await ada.getByLabel("New time zone").fill(zone);
     await ada.getByRole("button", { name: "Preview the change" }).click();
@@ -1125,7 +1122,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     ada.getByText("it reaches outside its requester's scopes: lab-1"),
   ).toBeVisible();
 
-  await page.getByRole("link", { name: "People" }).click();
+  await goTo(page, "Lanvoy", "People");
   await page
     .getByRole("combobox", { name: /^Person/ })
     .selectOption({ label: "Ada Example (ada)" });
@@ -1145,7 +1142,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toHaveCount(0);
   await startAndSucceed(ada);
 
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-1" }).click();
   await page
     .getByRole("button", { name: "Make every change need approval" })
@@ -1156,7 +1153,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(
     ada.getByText("lab-1 needs approval for every change"),
   ).toBeVisible();
-  await page.getByRole("link", { name: "People" }).click();
+  await goTo(page, "Lanvoy", "People");
 
   await page
     .getByTestId("person-ada")
@@ -1172,7 +1169,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
 
   // lab-pve, a lone Proxmox VE host Lanvoy does not reach yet, connected as
   // a cluster of one through its address, with the lab's key for it.
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByLabel("Address of a member").fill(labPVE);
   await page.getByLabel(/^User name for the members/).fill("debian");
   await page.getByLabel(/private key/).fill(readFileSync(labKey, "utf8"));
@@ -1187,7 +1184,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible();
   await approveOwn(page);
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await expect(
     page.getByRole("row").filter({ hasText: "lab-pve" }),
   ).toContainText("1 of 1 member online");
@@ -1211,7 +1208,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // previewed; the container stays, stopped, for the backups below. make
   // lab-cluster runs every action on storage that takes snapshots, and
   // maintenance on three members.
-  await page.getByRole("link", { name: "Catalog", exact: true }).click();
+  await goTo(page, "Infrastructure", "Catalog");
   const debianTemplate = page.getByTestId("image-debian-13-template");
   if (!(await debianTemplate.textContent())?.includes("checked")) {
     await debianTemplate
@@ -1219,7 +1216,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
       .click();
   }
   await expect(debianTemplate).toContainText("checked", { timeout: 300_000 });
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await page.getByLabel("Kind").selectOption({ label: "Container" });
   await page.getByLabel("Guest name").fill("web-ct");
@@ -1244,7 +1241,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible();
   await startAndSucceed(page, 600_000);
   const webCT = async () => {
-    await page.getByRole("link", { name: "Machines" }).click();
+    await goTo(page, "Infrastructure", "Machines");
     await page.getByRole("link", { name: "web-ct", exact: true }).click();
     await expect(page.getByTestId("guest-actions")).toBeVisible();
   };
@@ -1260,7 +1257,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // available, holding web-ct. lab-pve, a cluster of one, has nowhere to move
   // web-ct: its maintenance waits for the choice to shut it down, then shows
   // it stopping.
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   const local = page.getByTestId("storage-local");
   await expect(local).toContainText("/var/lib/vz");
@@ -1306,7 +1303,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // A ZFS pool on lab-pve's two empty disks: Lanvoy suggests a mirror, with
   // its reason, creates it and adds it to the cluster; the page shows it
   // healthy, then it is destroyed. make lab-cluster replaces a disk.
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   const create = page.getByTestId("create-pool");
   await create
@@ -1332,7 +1329,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible({ timeout: 30_000 });
   await approveOwn(page);
   await startAndSucceed(page, 180_000);
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await expect(page.getByTestId("pool-lab-pve-walk")).toContainText("ONLINE");
   await expect(page.getByTestId("storage-walk")).toContainText(
@@ -1346,7 +1343,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible({ timeout: 30_000 });
   await approveOwn(page);
   await startAndSucceed(page, 180_000);
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await expect(page.getByTestId("storage-local")).toBeVisible();
   await expect(page.getByTestId("pool-lab-pve-walk")).toHaveCount(0);
@@ -1357,7 +1354,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // the cluster it backs up, which the preview says and a flag keeps. The
   // key's printable copy opens once. make lab-cluster attaches a backup
   // server of its own, on lab-metal.
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await create
     .getByRole("checkbox", { name: /^\/dev\/vdd \(.*\), empty$/ })
@@ -1374,7 +1371,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .click();
   await approveOwn(page);
   await startAndSucceed(page, 180_000);
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await page
     .getByRole("button", { name: "Preview connecting it as a backup server" })
@@ -1386,7 +1383,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible({ timeout: 30_000 });
   await approveOwn(page);
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   const attach = page.getByTestId("attach-backup-server");
   await expect(attach.getByLabel("ZFS pool for the datastore")).toHaveValue("");
@@ -1408,7 +1405,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
       /lab-pve, a backup server of the cluster lab-pve, is a member of that cluster/,
     ),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Machines" }).click();
+  await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await expect(page.getByTestId("backup-attachment")).toContainText(
     "Attached to the cluster lab-pve as the storage lab-pve, in the datastore lab-pve",
@@ -1440,7 +1437,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   // needs approval. Deleting web-ct takes it out of the job, which goes, and
   // its backup stays. make lab-cluster runs a job on its schedule, verifies
   // its backups and restores a guest as new.
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await expect(page.getByTestId("unprotected-guests")).toContainText("web-ct");
   const job = page.getByTestId("set-up-job");
@@ -1457,7 +1454,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible({ timeout: 30_000 });
   await approveOwn(page);
   await startAndSucceed(page);
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await expect(page.getByTestId("backup-job-walk")).toContainText(
     "every day at 01:00",
@@ -1469,7 +1466,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     page.getByText(/Back up web-ct on lab-pve now, as the job walk does/),
   ).toBeVisible({ timeout: 30_000 });
   await startAndSucceed(page, 300_000);
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await expect(page.getByTestId("backup-runs")).toContainText(
     "walklab-pveLanvoy, at onceweb-ct backed up",
@@ -1500,7 +1497,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     .click();
   await approveOwn(page);
   await startAndSucceed(page, 180_000);
-  await page.getByRole("link", { name: "Clusters" }).click();
+  await goTo(page, "Infrastructure", "Clusters");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await expect(page.getByTestId("backup-job-walk")).toHaveCount(0);
   await expect(page.getByTestId("backed-up-web-ct")).toContainText(
@@ -1509,7 +1506,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   );
 
   // The history, filtered by person: Grace's changes, approvals and runs.
-  await page.getByRole("link", { name: "History" }).click();
+  await goTo(page, "History");
   await page.getByLabel("Person").fill("1");
   await page.getByRole("button", { name: "Filter" }).click();
   await expect(page).toHaveURL(/person=1/);

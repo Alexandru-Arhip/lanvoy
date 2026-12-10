@@ -18,3 +18,14 @@ class QuietWebSocket {
   }
 }
 vi.stubGlobal("WebSocket", QuietWebSocket);
+
+// jsdom has no media queries; the system asks for the light theme. Set on
+// the window itself, so unstubbing the globals after each test keeps it.
+Object.defineProperty(window, "matchMedia", {
+  value: (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }),
+});
