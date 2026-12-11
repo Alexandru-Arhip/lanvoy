@@ -19,6 +19,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/install"
+	"github.com/Alexandru-Arhip/lanvoy/internal/kube"
 	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
@@ -521,6 +522,14 @@ func labGuests(t *testing.T, svc *Service, engine *changes.Engine, grace int64, 
 			t.Errorf("%s is still a guest", name)
 		}
 	}
+
+	// Tracing: k3s on a guest of its own, lab-k3s, from the release the
+	// Kubernetes lab test checks, running a deployment, then connected. Its
+	// node is lab-k3s, a guest whose member hosts it now; that member is
+	// physical, with its asset; so a pod of the deployment traces down to
+	// the member's asset, and the member up to lab-k3s and its pod. Then
+	// lab-k3s goes.
+	labTraceAGuestsNode(t, svc, engine, grace, c, create)
 
 	// A virtual machine Lanvoy never reaches fails its first boot, with its
 	// console's last output.
@@ -1084,4 +1093,110 @@ func labSystemDisk(t *testing.T, svc *Service, engine *changes.Engine, grace int
 func (m MemberSpec) links0() string {
 	link0, _ := m.links()
 	return link0
+}
+
+// labTraceWorkload is the deployment lab-k3s runs, from the image k3s's
+// air-gap images hold, so nothing is pulled.
+const labTraceWorkload = `apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      containers:
+      - {name: web, image: ` + labBusyBox + `, imagePullPolicy: Never, command: ["sh", "-c", "while true; do sleep 5; done"]}
+`
+
+// labTraceAGuestsNode installs k3s on a guest of its own, connects it, and
+// checks the relations a trace follows: the node is the guest, the guest runs
+// on its member, the member is physical, with its asset.
+func labTraceAGuestsNode(t *testing.T, svc *Service, engine *changes.Engine, grace int64, c Cluster,
+	create func(kind, name string, memory, disk int64, subnet int64) (CreateGuestParameters, changes.Report)) {
+	ctx := t.Context()
+	k3s := labK3sDownload(t, "k3s", labK3sSum)
+	images := labK3sDownload(t, labK3sImages, labK3sImagesSum)
+	if _, report := create(proxmox.VirtualMachine, "lab-k3s", 2<<30, 8<<30, 2); report.State != changes.Succeeded {
+		t.Fatalf("creating lab-k3s: %+v", report.Steps)
+	}
+	id, err := svc.guestNamed(ctx, c.ID, "lab-k3s")
+	if err != nil || id == 0 {
+		t.Fatalf("lab-k3s is not recorded: %v", err)
+	}
+	node, err := svc.Machine(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := func(script string, stdin []byte) string {
+		t.Helper()
+		out, err := svc.runAsLanvoy(ctx, node, script, stdin)
+		if err != nil {
+			t.Fatalf("%s on lab-k3s: %v: %s", script, err, out)
+		}
+		return string(out)
+	}
+	on("sudo -n install -D -m 0755 /dev/stdin /usr/local/bin/k3s", k3s)
+	on("sudo -n install -D -m 0644 /dev/stdin /var/lib/rancher/k3s/agent/images/"+labK3sImages, images)
+	on("sudo -n tee /etc/systemd/system/k3s.service >/dev/null",
+		[]byte(labK3sUnit("server --disable=traefik,servicelb,metrics-server --tls-san="+node.Address)))
+	on("sudo -n systemctl daemon-reload && sudo -n systemctl enable --now k3s.service 2>&1", nil)
+	kubectl := "sudo -n /usr/local/bin/k3s kubectl "
+	on(`for _ in $(seq 180); do [ "$(`+kubectl+`get nodes --no-headers 2>/dev/null | wc -l)" -eq 1 ] && break; sleep 1; done
+`+kubectl+`wait --for=condition=Ready node --all --timeout=300s`, nil)
+	on(kubectl+"apply -f -", []byte(labTraceWorkload))
+	on(kubectl+"-n shop rollout status deployment/web --timeout=300s", nil)
+	kubeconfig := strings.ReplaceAll(on("sudo -n cat /etc/rancher/k3s/k3s.yaml", nil), "https://127.0.0.1:6443", "https://"+node.Address+":6443")
+	params, err := svc.ConnectKubernetesParametersFor(ctx, []byte(kubeconfig), "", "lab-k3s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, report := labStep(t, svc, engine, grace, ConnectKubernetesKind, params); report.State != changes.Succeeded {
+		t.Fatalf("connecting lab-k3s's Kubernetes: %+v", report.Steps)
+	}
+	clusters, err := svc.KubernetesClusters(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(clusters, func(k KubernetesCluster) bool { return k.Name == "lab-k3s" })
+	if i < 0 || clusters[i].Read == nil || len(clusters[i].Read.Nodes) != 1 {
+		t.Fatalf("lab-k3s's Kubernetes: %+v", clusters)
+	}
+	k := clusters[i]
+	web := slices.IndexFunc(k.Read.Workloads, func(w kube.Workload) bool { return w.Namespace == "shop" && w.Name == "web" })
+	if web < 0 || len(k.Read.Workloads[web].Pods) != 1 || k.Read.Workloads[web].Pods[0].Node != k.Read.Nodes[0].Name {
+		t.Fatalf("the deployment web: %+v", k.Read.Workloads)
+	}
+	traces, err := svc.TraceNodes(ctx, k.Read.Nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err = svc.Machine(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := svc.Machine(ctx, node.Cluster.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asset int64
+	if err := svc.db.QueryRow(ctx, "SELECT id FROM facts.assets WHERE machine_id = $1", member.ID).Scan(&asset); err != nil {
+		t.Errorf("%s, hosting lab-k3s, has no asset: %v", member.HostName, err)
+	}
+	t.Logf("the pod %s runs on the node %s, traced to %+v; lab-k3s runs on %s, physical %v, asset %d",
+		k.Read.Workloads[web].Pods[0].Name, k.Read.Nodes[0].Name, traces[0], member.HostName, member.Physical(), asset)
+	if traces[0].Machine != id || traces[0].Physical != member.ID || !member.Physical() {
+		t.Errorf("lab-k3s's node traces to %+v, want lab-k3s %d on %s %d", traces[0], id, member.HostName, member.ID)
+	}
+	if _, report := labStep(t, svc, engine, grace, DeleteGuestKind, DeleteGuestParameters{Machine: id, RequestedBy: grace}); report.State != changes.Succeeded {
+		t.Fatalf("deleting lab-k3s: %+v", report.Steps)
+	}
 }

@@ -118,7 +118,7 @@ func TestLabUpdates(t *testing.T) {
 		t.Fatalf("observe: %v", err)
 	}
 	svc.pendingWork.Wait()
-	entries, _ := history.List(ctx, svc.db, history.Filter{Machine: ids["lab-1"]})
+	entries, _ := history.List(ctx, svc.db, history.Filter{Thing: history.Thing{Kind: history.MachineThing, ID: ids["lab-1"]}})
 	if !slices.ContainsFunc(entries, func(e history.Entry) bool {
 		return e.Kind == history.OutsideChange && strings.HasPrefix(e.Summary, "updates: ") && strings.Contains(e.Summary, first.Name+" "+first.To)
 	}) {

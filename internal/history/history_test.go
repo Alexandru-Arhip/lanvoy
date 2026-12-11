@@ -3,6 +3,7 @@ package history
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,11 +132,11 @@ func TestTheHistoryFiltersByMachine(t *testing.T) {
 
 	// The connect change targets an address; it belongs to the machine it
 	// connected.
-	got := kinds(w.list(t, Filter{Machine: w.lab1}))
+	got := kinds(w.list(t, Filter{Thing: Thing{Kind: MachineThing, ID: w.lab1}}))
 	if want := []string{Run, Change, Run, SelfApproval, AccessChange}; !slices.Equal(got, want) {
 		t.Errorf("lab-1's history lists %v, want %v", got, want)
 	}
-	if got := kinds(w.list(t, Filter{Machine: w.lab2})); !slices.Equal(got, []string{MachineLost, OutsideChange}) {
+	if got := kinds(w.list(t, Filter{Thing: Thing{Kind: MachineThing, ID: w.lab2}})); !slices.Equal(got, []string{MachineLost, OutsideChange}) {
 		t.Errorf("lab-2's history lists %v, want the machine lost and the outside change", got)
 	}
 }
@@ -205,5 +206,106 @@ func TestARecoveryIsTheConsolesDoing(t *testing.T) {
 	if e.Kind != Recovery || e.Who() != "the Lanvoy machine's console" || e.AboutPersonName != "Grace Example" ||
 		e.Summary != "restored an admin's access" {
 		t.Errorf("the recovery reads %q, %q by %q about %q", e.Kind, e.Summary, e.Who(), e.AboutPersonName)
+	}
+}
+
+func TestTheHistoryFiltersByThingAndKind(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	one := func(sql string, args ...any) int64 {
+		t.Helper()
+		var id int64
+		if err := w.db.Superuser.QueryRow(ctx, sql, args...).Scan(&id); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		return id
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := w.db.Superuser.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	// lab-1 is a member of the cluster office; a change acts on office, and
+	// office was lost once.
+	office := one("INSERT INTO live.clusters (platform_id, name, authority, connected_at) VALUES ('office', 'office', 'a', now()) RETURNING id")
+	exec("UPDATE live.machines SET cluster_id = $1, member_name = 'lab-1' WHERE id = $2", office, w.lab1)
+	pool := one(`INSERT INTO history.changes (requested_by, action, parameters, targets, access)
+		VALUES ($1, 'create-pool', '{}', $2, false) RETURNING id`, w.grace, []string{"cluster:" + itoa(office)})
+	exec("INSERT INTO history.cluster_reachability (cluster_id, event, reason) VALUES ($1, 'lost', 'no route to host')", office)
+	// A Kubernetes cluster's deployment restarts, and a pod's logs are read.
+	kube := one(`INSERT INTO live.kubernetes_clusters (name, platform_id, server, authority, connected_at)
+		VALUES ('k3s', 'k3s', 'https://192.168.150.11:6443', 'a', now()) RETURNING id`)
+	restart := one(`INSERT INTO history.changes (requested_by, action, parameters, targets, access)
+		VALUES ($1, 'restart-kubernetes-workloads', '{}', $2, false) RETURNING id`, w.ada, []string{"kubernetes-workloads:" + itoa(kube), "kubernetes:" + itoa(kube)})
+	exec(`INSERT INTO history.log_readings (person_id, kubernetes_cluster_id, namespace, pod, container)
+		VALUES ($1, $2, 'shop', 'web-1', 'web')`, w.ada, kube)
+	// lab-2's asset is edited.
+	asset := one("INSERT INTO facts.assets (name, kind, machine_id) VALUES ('Rack server r2', 'server', $1) RETURNING id", w.lab2)
+	exec(`INSERT INTO history.inventory_edits (person_id, asset_id, part, before, after)
+		VALUES ($1, $2, 'owner', 'none', 'Ada Example')`, w.ada, asset)
+
+	keys := func(f Filter) []string {
+		t.Helper()
+		var out []string
+		for _, e := range w.list(t, f) {
+			out = append(out, e.Kind+" "+itoa(e.ChangeID))
+		}
+		slices.Sort(out)
+		return out
+	}
+	// The cluster: its own entries, and those of its member lab-1.
+	got := keys(Filter{Thing: Thing{Kind: ClusterThing, ID: office}})
+	for _, want := range []string{"change " + itoa(pool), "cluster lost 0", "access change " + itoa(w.connect), "change " + itoa(w.zone)} {
+		if !slices.Contains(got, want) {
+			t.Errorf("office's history %q lacks %q", got, want)
+		}
+	}
+	if slices.Contains(got, "outside change 0") || slices.Contains(got, "change "+itoa(restart)) {
+		t.Errorf("office's history %q holds lab-2's or the Kubernetes cluster's entries", got)
+	}
+	// The Kubernetes cluster: the restart and the log reading.
+	if got := keys(Filter{Thing: Thing{Kind: KubernetesThing, ID: kube}}); !slices.Equal(got, []string{"change " + itoa(restart), "log reading 0"}) {
+		t.Errorf("the Kubernetes cluster's history is %q", got)
+	}
+	// The asset: its edit, and its machine lab-2's entries.
+	got = keys(Filter{Thing: Thing{Kind: AssetThing, ID: asset}})
+	if !slices.Contains(got, "inventory edit 0") || !slices.Contains(got, "outside change 0") || !slices.Contains(got, "machine lost 0") ||
+		slices.Contains(got, "change "+itoa(w.zone)) {
+		t.Errorf("the asset's history is %q", got)
+	}
+	// Kinds: one or several.
+	if got := kinds(w.list(t, Filter{Kinds: []string{Run}})); len(got) != 2 || got[0] != Run || got[1] != Run {
+		t.Errorf("the runs are %q", got)
+	}
+	got = kinds(w.list(t, Filter{Kinds: []string{OutsideChange, LogReading}}))
+	slices.Sort(got)
+	if !slices.Equal(got, []string{LogReading, OutsideChange}) {
+		t.Errorf("the outside changes and log readings are %q", got)
+	}
+	// Both together.
+	if got := kinds(w.list(t, Filter{Thing: Thing{Kind: ClusterThing, ID: office}, Kinds: []string{Change}})); !slices.Equal(got, []string{Change, Change}) {
+		t.Errorf("office's changes are %q", got)
+	}
+}
+
+func TestTheHistoryFiltersByItsText(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	all := w.list(t, Filter{})
+	i := slices.IndexFunc(all, func(e Entry) bool { return e.Kind == "outside change" })
+	if i < 0 || all[i].Summary == "" {
+		t.Fatalf("no outside change to look for: %+v", all)
+	}
+	words := strings.ToUpper(all[i].Summary[:len(all[i].Summary)/2])
+	got := w.list(t, Filter{Text: words})
+	if len(got) == 0 || len(got) == len(all) {
+		t.Fatalf("%q finds %d of %d entries", words, len(got), len(all))
+	}
+	for _, e := range got {
+		if !strings.Contains(strings.ToLower(e.Summary), strings.ToLower(words)) {
+			t.Errorf("%q finds %+v", words, e)
+		}
 	}
 }

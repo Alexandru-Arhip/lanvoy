@@ -26,6 +26,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/mail"
+	"github.com/Alexandru-Arhip/lanvoy/internal/model"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/terminal"
 	"github.com/Alexandru-Arhip/lanvoy/internal/updates"
@@ -73,7 +74,9 @@ type Options struct {
 	Catalog *catalog.Store
 	// Inventory keeps the places and the assets.
 	Inventory *inventory.Service
-	Events    *events.Broker
+	// Model shows the layers, traces things and searches the model.
+	Model  *model.Service
+	Events *events.Broker
 
 	// Background bounds the changes the API starts: they run past the
 	// request that started them, until Lanvoy stops.

@@ -6,7 +6,7 @@ Observes Kubernetes clusters and Docker containers, and traces them down to thei
 
 **First version:** Kubernetes clusters and Docker containers, observed and traced to their hardware. Restarting workloads belongs to the services feature.
 
-**Later:** forming and upgrading Kubernetes clusters, adding and removing nodes, operating Docker containers and Compose stacks.
+**Later:** forming and upgrading Kubernetes clusters, adding and removing nodes, operating Docker containers and Compose stacks; reading Kubernetes services and ingresses, which would show how a workload is reached, at the top of its trace, and need Lanvoy's account on each cluster to read them.
 
 ## Connecting
 

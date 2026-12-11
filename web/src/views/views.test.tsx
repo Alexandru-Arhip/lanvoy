@@ -527,12 +527,24 @@ describe("a machine", () => {
   };
 
   test("one known through its management interface shows its power and hardware, and no system", async () => {
-    renderApp("/machines/5", [
+    const requests = renderApp("/machines/5", [
       session,
       { method: "GET", path: "/machines/5", status: 200, body: metal },
       { method: "GET", path: "/history", status: 200, body: [] },
     ]);
     expect((await screen.findByTestId("power")).textContent).toBe("off");
+    // Its trace and its history, the history asked by thing.
+    expect(
+      screen.getByRole("link", { name: /^Trace / }).getAttribute("href"),
+    ).toBe("/trace?thing=machine%3A5");
+    expect(
+      screen
+        .getByRole("link", { name: /^The history of / })
+        .getAttribute("href"),
+    ).toBe("/history?thing=machine%3A5");
+    expect(requests.find((r) => r.path === "/api/v1/history")?.query).toBe(
+      "?thing=machine%3A5&limit=50",
+    );
     expect(screen.getByTestId("health").textContent).toBe("Warning");
     expect(screen.getByTestId("model").textContent).toBe(
       "Dell Inc. PowerEdge R650",

@@ -63,7 +63,7 @@ func (f *fixture) disagreement(t *testing.T, asset int64) string {
 // machineEdits lists the inventory's edits of a machine's asset, by who.
 func (f *fixture) machineEdits(t *testing.T, machine int64) string {
 	t.Helper()
-	entries, err := history.List(t.Context(), f.db.Core, history.Filter{Machine: machine})
+	entries, err := history.List(t.Context(), f.db.Core, history.Filter{Thing: history.Thing{Kind: history.MachineThing, ID: machine}})
 	if err != nil {
 		t.Fatal(err)
 	}

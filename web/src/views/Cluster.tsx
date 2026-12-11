@@ -8,6 +8,7 @@ import { ClusterCapacity } from "./Capacity";
 import { AddMember, MemberMaintenance, UpdateCluster } from "./ClusterForms";
 import { ClusterStorage } from "./ClusterStorage";
 import { CreateGuest } from "./GuestForms";
+import { ThingLinks } from "./things";
 
 export function Cluster() {
   const { cluster: id } = clusterRoute.useParams();
@@ -37,6 +38,7 @@ export function Cluster() {
   return (
     <>
       <h1>{c.name}</h1>
+      <ThingLinks thing={`cluster:${String(c.id)}`} name={c.name} />
       {!c.reachable && (
         <p role="status">
           Unreachable: what follows was read on {when(c.readAt)}. {c.readError}

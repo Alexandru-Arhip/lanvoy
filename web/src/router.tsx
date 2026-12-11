@@ -8,6 +8,8 @@ import {
 
 import { whenUnauthorized } from "./api/client";
 import { Capacity } from "./views/Capacity";
+import { Layer } from "./views/Layer";
+import { Trace } from "./views/Trace";
 import { Change } from "./views/Change";
 import { Connect } from "./views/Connect";
 import { ConnectInterface } from "./views/ConnectInterface";
@@ -251,8 +253,9 @@ export const changeRoute = createRoute({
 });
 
 /** The history's filters live in the address, so a filtered view can be shared. */
-interface HistorySearch {
-  machine?: number;
+export interface HistorySearch {
+  thing?: string;
+  kind?: string[];
   person?: number;
   from?: string;
   to?: string;
@@ -271,7 +274,12 @@ export const historyRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/history",
   validateSearch: (search: Record<string, unknown>): HistorySearch => ({
-    machine: number(search.machine),
+    thing: text(search.thing),
+    kind: Array.isArray(search.kind)
+      ? search.kind.filter((k): k is string => typeof k === "string")
+      : typeof search.kind === "string"
+        ? [search.kind]
+        : undefined,
     person: number(search.person),
     from: text(search.from),
     to: text(search.to),
@@ -300,6 +308,55 @@ export const flagsRoute = createRoute({
     q: text(search.q),
   }),
   component: Flags,
+});
+
+/** The tabs of the layers view, before Capacity. */
+export type LayerName =
+  "services" | "containers" | "guests" | "systems" | "metal" | "network";
+
+const servicesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/layers/services",
+  component: () => <Layer layer="services" />,
+});
+
+const containersRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/layers/containers",
+  component: () => <Layer layer="containers" />,
+});
+
+const guestsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/layers/guests",
+  component: () => <Layer layer="guests" />,
+});
+
+const systemsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/layers/systems",
+  component: () => <Layer layer="systems" />,
+});
+
+const metalRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/layers/metal",
+  component: () => <Layer layer="metal" />,
+});
+
+const networkRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/layers/network",
+  component: () => <Layer layer="network" />,
+});
+
+export const traceRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/trace",
+  validateSearch: (search: Record<string, unknown>): { thing?: string } => ({
+    thing: text(search.thing),
+  }),
+  component: Trace,
 });
 
 const capacityRoute = createRoute({
@@ -348,6 +405,13 @@ export const routeTree = rootRoute.addChildren([
     flagsRoute,
     emailRoute,
     capacityRoute,
+    servicesRoute,
+    containersRoute,
+    guestsRoute,
+    systemsRoute,
+    metalRoute,
+    networkRoute,
+    traceRoute,
   ]),
 ]);
 

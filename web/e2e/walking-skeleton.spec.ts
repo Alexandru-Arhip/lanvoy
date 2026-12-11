@@ -570,6 +570,60 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     timeout: 30_000,
   });
   await page.getByRole("button", { name: "Close the logs" }).click();
+
+  // The layers: Services lists hello under the Kubernetes cluster walk, and
+  // lab-1's system services among the machines in no cluster; Containers,
+  // hello's pods on lab-1. lab-1's trace shows hello and its pods above it.
+  // The command bar finds hello by name, and lab-1 by its address.
+  await goTo(page, "Layers", "Services");
+  await expect(
+    page
+      .getByRole("region", { name: "Kubernetes cluster walk" })
+      .getByRole("row")
+      .filter({ hasText: "default/hello" }),
+  ).toContainText("2 of 2 ready", { timeout: 60_000 });
+  await expect(
+    page
+      .getByRole("region", { name: "Machines in no cluster" })
+      .getByRole("row")
+      .filter({ hasText: "ssh.service" })
+      .filter({ hasText: "lab-1" }),
+  ).toContainText("running");
+  await goTo(page, "Layers", "Containers");
+  await expect(
+    page
+      .getByRole("region", { name: "Kubernetes cluster walk" })
+      .getByRole("row")
+      .filter({ hasText: "default/hello-" })
+      .first(),
+  ).toContainText("lab-1");
+  await goTo(page, "Layers", "Operating systems");
+  await page.getByRole("link", { name: "Trace lab-1" }).click();
+  const lab1Trace = page.getByRole("list", { name: "The trace of lab-1" });
+  await expect(
+    lab1Trace.getByRole("listitem", { name: "Services" }),
+  ).toContainText("default/hello");
+  await expect(lab1Trace.getByRole("listitem", { name: "Pods" })).toContainText(
+    "hello-",
+  );
+  await page.keyboard.press("Control+k");
+  const bar = page.getByRole("dialog", { name: "Search" });
+  const barField = bar.getByRole("combobox", {
+    name: "Search the model and the history",
+  });
+  await barField.fill("hello");
+  await expect(
+    bar.getByRole("option").filter({ hasText: "default/hello" }).first(),
+  ).toBeVisible();
+  await barField.fill(lab1);
+  await bar
+    .getByRole("option")
+    .filter({ hasText: /^lab-1/ })
+    .first()
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "lab-1", level: 1 }),
+  ).toBeVisible();
   onLab1With(
     "sudo systemctl kill --kill-whom=all -s KILL k3s.service; sudo systemctl stop k3s.service kubepods.slice; " +
       "grep -E ' /(var/lib/kubelet|run/k3s|var/lib/rancher|run/netns/cni)' /proc/mounts | awk '{print $2}' | sort -r | xargs -r sudo umount -l; " +
@@ -835,6 +889,14 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     timeout: 60_000,
   });
   await expect(page.getByTestId("serial-number")).toHaveText(metalSerial);
+  await page.keyboard.press("Control+k");
+  await page
+    .getByRole("combobox", { name: "Search the model and the history" })
+    .fill(metalSerial.toLowerCase());
+  await expect(
+    page.getByRole("dialog", { name: "Search" }).getByRole("option").first(),
+  ).toContainText(metalSerial);
+  await page.keyboard.press("Escape");
   await expect(page.getByTestId("disks")).toHaveText(
     "lanvoy-lab-metal.qcow2, 21 GB",
   );
@@ -1512,11 +1574,37 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
       }),
   ).toContainText("on lab-pve");
 
+  // The other layers: web-ct among lab-pve's guests, lab-pve a physical
+  // machine, the lab's subnet with its reserved range; lab-1's trace down to
+  // that subnet.
+  await goTo(page, "Layers", "Guests");
+  await expect(
+    page
+      .getByRole("region", { name: "Proxmox VE cluster lab-pve" })
+      .getByRole("row")
+      .filter({ hasText: "web-ct" }),
+  ).toContainText("lab-pve");
+  await goTo(page, "Layers", "Bare metal");
+  await expect(
+    page.getByRole("row").filter({ hasText: "physical machine" }).first(),
+  ).toBeVisible();
+  await goTo(page, "Layers", "Network");
+  await expect(
+    page.getByRole("row").filter({ hasText: "192.168.150.0/24" }).first(),
+  ).toContainText("100 reserved");
+  await goTo(page, "Layers", "Operating systems");
+  await page.getByRole("link", { name: "Trace lab-1" }).click();
+  await expect(
+    page
+      .getByRole("list", { name: "The trace of lab-1" })
+      .getByRole("listitem", { name: "Network" }),
+  ).toContainText("192.168.150.0/24");
+
   // Capacity: lab-pve's member with its processors and memory, a cluster of
   // one, which is not reckoned; its backup pool, and its datastore once the
   // backup server's next read finds it; and the lab's subnet, counted by what
   // Lanvoy can no longer hand out.
-  await goTo(page, "Layers");
+  await goTo(page, "Layers", "Capacity");
   await expect(
     page.getByTestId("capacity-lab-pve").getByRole("row").nth(2),
   ).toContainText(/^lab-pve\d+ given on \d+ cores.*given to running guests/);
@@ -1652,7 +1740,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
 
   // The history, filtered by person: Grace's changes, approvals and runs.
   await goTo(page, "History");
-  await page.getByLabel("Person").fill("1");
+  await page.getByLabel("Person").selectOption({ label: "Grace Example" });
   await page.getByRole("button", { name: "Filter" }).click();
   await expect(page).toHaveURL(/person=1/);
   for (const kind of ["access change", "self-approval", "run", "change"]) {
@@ -1660,4 +1748,23 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
       page.getByRole("row").filter({ hasText: kind }).first(),
     ).toBeVisible();
   }
+
+  // By thing and kind: lab-1, picked by searching for it, and its runs.
+  await page
+    .getByRole("searchbox", { name: "Find a machine, cluster or asset" })
+    .fill("lab-1");
+  await page
+    .getByRole("list", { name: "Things found" })
+    .getByRole("button", { name: /^lab-1,/ })
+    .click();
+  await page.getByRole("listbox", { name: "Kinds" }).selectOption(["run"]);
+  await page.getByRole("button", { name: "Filter" }).click();
+  await expect(page).toHaveURL(/thing=machine%3A\d+/);
+  await expect(page).toHaveURL(/kind=[^&]*run/);
+  await expect(
+    page.getByRole("row").filter({ hasText: "run" }).first(),
+  ).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: "change" })).toHaveCount(
+    0,
+  );
 });
