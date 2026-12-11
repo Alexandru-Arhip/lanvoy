@@ -2,7 +2,7 @@
 
 ## Development
 
-Building Lanvoy needs Go 1.27.4 or later and Node.js 26, the version in `.nvmrc`. The tests also need Docker, which runs their PostgreSQL and the lab's mail server, and xorriso, which copies installers' images as Lanvoy does. The Makefile runs the common tasks:
+Building Lanvoy needs Go 1.27.5 or later and Node.js 26, the version in `.nvmrc`. The tests also need Docker, which runs their PostgreSQL and the lab's mail server, and xorriso, which copies installers' images as Lanvoy does. The Makefile runs the common tasks:
 
 | Command             | Purpose                                                                                                                                                                                        |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
