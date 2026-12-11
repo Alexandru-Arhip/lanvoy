@@ -1801,6 +1801,19 @@ type Backups struct {
 	Destination *Destination `json:"destination,omitempty"`
 }
 
+// Capacity defines model for Capacity.
+type Capacity struct {
+	Clusters   []ClusterCapacity   `json:"clusters"`
+	Datastores []DatastoreCapacity `json:"datastores"`
+
+	// Pools ZFS and LVM thin pools, which are flagged at 80% and 90% full.
+	Pools []StorageCapacity `json:"pools"`
+
+	// Storage The clusters' other storage, which is not flagged.
+	Storage []StorageCapacity `json:"storage"`
+	Subnets []SubnetCapacity  `json:"subnets"`
+}
+
 // CatalogImage defines model for CatalogImage.
 type CatalogImage struct {
 	// CheckedAt When it was downloaded and checked.
@@ -1943,6 +1956,16 @@ type ClusterBackups struct {
 
 	// Unprotected The guests no job of Lanvoy's covers, templates left out.
 	Unprotected []UnprotectedGuest `json:"unprotected"`
+}
+
+// ClusterCapacity defines model for ClusterCapacity.
+type ClusterCapacity struct {
+	Id      int64            `json:"id"`
+	Members []MemberCapacity `json:"members"`
+	Name    string           `json:"name"`
+
+	// Reckoning Whether the other members could hold every guest of the largest member, as its maintenance would move them.
+	Reckoning *Reckoning `json:"reckoning,omitempty"`
 }
 
 // ClusterMember defines model for ClusterMember.
@@ -2220,6 +2243,15 @@ type Datastore struct {
 	Path  string  `json:"path"`
 	Total int64   `json:"total"`
 	Used  int64   `json:"used"`
+}
+
+// DatastoreCapacity defines model for DatastoreCapacity.
+type DatastoreCapacity struct {
+	Name       string `json:"name"`
+	Server     int64  `json:"server"`
+	ServerName string `json:"serverName"`
+	Size       int64  `json:"size"`
+	Used       int64  `json:"used"`
 }
 
 // Destination defines model for Destination.
@@ -3106,6 +3138,30 @@ type ManagementInterface struct {
 // ManagementInterfaceProtocol defines model for ManagementInterface.Protocol.
 type ManagementInterfaceProtocol string
 
+// MemberCapacity defines model for MemberCapacity.
+type MemberCapacity struct {
+	Cores int `json:"cores"`
+
+	// CpusGiven The virtual processors given to its running guests.
+	CpusGiven     int  `json:"cpusGiven"`
+	InMaintenance bool `json:"inMaintenance"`
+
+	// Load How busy its processors are now, from 0 to 1.
+	Load float32 `json:"load"`
+
+	// Machine The machine Lanvoy knows it as; absent when it does not reach it.
+	Machine *int64 `json:"machine,omitempty"`
+	Memory  int64  `json:"memory"`
+
+	// MemoryGiven The memory given to its running guests.
+	MemoryGiven int64 `json:"memoryGiven"`
+
+	// MemoryUsed The memory used now, the ZFS cache included.
+	MemoryUsed int64  `json:"memoryUsed"`
+	Name       string `json:"name"`
+	Online     bool   `json:"online"`
+}
+
 // MemberChoice defines model for MemberChoice.
 type MemberChoice struct {
 	// Card The card its bridge on the cluster's subnet goes over, for a subnet without a VLAN.
@@ -3584,6 +3640,18 @@ type RangeSuggestion struct {
 	On []string `json:"on"`
 }
 
+// Reckoning Whether the other members could hold every guest of the largest member, as its maintenance would move them.
+type Reckoning struct {
+	At    time.Time `json:"at"`
+	Holds bool      `json:"holds"`
+
+	// Member The largest member, whose running guests are given the most memory.
+	Member string `json:"member"`
+
+	// Why The guests they could not hold, and why, with the figures; absent when they could.
+	Why *string `json:"why,omitempty"`
+}
+
 // RenameRequest defines model for RenameRequest.
 type RenameRequest struct {
 	// Name One DNS label, without a domain.
@@ -3856,6 +3924,25 @@ type StickRequest struct {
 	Subnet int64 `json:"subnet"`
 }
 
+// StorageCapacity defines model for StorageCapacity.
+type StorageCapacity struct {
+	Cluster     int64  `json:"cluster"`
+	ClusterName string `json:"clusterName"`
+
+	// Kind zfs, lvm-thin, or the storage's type, such as dir or nfs.
+	Kind string `json:"kind"`
+
+	// Member The member that holds it; absent for a storage the members share.
+	Member *string `json:"member,omitempty"`
+
+	// MetadataSize A thin pool's metadata size.
+	MetadataSize *int64 `json:"metadataSize,omitempty"`
+	MetadataUsed *int64 `json:"metadataUsed,omitempty"`
+	Name         string `json:"name"`
+	Size         int64  `json:"size"`
+	Used         int64  `json:"used"`
+}
+
 // StorageGuest A guest with a disk on a storage or pool.
 type StorageGuest struct {
 	Machine int64  `json:"machine"`
@@ -3885,6 +3972,29 @@ type StorageRead struct {
 
 	// ReadAt Absent when no read of it succeeded.
 	ReadAt *time.Time `json:"readAt,omitempty"`
+}
+
+// SubnetCapacity defines model for SubnetCapacity.
+type SubnetCapacity struct {
+	Assigned int `json:"assigned"`
+
+	// Gateway Whether its gateway is one of its host addresses.
+	Gateway bool `json:"gateway"`
+
+	// Hosts Its host addresses, all but the network and broadcast addresses.
+	Hosts int   `json:"hosts"`
+	Id    int64 `json:"id"`
+
+	// Left The addresses Lanvoy can still hand out.
+	Left    int    `json:"left"`
+	Network string `json:"network"`
+
+	// Reserved The host addresses in its reserved ranges, assigned ones aside.
+	Reserved int `json:"reserved"`
+	Used     int `json:"used"`
+
+	// Vlan The VLAN ID, if it has one.
+	Vlan *int `json:"vlan,omitempty"`
 }
 
 // SubnetFields defines model for SubnetFields.
@@ -4456,6 +4566,9 @@ type ServerInterface interface {
 	// PreviewBackupDestination Preview setting where backups go
 	// (POST /backups/destination)
 	PreviewBackupDestination(w http.ResponseWriter, r *http.Request)
+	// GetCapacity What each cluster, member, pool and subnet holds, and what is in use
+	// (GET /capacity)
+	GetCapacity(w http.ResponseWriter, r *http.Request)
 	// GetCatalog The versions the catalog offers, their support and their images on the Lanvoy machine
 	// (GET /catalog)
 	GetCatalog(w http.ResponseWriter, r *http.Request)
@@ -4959,6 +5072,20 @@ func (siw *ServerInterfaceWrapper) PreviewBackupDestination(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewBackupDestination(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCapacity operation middleware
+func (siw *ServerInterfaceWrapper) GetCapacity(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCapacity(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9000,6 +9127,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inventory/assets.csv", wrapper.ExportAssets)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inventory/imports", wrapper.ImportAssets)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/capacity", wrapper.GetCapacity)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/flags/acknowledgments", wrapper.WithdrawAcknowledgment)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/flags/acknowledgments", wrapper.AcknowledgeFlag)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/mail", wrapper.GetMail)
@@ -9228,6 +9356,41 @@ func (response PreviewBackupDestination422JSONResponse) VisitPreviewBackupDestin
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCapacityRequestObject struct {
+}
+
+type GetCapacityResponseObject interface {
+	VisitGetCapacityResponse(w http.ResponseWriter) error
+}
+
+type GetCapacity200JSONResponse Capacity
+
+func (response GetCapacity200JSONResponse) VisitGetCapacityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCapacity401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetCapacity401JSONResponse) VisitGetCapacityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -19227,6 +19390,9 @@ type StrictServerInterface interface {
 	// PreviewBackupDestination Preview setting where backups go
 	// (POST /backups/destination)
 	PreviewBackupDestination(ctx context.Context, request PreviewBackupDestinationRequestObject) (PreviewBackupDestinationResponseObject, error)
+	// GetCapacity What each cluster, member, pool and subnet holds, and what is in use
+	// (GET /capacity)
+	GetCapacity(ctx context.Context, request GetCapacityRequestObject) (GetCapacityResponseObject, error)
 	// GetCatalog The versions the catalog offers, their support and their images on the Lanvoy machine
 	// (GET /catalog)
 	GetCatalog(ctx context.Context, request GetCatalogRequestObject) (GetCatalogResponseObject, error)
@@ -19802,6 +19968,30 @@ func (sh *strictHandler) PreviewBackupDestination(w http.ResponseWriter, r *http
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewBackupDestinationResponseObject); ok {
 		if err := validResponse.VisitPreviewBackupDestinationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCapacity operation middleware
+func (sh *strictHandler) GetCapacity(w http.ResponseWriter, r *http.Request) {
+	var request GetCapacityRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetCapacity(ctx, request.(GetCapacityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCapacity")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCapacityResponseObject); ok {
+		if err := validResponse.VisitGetCapacityResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

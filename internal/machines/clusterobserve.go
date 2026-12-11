@@ -669,7 +669,9 @@ func clusterLostFlag(cluster int64) string { return fmt.Sprintf("cluster unreach
 
 // flagCluster raises or clears a cluster's flags, as design/concepts/record.md
 // lists them: one that cannot be reached, or has lost its majority, to act
-// on now; one of two members, for attention.
+// on now; one of two members, for attention; then those of its members, its
+// storage and its room, which it reckons again when due. It runs after each
+// read, and as each change on the cluster ends.
 func (s *Service) flagCluster(ctx context.Context, id int64) {
 	if s.flags == nil {
 		return
@@ -714,4 +716,5 @@ func (s *Service) flagCluster(ctx context.Context, id int64) {
 		s.flagMaintenance(ctx, m, held)
 	}
 	s.flagStorage(ctx, c, storageView(c, held))
+	s.reckonIfDue(ctx, id)
 }

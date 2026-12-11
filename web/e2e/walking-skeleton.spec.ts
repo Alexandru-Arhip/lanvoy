@@ -1511,6 +1511,33 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
           /lab-pve, a backup server of the cluster lab-pve, is a member of that cluster/,
       }),
   ).toContainText("on lab-pve");
+
+  // Capacity: lab-pve's member with its processors and memory, a cluster of
+  // one, which is not reckoned; its backup pool, and its datastore once the
+  // backup server's next read finds it; and the lab's subnet, counted by what
+  // Lanvoy can no longer hand out.
+  await goTo(page, "Layers");
+  await expect(
+    page.getByTestId("capacity-lab-pve").getByRole("row").nth(2),
+  ).toContainText(/^lab-pve\d+ given on \d+ cores.*given to running guests/);
+  await expect(page.getByTestId("reckoning-lab-pve")).toHaveText(
+    "A cluster of one: its guests have no other member to go to.",
+  );
+  await expect(
+    page
+      .getByTestId("pools")
+      .getByRole("row")
+      .filter({ hasText: "ZFS pool backup" }),
+  ).toContainText("lab-pve, of lab-pve");
+  await expect(
+    page
+      .getByTestId("pools")
+      .getByRole("row")
+      .filter({ hasText: "Datastore lab-pve" }),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("subnet-192.168.150.0/24")).toContainText(
+    /\d+ of 254 used: \d+ assigned, 100 reserved, the gateway; \d+ left to hand out/,
+  );
   await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await expect(page.getByTestId("backup-attachment")).toContainText(

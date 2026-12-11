@@ -574,6 +574,34 @@ button.mini {
   color: inherit;
 }
 
+/* Capacity: a bar of use beside its figure, colored by the thresholds it
+   passed. */
+.bar {
+  display: inline-block;
+  width: 72px;
+  height: 6px;
+  margin-right: 8px;
+  vertical-align: middle;
+  border-radius: 3px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+.bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.bar.attn > span {
+  background: var(--attn);
+}
+.bar.now > span {
+  background: var(--now);
+}
+.thresholds,
+.muted {
+  color: var(--text-3);
+}
+
 /* The side panel, over the page on the right, and the scrim beside it. */
 .scrim {
   position: fixed;

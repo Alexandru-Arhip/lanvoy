@@ -118,6 +118,9 @@ type Service struct {
 	// consoleHolders says, per machine, what of Lanvoy's own holds its
 	// console, as an installation does.
 	consoleHolders sync.Map
+	// reckonedAt holds, per cluster, when its room was last reckoned and
+	// what it held then.
+	reckonedAt sync.Map
 
 	// sticks are how a USB stick's boot image reaches Lanvoy; nil until
 	// set. stickLifetime bounds a stick, which tests shorten.

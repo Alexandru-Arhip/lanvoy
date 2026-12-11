@@ -137,7 +137,14 @@ describe("the rail and the section tabs", () => {
       within(rail)
         .getAllByRole("link")
         .map((l) => l.getAttribute("aria-label")),
-    ).toEqual(["Flags", "Infrastructure", "Records", "History", "Lanvoy"]);
+    ).toEqual([
+      "Flags",
+      "Infrastructure",
+      "Layers",
+      "Records",
+      "History",
+      "Lanvoy",
+    ]);
     expect(
       within(rail)
         .getByRole("link", { name: "Infrastructure" })

@@ -4683,11 +4683,58 @@ describe("clusters", () => {
     ).toEqual({ username: "root", password: "correct horse battery" });
   });
 
-  test("a cluster's page shows its members, storage and guests, and that it lost its majority", async () => {
+  test("a cluster's page shows its members, capacity, storage and guests, and that it lost its majority", async () => {
     renderApp("/clusters/4", [
       session,
       { method: "GET", path: "/clusters/4", status: 200, body: office },
       { method: "GET", path: "/machines", status: 200, body: [guestMachine] },
+      {
+        method: "GET",
+        path: "/capacity",
+        status: 200,
+        body: {
+          clusters: [
+            {
+              id: 4,
+              name: "office",
+              members: [
+                {
+                  name: "pve-1",
+                  machine: 1,
+                  online: true,
+                  inMaintenance: false,
+                  cores: 8,
+                  cpusGiven: 4,
+                  load: 0.1,
+                  memory: 16 * 2 ** 30,
+                  memoryGiven: 2 * 2 ** 30,
+                  memoryUsed: 4 * 2 ** 30,
+                },
+                {
+                  name: "pve-2",
+                  online: false,
+                  inMaintenance: false,
+                  cores: 8,
+                  cpusGiven: 0,
+                  load: 0,
+                  memory: 16 * 2 ** 30,
+                  memoryGiven: 0,
+                  memoryUsed: 0,
+                },
+              ],
+              reckoning: {
+                member: "pve-1",
+                holds: true,
+                at: "2026-12-10T10:00:00Z",
+              },
+            },
+          ],
+          pools: [],
+          storage: [],
+          datastores: [],
+          subnets: [],
+        },
+      },
       {
         method: "GET",
         path: "/clusters/4/backups",
@@ -4714,6 +4761,13 @@ describe("clusters", () => {
     );
     expect(screen.getByTestId("member-pve-2").textContent).toContain(
       "pve-2, which Lanvoy does not reach",
+    );
+    const capacity = await screen.findByTestId("capacity-office");
+    expect(within(capacity).getAllByRole("row")[1]?.textContent).toBe(
+      "The cluster4 given on 16 cores, 0.3 to 1; 5% busy2 GiB of 32 GiB given to running guests; 4 GiB used now",
+    );
+    expect(screen.getByTestId("reckoning-office").textContent).toContain(
+      "If pve-1, its largest member, went down, the others could hold its guests.",
     );
     const row = await screen.findByTestId("guest-100");
     expect(row.textContent).toContain("virtual machine");

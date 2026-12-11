@@ -129,7 +129,7 @@ Showing only the last daily export was rejected: it is up to a day old, and empt
 ## Layers, capacity, trace and search
 
 - **Layers:** one tab per layer, from services down to the network, each a table grouped by cluster, then by machines in no cluster.
-- **Capacity:** the last tab of the layers view: clusters with their processors, memory and whether the other members could hold the largest member's guests, with the reckoning in figures when they could not; pools and backup datastores; subnets. Each group names its thresholds.
+- **Capacity:** the last tab of the layers view: clusters with their processors, memory and whether the other members could hold the largest member's guests, with the reckoning in figures when they could not; pools and backup datastores; subnets. Each group names its thresholds, and each figure has a bar of use beside it, colored by the thresholds it passed. Until the layers come, Layers holds Capacity alone. A cluster's page shows its own row of the same figures, with its reckoning.
 - **Trace:** a tab on every thing's page, a chain from what runs on the thing at the top, through the thing itself, down to its hardware and network. Each box opens its thing; amber or red further down shows what could explain trouble above.
 - **Search:** the command bar, which finds things, commands and history by name, address, serial number, tag or note. A command, such as restarting a machine, opens its preview in the side panel, and the arrow keys, Enter and Escape drive it.
 

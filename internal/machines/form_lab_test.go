@@ -401,6 +401,66 @@ func labGuests(t *testing.T, svc *Service, engine *changes.Engine, grace int64, 
 	labStorage(t, svc, engine, grace, c)
 	labMaintenance(t, svc, engine, grace, c)
 
+	// Room: three containers given 2 GiB each, one on each member, so the
+	// largest member's guests no longer fit on the two others, which flags
+	// the cluster with the reckoning in figures; one of the others stopped,
+	// they fit again and the flag clears. The containers then go.
+	reckon := func() Reckoning {
+		t.Helper()
+		if err := svc.observeCluster(ctx, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		r, err := svc.reckoning(ctx, c.ID)
+		if err != nil || r == nil {
+			t.Fatalf("the reckoning: %+v %v", r, err)
+		}
+		t.Logf("the reckoning: %+v", *r)
+		return *r
+	}
+	if r := reckon(); !r.Holds {
+		t.Errorf("before the containers, the others could not hold %s's guests: %s", r.Member, r.Why)
+	}
+	rooms := map[string]Machine{}
+	for _, name := range []string{"room-a", "room-b", "room-c"} {
+		if _, report := create(proxmox.Container, name, 2<<30, 2<<30, 2); report.State != changes.Succeeded {
+			t.Fatalf("creating %s: %+v", name, report.Steps)
+		}
+		id, err := svc.guestNamed(ctx, c.ID, name)
+		if err != nil || id == 0 {
+			t.Fatalf("%s is not recorded: %v", name, err)
+		}
+		if rooms[name], err = svc.Machine(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	full := reckon()
+	if full.Holds || !strings.Contains(full.Why, "not given to running guests") {
+		t.Errorf("with a container of 2 GiB on each member, the reckoning: %+v", full)
+	}
+	if level, _ := svc.flags.Current(ctx, clusterRoomFlag(c.ID)); level != flags.Attention ||
+		!strings.Contains(labFlag(t, svc, clusterRoomFlag(c.ID)), "could not hold every guest of "+full.Member+", its largest member") {
+		t.Errorf("the cluster's room flag: %s %q", level, labFlag(t, svc, clusterRoomFlag(c.ID)))
+	}
+	for _, m := range rooms {
+		if m.Cluster.Guest.Node != full.Member {
+			if _, report := labStep(t, svc, engine, grace, ShutDownKind, PowerParameters{Machines: []int64{m.ID}}); report.State != changes.Succeeded {
+				t.Fatalf("shutting %s down: %+v", m.HostName, report.Steps)
+			}
+			break
+		}
+	}
+	if r := reckon(); !r.Holds {
+		t.Errorf("with a container stopped on another member, the reckoning: %+v", r)
+	}
+	if message := labFlag(t, svc, clusterRoomFlag(c.ID)); message != "" {
+		t.Errorf("the cluster's room flag stays: %q", message)
+	}
+	for _, m := range rooms {
+		if _, report := labStep(t, svc, engine, grace, DeleteGuestKind, DeleteGuestParameters{Machine: m.ID, RequestedBy: grace}); report.State != changes.Succeeded {
+			t.Fatalf("deleting %s: %+v", m.HostName, report.Steps)
+		}
+	}
+
 	// The virtual machine's memory grows with a restart; its disk, while it
 	// runs.
 	if err := svc.observeCluster(ctx, c.ID); err != nil {

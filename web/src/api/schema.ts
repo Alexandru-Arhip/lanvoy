@@ -2641,6 +2641,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/capacity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What each cluster, member, pool and subnet holds, and what is in use
+         * @description Clusters with their members' processors and memory, given to running
+         *     guests and used now, and whether the other members could hold the
+         *     guests of the largest; pools, the other storage and backup
+         *     datastores; and subnets, by what Lanvoy can no longer hand out.
+         */
+        get: operations["getCapacity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flags/acknowledgments": {
         parameters: {
             query?: never;
@@ -3475,6 +3498,107 @@ export interface components {
             raisedAt: string;
             thing?: components["schemas"]["FlagThing"];
             acknowledgment?: components["schemas"]["Acknowledgment"];
+        };
+        Capacity: {
+            clusters: components["schemas"]["ClusterCapacity"][];
+            /** @description ZFS and LVM thin pools, which are flagged at 80% and 90% full. */
+            pools: components["schemas"]["StorageCapacity"][];
+            /** @description The clusters' other storage, which is not flagged. */
+            storage: components["schemas"]["StorageCapacity"][];
+            datastores: components["schemas"]["DatastoreCapacity"][];
+            subnets: components["schemas"]["SubnetCapacity"][];
+        };
+        ClusterCapacity: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            members: components["schemas"]["MemberCapacity"][];
+            reckoning?: components["schemas"]["Reckoning"];
+        };
+        MemberCapacity: {
+            name: string;
+            /**
+             * Format: int64
+             * @description The machine Lanvoy knows it as; absent when it does not reach it.
+             */
+            machine?: number;
+            online: boolean;
+            inMaintenance: boolean;
+            cores: number;
+            /** @description The virtual processors given to its running guests. */
+            cpusGiven: number;
+            /** @description How busy its processors are now, from 0 to 1. */
+            load: number;
+            /** Format: int64 */
+            memory: number;
+            /**
+             * Format: int64
+             * @description The memory given to its running guests.
+             */
+            memoryGiven: number;
+            /**
+             * Format: int64
+             * @description The memory used now, the ZFS cache included.
+             */
+            memoryUsed: number;
+        };
+        /** @description Whether the other members could hold every guest of the largest member, as its maintenance would move them. */
+        Reckoning: {
+            /** @description The largest member, whose running guests are given the most memory. */
+            member: string;
+            holds: boolean;
+            /** @description The guests they could not hold, and why, with the figures; absent when they could. */
+            why?: string;
+            /** Format: date-time */
+            at: string;
+        };
+        StorageCapacity: {
+            /** Format: int64 */
+            cluster: number;
+            clusterName: string;
+            /** @description The member that holds it; absent for a storage the members share. */
+            member?: string;
+            name: string;
+            /** @description zfs, lvm-thin, or the storage's type, such as dir or nfs. */
+            kind: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            used: number;
+            /**
+             * Format: int64
+             * @description A thin pool's metadata size.
+             */
+            metadataSize?: number;
+            /** Format: int64 */
+            metadataUsed?: number;
+        };
+        DatastoreCapacity: {
+            /** Format: int64 */
+            server: number;
+            serverName: string;
+            name: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            used: number;
+        };
+        SubnetCapacity: {
+            /** Format: int64 */
+            id: number;
+            network: string;
+            /** @description The VLAN ID, if it has one. */
+            vlan?: number;
+            /** @description Its host addresses, all but the network and broadcast addresses. */
+            hosts: number;
+            assigned: number;
+            /** @description The host addresses in its reserved ranges, assigned ones aside. */
+            reserved: number;
+            /** @description Whether its gateway is one of its host addresses. */
+            gateway: boolean;
+            used: number;
+            /** @description The addresses Lanvoy can still hand out. */
+            left: number;
         };
         /** @description What a flag is on. */
         FlagThing: {
@@ -8600,6 +8724,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Flag"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getCapacity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The capacity. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Capacity"];
                 };
             };
             401: components["responses"]["Unauthorized"];

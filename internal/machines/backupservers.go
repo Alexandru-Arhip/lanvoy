@@ -37,12 +37,6 @@ const (
 // BackupServerProduct is how a machine's read names Proxmox Backup Server.
 const BackupServerProduct = "Proxmox Backup Server"
 
-// Datastore space, as design/features/dashboard.md flags it.
-const (
-	datastoreAttention = 0.8
-	datastoreActNow    = 0.9
-)
-
 // ErrNoBackupServer means a machine is not connected as a backup server.
 var ErrNoBackupServer = errors.New("the machine is not connected as a backup server")
 
@@ -507,8 +501,8 @@ func backupPlacementFlag(attachment int64) string {
 	return fmt.Sprintf("backup placement:%d", attachment)
 }
 
-// flagDatastores raises or clears each datastore's flag by its space, as
-// design/features/dashboard.md sets the thresholds, and clears those of
+// flagDatastores raises or clears each datastore's flag by its space, at
+// the thresholds design/features/dashboard.md sets, and clears those of
 // datastores gone.
 func (s *Service) flagDatastores(ctx context.Context, before BackupServer, now []DatastoreRead) {
 	for _, d := range before.Datastores {
@@ -517,19 +511,18 @@ func (s *Service) flagDatastores(ctx context.Context, before BackupServer, now [
 		}
 	}
 	for _, d := range now {
-		subject := datastoreFlag(before.Machine, d.Name)
+		if d.Error != "" {
+			// Its space is not known: the flag stays as it was.
+			continue
+		}
 		full := d.Full()
 		text := fmt.Sprintf("The datastore %s on %s is %d%% full: %s of %s used.", d.Name, before.Name, int(full*100), spaceText(d.Used), spaceText(d.Total))
-		switch {
-		case d.Error != "":
-			// Its space is not known: the flag stays as it was.
-		case full >= datastoreActNow:
-			_ = s.flags.Raise(ctx, subject, flags.ActNow, text+" Backups to it will soon fail.")
-		case full >= datastoreAttention:
-			_ = s.flags.Raise(ctx, subject, flags.Attention, text)
-		default:
-			_ = s.flags.Clear(ctx, subject)
-		}
+		_ = s.flags.Measure(ctx, datastoreFlag(before.Machine, d.Name), SpaceThresholds, full, func(l flags.Level) string {
+			if l == flags.ActNow {
+				return text + " Backups to it will soon fail."
+			}
+			return text
+		})
 	}
 }
 

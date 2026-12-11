@@ -44,6 +44,12 @@ Lanvoy shows the processors, memory and storage in use against what each cluster
 
 The cluster flag uses the same calculation that lets maintenance refuse to start, as a warning before anyone needs it.
 
+- **Processors and memory:** each member shows its cores, the virtual processors given to its running guests, with their ratio to the cores, and its load now; its memory, that given to its running guests, and that used now; the cluster shows its members' sum. Room is judged by what running guests are given, as maintenance judges it: ZFS's cache counts as memory in use, and an idle guest uses little of what it is given. Stopped guests hold no processor or memory, so they count nowhere. Processors have no threshold: sharing cores is normal.
+- **The cluster's reckoning:** the largest member is the online member, not in maintenance, whose running guests are given the most memory, the first by name among equals. Its maintenance's plan reckons whether the other members could hold its guests: the cluster is flagged when that maintenance would refuse to start, naming each guest they could not hold and why, with the figures. Lanvoy reckons each cluster every 5 minutes, and sooner once its guests or members change. A cluster of one is not reckoned: it has no other member by design.
+- **Pools:** ZFS pools count what they have allocated against their size, as `zpool list` does; LVM thin pools, their data or their metadata, whichever is fuller, since a thin pool whose metadata fills corrupts its volumes. Every other storage shows its use without a flag: Ceph warns on its own when it is nearly full, and a share belongs to the server that exports it.
+- **Subnets:** used means every host address Lanvoy can no longer hand out: the gateway, the assigned addresses and the reserved ranges, whole, out of the subnet's addresses but its network and broadcast addresses. Addresses in use outside the plan do not count: they are flagged as disagreements already.
+- **No flapping:** a capacity flag falls back to attention, or clears, only once its figure is 5 points under the threshold it passed, so a pool hovering at a threshold raises no new flag, or email, each time it crosses.
+
 ## Views
 
 These are what the dashboard shows; the [interface](../concepts/interface.md) gives their layout.

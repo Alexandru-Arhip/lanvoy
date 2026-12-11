@@ -4,6 +4,7 @@ import { $api, message } from "../api/client";
 import { addressesText, binary, guestKind, when } from "../format";
 import { clusterRoute } from "../router";
 import { ClusterBackups } from "./ClusterBackups";
+import { ClusterCapacity } from "./Capacity";
 import { AddMember, MemberMaintenance, UpdateCluster } from "./ClusterForms";
 import { ClusterStorage } from "./ClusterStorage";
 import { CreateGuest } from "./GuestForms";
@@ -156,6 +157,7 @@ export function Cluster() {
             </tbody>
           </table>
           {remove.isError && <p role="alert">{message(remove.error)}</p>}
+          <ClusterCapacity id={c.id} />
           <ClusterStorage cluster={c} status={c.status} />
           <ClusterBackups cluster={c} />
         </>

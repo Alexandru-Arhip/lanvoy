@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +23,8 @@ const labPoolMember = "lab-m1"
 // to the cluster, where Lanvoy creates the container lab-zfs; after a scrub,
 // the pool shows its health, disks, scrub, space and lab-zfs, beside the
 // member's system pool. Destroying the pool is refused while lab-zfs is on
-// it. zfs-c pulled from the running member flags the pool as degraded,
+// it. Filled past 80% and then 90%, the pool is flagged for attention, then
+// to act on now, and emptied, its flag clears. zfs-c pulled from the running member flags the pool as degraded,
 // naming lab-zfs; Lanvoy replaces it with zfs-d, the pool rebuilds and its
 // flag clears. Once lab-zfs is deleted, Lanvoy destroys the pool and its
 // disks are empty again; an LVM thin pool made by hand on zfs-b then shows
@@ -198,6 +200,34 @@ func labStorage(t *testing.T, svc *Service, engine *changes.Engine, grace int64,
 	if _, err := svc.DestroyPoolParametersFor(ctx, c.ID, m1.ID, "tank"); err == nil || !strings.Contains(err.Error(), "holds disks of lab-zfs") {
 		t.Errorf("destroying tank with lab-zfs on it: %v", err)
 	}
+
+	// Filled with random data, which ZFS cannot compress, past 80% and then
+	// 90% of its size, the pool is flagged for attention, then to act on
+	// now; emptied, its flag clears.
+	spaceFlag := poolSpaceFlag(c.ID, labPoolMember, "tank")
+	fillTo := func(share float64) {
+		t.Helper()
+		now := pool(view())
+		if more := int64(share*float64(now.Size)) - now.Alloc; more > 0 {
+			run(fmt.Sprintf("dd if=/dev/urandom of=/tank/fill-%d bs=1M count=%d conv=fsync status=none && zpool sync tank", time.Now().UnixNano(), more>>20+1))
+		}
+	}
+	spaceLevel := func(want flags.Level) func(StorageView) bool {
+		return func(StorageView) bool {
+			level, _ := flag(spaceFlag)
+			return level == want
+		}
+	}
+	fillTo(0.83)
+	until("the pool flagged for attention at 83%", time.Minute, spaceLevel(flags.Attention))
+	fillTo(0.92)
+	until("the pool flagged to act on now at 92%", time.Minute, spaceLevel(flags.ActNow))
+	if _, message := flag(spaceFlag); !strings.HasPrefix(message, "The ZFS pool tank on "+labPoolMember+" is 9") ||
+		!strings.HasSuffix(message, "Once it is full, its guests can no longer write.") {
+		t.Errorf("the full pool's flag: %q", message)
+	}
+	run("rm -f /tank/fill-* && zpool sync tank")
+	until("the emptied pool's flag cleared", 2*time.Minute, spaceLevel(""))
 
 	// zfs-c pulled from the running member degrades the pool, which a
 	// write notices at once.

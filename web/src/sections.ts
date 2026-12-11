@@ -10,7 +10,8 @@ export interface Page {
 
 /** One entry of the rail, with the pages it holds. */
 export interface Section {
-  label: "Flags" | "Infrastructure" | "Records" | "History" | "Lanvoy";
+  label:
+    "Flags" | "Infrastructure" | "Layers" | "Records" | "History" | "Lanvoy";
   /** Its pages; the rail opens the first. */
   pages: [Page, ...Page[]];
   /** Paths below these prefixes belong to the section, such as a machine's page. */
@@ -18,8 +19,9 @@ export interface Section {
 }
 
 /**
- * The rail's sections, in the order the interface concept gives. Overview and
- * Layers join them with the pages that fill them.
+ * The rail's sections, in the order the interface concept gives. Overview
+ * joins them with the page that fills it; Layers holds its last tab,
+ * Capacity, until the layers come before it.
  */
 export const sections: Section[] = [
   {
@@ -41,6 +43,11 @@ export const sections: Section[] = [
       { label: "Connect a management interface", to: "/connect-interface" },
     ],
     prefixes: ["/machines/", "/clusters/", "/kubernetes/"],
+  },
+  {
+    label: "Layers",
+    pages: [{ label: "Capacity", to: "/layers/capacity" }],
+    prefixes: ["/layers/"],
   },
   {
     label: "Records",
