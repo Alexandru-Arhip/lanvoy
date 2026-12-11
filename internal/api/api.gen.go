@@ -421,6 +421,8 @@ const (
 	EntryKindApproval                 EntryKind = "approval"
 	EntryKindBackup                   EntryKind = "backup"
 	EntryKindChange                   EntryKind = "change"
+	EntryKindClusterLost              EntryKind = "cluster lost"
+	EntryKindClusterRegained          EntryKind = "cluster regained"
 	EntryKindConsoleSession           EntryKind = "console session"
 	EntryKindEncryptionKeyShown       EntryKind = "encryption key shown"
 	EntryKindFlagAcknowledged         EntryKind = "flag acknowledged"
@@ -463,6 +465,10 @@ func (e EntryKind) Valid() bool {
 	case EntryKindBackup:
 		return true
 	case EntryKindChange:
+		return true
+	case EntryKindClusterLost:
+		return true
+	case EntryKindClusterRegained:
 		return true
 	case EntryKindConsoleSession:
 		return true
@@ -1173,6 +1179,30 @@ func (e TerminalCheckState) Valid() bool {
 	}
 }
 
+// Defines values for ThingLevel.
+const (
+	ThingLevelActNow    ThingLevel = "act now"
+	ThingLevelAttention ThingLevel = "attention"
+	ThingLevelOff       ThingLevel = "off"
+	ThingLevelOk        ThingLevel = "ok"
+)
+
+// Valid indicates whether the value is a known member of the ThingLevel enum.
+func (e ThingLevel) Valid() bool {
+	switch e {
+	case ThingLevelActNow:
+		return true
+	case ThingLevelAttention:
+		return true
+	case ThingLevelOff:
+		return true
+	case ThingLevelOk:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateKind.
 const (
 	UpdateKindFeature UpdateKind = "feature"
@@ -1308,6 +1338,36 @@ func (e GetClusterRoomParamsKind) Valid() bool {
 	case GetClusterRoomParamsKindLxc:
 		return true
 	case GetClusterRoomParamsKindQemu:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetLayerParamsLayer.
+const (
+	GetLayerParamsLayerContainers GetLayerParamsLayer = "containers"
+	GetLayerParamsLayerGuests     GetLayerParamsLayer = "guests"
+	GetLayerParamsLayerMetal      GetLayerParamsLayer = "metal"
+	GetLayerParamsLayerNetwork    GetLayerParamsLayer = "network"
+	GetLayerParamsLayerServices   GetLayerParamsLayer = "services"
+	GetLayerParamsLayerSystems    GetLayerParamsLayer = "systems"
+)
+
+// Valid indicates whether the value is a known member of the GetLayerParamsLayer enum.
+func (e GetLayerParamsLayer) Valid() bool {
+	switch e {
+	case GetLayerParamsLayerContainers:
+		return true
+	case GetLayerParamsLayerGuests:
+		return true
+	case GetLayerParamsLayerMetal:
+		return true
+	case GetLayerParamsLayerNetwork:
+		return true
+	case GetLayerParamsLayerServices:
+		return true
+	case GetLayerParamsLayerSystems:
 		return true
 	default:
 		return false
@@ -2347,7 +2407,7 @@ type Entry struct {
 	Who string `json:"who"`
 }
 
-// EntryKind defines model for Entry.Kind.
+// EntryKind defines model for EntryKind.
 type EntryKind string
 
 // Error defines model for Error.
@@ -2807,6 +2867,28 @@ type LanvoyInterface struct {
 	// Port A bridge's: a card, a bond, or none.
 	Port string `json:"port"`
 	Vlan int    `json:"vlan"`
+}
+
+// LayerGroup defines model for LayerGroup.
+type LayerGroup struct {
+	Name string     `json:"name"`
+	Rows []LayerRow `json:"rows"`
+
+	// Thing The cluster's name, such as cluster:2; absent for the machines in no cluster or a VLAN.
+	Thing *string `json:"thing,omitempty"`
+}
+
+// LayerRow defines model for LayerRow.
+type LayerRow struct {
+	Details []string `json:"details"`
+	Kind    string   `json:"kind"`
+
+	// Level How a thing is doing, as its color says.
+	Level ThingLevel `json:"level"`
+	Name  string     `json:"name"`
+	On    *ThingRef  `json:"on,omitempty"`
+	State string     `json:"state"`
+	Thing *string    `json:"thing,omitempty"`
 }
 
 // LocalUser A local user on a machine.
@@ -3775,6 +3857,27 @@ type Scope struct {
 // ScopeLevel defines model for Scope.Level.
 type ScopeLevel string
 
+// SearchGroup defines model for SearchGroup.
+type SearchGroup struct {
+	Name    string         `json:"name"`
+	Results []SearchResult `json:"results"`
+}
+
+// SearchResult defines model for SearchResult.
+type SearchResult struct {
+	// Detail What matched, when it is not the name.
+	Detail *string `json:"detail,omitempty"`
+	Kind   string  `json:"kind"`
+	Name   string  `json:"name"`
+	Thing  string  `json:"thing"`
+}
+
+// SearchResults defines model for SearchResults.
+type SearchResults struct {
+	Groups  []SearchGroup `json:"groups"`
+	History []Entry       `json:"history"`
+}
+
 // Sensor defines model for Sensor.
 type Sensor struct {
 	Health  string     `json:"health"`
@@ -4060,6 +4163,17 @@ type ThinPool struct {
 	VolumeGroup  string `json:"volumeGroup"`
 }
 
+// ThingLevel How a thing is doing, as its color says.
+type ThingLevel string
+
+// ThingRef defines model for ThingRef.
+type ThingRef struct {
+	Name string `json:"name"`
+
+	// Thing The thing's name, such as machine:6; absent for one Lanvoy cannot open.
+	Thing *string `json:"thing,omitempty"`
+}
+
 // TimeServersRequest defines model for TimeServersRequest.
 type TimeServersRequest struct {
 	Machines []int64 `json:"machines"`
@@ -4072,6 +4186,37 @@ type TimeServersRequest struct {
 type TimeZoneRequest struct {
 	// Zone Example: Europe/Bucharest
 	Zone string `json:"zone"`
+}
+
+// Trace defines model for Trace.
+type Trace struct {
+	Thing ThingRef `json:"thing"`
+
+	// Tiers From the top.
+	Tiers []TraceTier `json:"tiers"`
+}
+
+// TraceBox defines model for TraceBox.
+type TraceBox struct {
+	Details []string `json:"details"`
+	Kind    string   `json:"kind"`
+
+	// Level How a thing is doing, as its color says.
+	Level ThingLevel `json:"level"`
+	Name  string     `json:"name"`
+	State string     `json:"state"`
+	Thing *string    `json:"thing,omitempty"`
+}
+
+// TraceTier defines model for TraceTier.
+type TraceTier struct {
+	Boxes []TraceBox `json:"boxes"`
+
+	// Name Services, Pods, Guests, This, Nodes, Machines, Containers, Members, Hardware, Storage or Network.
+	Name string `json:"name"`
+
+	// This Whether the tier holds the thing traced.
+	This bool `json:"this"`
 }
 
 // UnknownAddress defines model for UnknownAddress.
@@ -4284,7 +4429,13 @@ type WithdrawAcknowledgmentParams struct {
 
 // ListHistoryParams defines parameters for ListHistory.
 type ListHistoryParams struct {
-	Machine *int64 `form:"machine,omitempty" json:"machine,omitempty"`
+	// Thing What entries are about: machine:6, its entries; cluster:2, a
+	// Proxmox VE cluster's and its members' and guests'; kubernetes:1;
+	// or asset:4, an asset's and its machine's.
+	Thing *string `form:"thing,omitempty" json:"thing,omitempty"`
+
+	// Kind The kinds kept, one or more; all when absent.
+	Kind *[]EntryKind `form:"kind,omitempty" json:"kind,omitempty"`
 
 	// Person Who acted, or whom an entry concerns.
 	Person *int64     `form:"person,omitempty" json:"person,omitempty"`
@@ -4322,6 +4473,20 @@ type CheckPodLogsParams struct {
 
 	// Previous Read the container's run before the current one, as after a crash.
 	Previous *PodPrevious `form:"previous,omitempty" json:"previous,omitempty"`
+}
+
+// GetLayerParamsLayer defines parameters for GetLayer.
+type GetLayerParamsLayer string
+
+// SearchParams defines parameters for Search.
+type SearchParams struct {
+	Q string `form:"q" json:"q"`
+}
+
+// GetTraceParams defines parameters for GetTrace.
+type GetTraceParams struct {
+	// Thing A thing's name, such as machine:6, pod:1:shop:web-1 or service:6:ssh.service.
+	Thing string `form:"thing" json:"thing"`
 }
 
 // PreviewBackupDestinationJSONRequestBody defines body for PreviewBackupDestination for application/json ContentType.
@@ -4752,6 +4917,9 @@ type ServerInterface interface {
 	// PreviewRestartWorkload Preview restarting a Kubernetes workload
 	// (POST /kubernetes-clusters/{kubernetesCluster}/workloads/{namespace}/{kind}/{name}/restart)
 	PreviewRestartWorkload(w http.ResponseWriter, r *http.Request, kubernetesCluster KubernetesClusterID, namespace KubernetesNamespace, kind string, name string)
+	// GetLayer A layer of the model, grouped
+	// (GET /layers/{layer})
+	GetLayer(w http.ResponseWriter, r *http.Request, layer GetLayerParamsLayer)
 	// ListLocalUsers The local users Lanvoy created
 	// (GET /local-users)
 	ListLocalUsers(w http.ResponseWriter, r *http.Request)
@@ -4983,6 +5151,9 @@ type ServerInterface interface {
 	// PreviewRestart Preview restarting machines, one at a time
 	// (POST /restart)
 	PreviewRestart(w http.ResponseWriter, r *http.Request)
+	// Search Search the model and the history
+	// (GET /search)
+	Search(w http.ResponseWriter, r *http.Request, params SearchParams)
 	// SignOut Sign out
 	// (DELETE /session)
 	SignOut(w http.ResponseWriter, r *http.Request)
@@ -5016,6 +5187,9 @@ type ServerInterface interface {
 	// PreviewTimeServers Preview setting the time servers of machines
 	// (POST /time-servers)
 	PreviewTimeServers(w http.ResponseWriter, r *http.Request)
+	// GetTrace What a thing runs on, and what runs on it
+	// (GET /trace)
+	GetTrace(w http.ResponseWriter, r *http.Request, params GetTraceParams)
 	// GetUpdates The state of updates
 	// (GET /updates)
 	GetUpdates(w http.ResponseWriter, r *http.Request)
@@ -6238,15 +6412,28 @@ func (siw *ServerInterfaceWrapper) ListHistory(w http.ResponseWriter, r *http.Re
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListHistoryParams
 
-	// ------------- Optional query parameter "machine" -------------
+	// ------------- Optional query parameter "thing" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "machine", r.URL.Query(), &params.Machine, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "thing", r.URL.Query(), &params.Thing, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "machine"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thing"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thing", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
 		}
 		return
 	}
@@ -6830,6 +7017,32 @@ func (siw *ServerInterfaceWrapper) PreviewRestartWorkload(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewRestartWorkload(w, r, kubernetesCluster, namespace, kind, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetLayer operation middleware
+func (siw *ServerInterfaceWrapper) GetLayer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "layer" -------------
+	var layer GetLayerParamsLayer
+
+	err = runtime.BindStyledParameterWithOptions("simple", "layer", r.PathValue("layer"), &layer, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "layer", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetLayer(w, r, layer)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8652,6 +8865,39 @@ func (siw *ServerInterfaceWrapper) PreviewRestart(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// Search operation middleware
+func (siw *ServerInterfaceWrapper) Search(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchParams
+
+	// ------------- Required query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.Search(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SignOut operation middleware
 func (siw *ServerInterfaceWrapper) SignOut(w http.ResponseWriter, r *http.Request) {
 
@@ -8821,6 +9067,39 @@ func (siw *ServerInterfaceWrapper) PreviewTimeServers(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PreviewTimeServers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTrace operation middleware
+func (siw *ServerInterfaceWrapper) GetTrace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTraceParams
+
+	// ------------- Required query parameter "thing" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "thing", r.URL.Query(), &params.Thing, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thing"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thing", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTrace(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9127,6 +9406,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inventory/assets.csv", wrapper.ExportAssets)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inventory/imports", wrapper.ImportAssets)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/layers/{layer}", wrapper.GetLayer)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/trace", wrapper.GetTrace)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/search", wrapper.Search)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/capacity", wrapper.GetCapacity)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/flags/acknowledgments", wrapper.WithdrawAcknowledgment)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/flags/acknowledgments", wrapper.AcknowledgeFlag)
@@ -13228,6 +13510,56 @@ func (response PreviewRestartWorkload422JSONResponse) VisitPreviewRestartWorkloa
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLayerRequestObject struct {
+	Layer GetLayerParamsLayer `json:"layer"`
+}
+
+type GetLayerResponseObject interface {
+	VisitGetLayerResponse(w http.ResponseWriter) error
+}
+
+type GetLayer200JSONResponse []LayerGroup
+
+func (response GetLayer200JSONResponse) VisitGetLayerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLayer401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetLayer401JSONResponse) VisitGetLayerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLayer404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetLayer404JSONResponse) VisitGetLayerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -18421,6 +18753,42 @@ func (response PreviewRestart422JSONResponse) VisitPreviewRestartResponse(w http
 	return err
 }
 
+type SearchRequestObject struct {
+	Params SearchParams
+}
+
+type SearchResponseObject interface {
+	VisitSearchResponse(w http.ResponseWriter) error
+}
+
+type Search200JSONResponse SearchResults
+
+func (response Search200JSONResponse) VisitSearchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Search401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response Search401JSONResponse) VisitSearchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SignOutRequestObject struct {
 }
 
@@ -19145,6 +19513,70 @@ func (response PreviewTimeServers422JSONResponse) VisitPreviewTimeServersRespons
 	return err
 }
 
+type GetTraceRequestObject struct {
+	Params GetTraceParams
+}
+
+type GetTraceResponseObject interface {
+	VisitGetTraceResponse(w http.ResponseWriter) error
+}
+
+type GetTrace200JSONResponse Trace
+
+func (response GetTrace200JSONResponse) VisitGetTraceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTrace400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetTrace400JSONResponse) VisitGetTraceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTrace401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetTrace401JSONResponse) VisitGetTraceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTrace404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetTrace404JSONResponse) VisitGetTraceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetUpdatesRequestObject struct {
 }
 
@@ -19576,6 +20008,9 @@ type StrictServerInterface interface {
 	// PreviewRestartWorkload Preview restarting a Kubernetes workload
 	// (POST /kubernetes-clusters/{kubernetesCluster}/workloads/{namespace}/{kind}/{name}/restart)
 	PreviewRestartWorkload(ctx context.Context, request PreviewRestartWorkloadRequestObject) (PreviewRestartWorkloadResponseObject, error)
+	// GetLayer A layer of the model, grouped
+	// (GET /layers/{layer})
+	GetLayer(ctx context.Context, request GetLayerRequestObject) (GetLayerResponseObject, error)
 	// ListLocalUsers The local users Lanvoy created
 	// (GET /local-users)
 	ListLocalUsers(ctx context.Context, request ListLocalUsersRequestObject) (ListLocalUsersResponseObject, error)
@@ -19807,6 +20242,9 @@ type StrictServerInterface interface {
 	// PreviewRestart Preview restarting machines, one at a time
 	// (POST /restart)
 	PreviewRestart(ctx context.Context, request PreviewRestartRequestObject) (PreviewRestartResponseObject, error)
+	// Search Search the model and the history
+	// (GET /search)
+	Search(ctx context.Context, request SearchRequestObject) (SearchResponseObject, error)
 	// SignOut Sign out
 	// (DELETE /session)
 	SignOut(ctx context.Context, request SignOutRequestObject) (SignOutResponseObject, error)
@@ -19840,6 +20278,9 @@ type StrictServerInterface interface {
 	// PreviewTimeServers Preview setting the time servers of machines
 	// (POST /time-servers)
 	PreviewTimeServers(ctx context.Context, request PreviewTimeServersRequestObject) (PreviewTimeServersResponseObject, error)
+	// GetTrace What a thing runs on, and what runs on it
+	// (GET /trace)
+	GetTrace(ctx context.Context, request GetTraceRequestObject) (GetTraceResponseObject, error)
 	// GetUpdates The state of updates
 	// (GET /updates)
 	GetUpdates(ctx context.Context, request GetUpdatesRequestObject) (GetUpdatesResponseObject, error)
@@ -21752,6 +22193,32 @@ func (sh *strictHandler) PreviewRestartWorkload(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewRestartWorkloadResponseObject); ok {
 		if err := validResponse.VisitPreviewRestartWorkloadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetLayer operation middleware
+func (sh *strictHandler) GetLayer(w http.ResponseWriter, r *http.Request, layer GetLayerParamsLayer) {
+	var request GetLayerRequestObject
+
+	request.Layer = layer
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetLayer(ctx, request.(GetLayerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetLayer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetLayerResponseObject); ok {
+		if err := validResponse.VisitGetLayerResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -24004,6 +24471,32 @@ func (sh *strictHandler) PreviewRestart(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// Search operation middleware
+func (sh *strictHandler) Search(w http.ResponseWriter, r *http.Request, params SearchParams) {
+	var request SearchRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.Search(ctx, request.(SearchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "Search")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchResponseObject); ok {
+		if err := validResponse.VisitSearchResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // SignOut operation middleware
 func (sh *strictHandler) SignOut(w http.ResponseWriter, r *http.Request) {
 	var request SignOutRequestObject
@@ -24307,6 +24800,32 @@ func (sh *strictHandler) PreviewTimeServers(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewTimeServersResponseObject); ok {
 		if err := validResponse.VisitPreviewTimeServersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTrace operation middleware
+func (sh *strictHandler) GetTrace(w http.ResponseWriter, r *http.Request, params GetTraceParams) {
+	var request GetTraceRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetTrace(ctx, request.(GetTraceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTrace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTraceResponseObject); ok {
+		if err := validResponse.VisitGetTraceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

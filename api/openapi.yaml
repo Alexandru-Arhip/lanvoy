@@ -2926,6 +2926,85 @@ paths:
                   $ref: "#/components/schemas/Flag"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /layers/{layer}:
+    get:
+      operationId: getLayer
+      summary: A layer of the model, grouped
+      description: |
+        Its things, grouped by Kubernetes cluster, then Proxmox VE cluster,
+        then the machines in no cluster, or by VLAN for the network; what
+        needs attention first in each group.
+      parameters:
+        - name: layer
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [services, containers, guests, systems, metal, network]
+      responses:
+        "200":
+          description: The layer's groups.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/LayerGroup"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /trace:
+    get:
+      operationId: getTrace
+      summary: What a thing runs on, and what runs on it
+      description: |
+        A chain of tiers from what runs on the thing, through the thing, down
+        to its hardware, its storage and its network, following the model's
+        runs-on and uses relations.
+      parameters:
+        - name: thing
+          in: query
+          required: true
+          description: A thing's name, such as machine:6, pod:1:shop:web-1 or service:6:ssh.service.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The trace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Trace"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /search:
+    get:
+      operationId: search
+      summary: Search the model and the history
+      description: |
+        Things by name, address, serial number, system UUID or tag, whatever
+        the case, 8 of each kind at most, and the latest history entries
+        whose text holds the words; nothing for fewer than 2 characters.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: What was found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResults"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /capacity:
     get:
       operationId: getCapacity
@@ -3637,13 +3716,26 @@ paths:
     get:
       operationId: listHistory
       summary: The history
-      description: Newest first, filtered by machine, person and time range.
+      description: Newest first, filtered by thing, person, time range and kind.
       parameters:
-        - name: machine
+        - name: thing
           in: query
+          description: |
+            What entries are about: machine:6, its entries; cluster:2, a
+            Proxmox VE cluster's and its members' and guests'; kubernetes:1;
+            or asset:4, an asset's and its machine's.
           schema:
-            type: integer
-            format: int64
+            type: string
+            pattern: "^(machine|cluster|kubernetes|asset):[1-9][0-9]*$"
+        - name: kind
+          in: query
+          description: The kinds kept, one or more; all when absent.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: "#/components/schemas/EntryKind"
         - name: person
           in: query
           description: Who acted, or whom an entry concerns.
@@ -4185,6 +4277,130 @@ components:
           $ref: "#/components/schemas/FlagThing"
         acknowledgment:
           $ref: "#/components/schemas/Acknowledgment"
+    ThingLevel:
+      description: How a thing is doing, as its color says.
+      type: string
+      enum: [act now, attention, "off", ok]
+    ThingRef:
+      type: object
+      required: [name]
+      properties:
+        thing:
+          description: The thing's name, such as machine:6; absent for one Lanvoy cannot open.
+          type: string
+        name:
+          type: string
+    LayerRow:
+      type: object
+      required: [name, kind, state, level, details]
+      properties:
+        thing:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+        state:
+          type: string
+        level:
+          $ref: "#/components/schemas/ThingLevel"
+        "on":
+          $ref: "#/components/schemas/ThingRef"
+        details:
+          type: array
+          items:
+            type: string
+    LayerGroup:
+      type: object
+      required: [name, rows]
+      properties:
+        thing:
+          description: The cluster's name, such as cluster:2; absent for the machines in no cluster or a VLAN.
+          type: string
+        name:
+          type: string
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/LayerRow"
+    TraceBox:
+      type: object
+      required: [name, kind, state, level, details]
+      properties:
+        thing:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+        state:
+          type: string
+        level:
+          $ref: "#/components/schemas/ThingLevel"
+        details:
+          type: array
+          items:
+            type: string
+    TraceTier:
+      type: object
+      required: [name, this, boxes]
+      properties:
+        name:
+          description: Services, Pods, Guests, This, Nodes, Machines, Containers, Members, Hardware, Storage or Network.
+          type: string
+        this:
+          description: Whether the tier holds the thing traced.
+          type: boolean
+        boxes:
+          type: array
+          items:
+            $ref: "#/components/schemas/TraceBox"
+    Trace:
+      type: object
+      required: [thing, tiers]
+      properties:
+        thing:
+          $ref: "#/components/schemas/ThingRef"
+        tiers:
+          description: From the top.
+          type: array
+          items:
+            $ref: "#/components/schemas/TraceTier"
+    SearchResult:
+      type: object
+      required: [thing, name, kind]
+      properties:
+        thing:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+        detail:
+          description: What matched, when it is not the name.
+          type: string
+    SearchGroup:
+      type: object
+      required: [name, results]
+      properties:
+        name:
+          type: string
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/SearchResult"
+    SearchResults:
+      type: object
+      required: [groups, history]
+      properties:
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/SearchGroup"
+        history:
+          type: array
+          items:
+            $ref: "#/components/schemas/Entry"
     Capacity:
       type: object
       required: [clusters, pools, storage, datastores, subnets]
@@ -7419,6 +7635,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/StepReport"
+    EntryKind:
+      type: string
+      enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, log reading, plan edit, USB stick, inventory edit, identity change, machine gone, cluster lost, cluster regained, encryption key shown, flag acknowledged, acknowledgment withdrawn]
     Entry:
       type: object
       required: [at, kind, who, summary]
@@ -7427,8 +7646,7 @@ components:
           type: string
           format: date-time
         kind:
-          type: string
-          enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, log reading, plan edit, USB stick, inventory edit, identity change, machine gone, encryption key shown, flag acknowledged, acknowledgment withdrawn]
+          $ref: "#/components/schemas/EntryKind"
         who:
           type: string
           description: Who acted, by name; or Lanvoy, its console, or outside Lanvoy.

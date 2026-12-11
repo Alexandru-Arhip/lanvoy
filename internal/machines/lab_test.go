@@ -429,7 +429,7 @@ func TestLabATimeZoneChangedByHandIsAnOutsideChange(t *testing.T) {
 		t.Fatalf("observe: %v", err)
 	}
 
-	entries, err := history.List(ctx, svc.db, history.Filter{Machine: m.ID})
+	entries, err := history.List(ctx, svc.db, history.Filter{Thing: history.Thing{Kind: history.MachineThing, ID: m.ID}})
 	if err != nil {
 		t.Fatalf("list the history: %v", err)
 	}

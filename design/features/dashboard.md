@@ -59,6 +59,45 @@ These are what the dashboard shows; the [interface](../concepts/interface.md) gi
 - **History:** filtered by thing, person, time and kind of event.
 - **Search:** across the whole model.
 
+### Layers
+
+One tab per layer, from the top, then the capacity: each a table grouped by Kubernetes cluster, then by Proxmox VE cluster, then by the machines in no cluster, with what needs attention first in each group.
+
+| Tab               | What it lists                                                                                                                       |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Services          | Kubernetes workloads, with their ready pods; Docker's Compose stacks and its containers outside any; each machine's system services |
+| Containers        | Kubernetes pods, with their node and its machine; Docker containers, with their stack                                               |
+| Guests            | Proxmox VE's virtual machines and system containers, with the member hosting each, their processors, memory and addresses           |
+| Operating systems | Every machine whose system Lanvoy reaches, with its distribution, kernel and updates waiting                                        |
+| Bare metal        | The physical machines, with their maker, model, serial number, management interface, power and asset                                |
+| Network           | The address plan's subnets, by VLAN, with their use, assignments and the addresses in use outside the plan                          |
+
+A thing's state shows in words and by the color of its flags: a failed system service's flag colors its row, not its machine's.
+
+### Trace
+
+Every thing traces: one with a page of its own from that page, and a workload, pod, Docker stack or container, or system service from its row of the layers. A trace follows the model's runs-on and uses relations:
+
+- **Above the thing, what runs on it:** a member's guests; the pods on the nodes it or its guests are, and the workloads they make up; Docker's stacks and containers; and a count of system services, with how many are flagged, since a member runs dozens.
+- **Below it, what it runs on:** a pod's node and the machine it is, a guest's member, the physical machine and its asset, with its place and warranty; beside them, the storage a guest's disks are on and the subnets of its addresses.
+
+Each thing shows its state in words, colored by its flags, so trouble lower down stands out beside what it could explain above.
+
+### History
+
+The history filters by kind of event, one or more, grouped as changes, outside changes, machines, clusters, accounts and access, sessions and log readings, plan and inventory edits, backups and updates, and flags; by person, by name; by time; and by thing, picked by searching for it:
+
+- a machine: its entries;
+- a Proxmox VE cluster: its own entries, such as the changes that act on it and its reachability, and those of its members and guests;
+- a Kubernetes cluster: the changes that act on it and the readings of its pods' logs;
+- an asset: its edits, and its machine's entries.
+
+The filters stay in the page's address, and every thing's page links to its history.
+
+### Search
+
+The command bar finds things by name, any of their addresses, a serial number, a system UUID or an asset's tag, whatever the case, from 2 characters on: machines, clusters, Kubernetes workloads and pods, Docker stacks and containers, system services, assets, subnets and the plan's assignments, 8 of each kind at most; then the latest history entries whose text holds the words. Notes join it with the notes themselves. Commands, such as restarting a machine, join it with the side panel's change view.
+
 ## Actions
 
 The dashboard changes nothing in the infrastructure. In it, engineers acknowledge flags, and admins set up email for act-now flags.

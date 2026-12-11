@@ -209,7 +209,7 @@ func TestAMachineAnsweringWithAnotherSystemUUIDKeepsItsAssetOnceConfirmed(t *tes
 	if kept := assetOf(t, inv, m.ID); kept.ID != a.ID {
 		t.Errorf("the asset: %d, before %d", kept.ID, a.ID)
 	}
-	entries, err := history.List(t.Context(), f.db.Core, history.Filter{Machine: m.ID})
+	entries, err := history.List(t.Context(), f.db.Core, history.Filter{Thing: history.Thing{Kind: history.MachineThing, ID: m.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestAWipedMachineLeavesOnceItsAssetIsRetiredAndOneWithASystemStays(t *testi
 	if gone, _ := f.machines.Machine(t.Context(), m.ID); gone.GoneAt.IsZero() {
 		t.Error("the machine stays")
 	}
-	entries, err := history.List(t.Context(), f.db.Core, history.Filter{Machine: m.ID})
+	entries, err := history.List(t.Context(), f.db.Core, history.Filter{Thing: history.Thing{Kind: history.MachineThing, ID: m.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}

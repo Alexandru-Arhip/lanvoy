@@ -20,8 +20,7 @@ export interface Section {
 
 /**
  * The rail's sections, in the order the interface concept gives. Overview
- * joins them with the page that fills it; Layers holds its last tab,
- * Capacity, until the layers come before it.
+ * joins them with the page that fills it.
  */
 export const sections: Section[] = [
   {
@@ -46,7 +45,15 @@ export const sections: Section[] = [
   },
   {
     label: "Layers",
-    pages: [{ label: "Capacity", to: "/layers/capacity" }],
+    pages: [
+      { label: "Services", to: "/layers/services" },
+      { label: "Containers", to: "/layers/containers" },
+      { label: "Guests", to: "/layers/guests" },
+      { label: "Operating systems", to: "/layers/systems" },
+      { label: "Bare metal", to: "/layers/metal" },
+      { label: "Network", to: "/layers/network" },
+      { label: "Capacity", to: "/layers/capacity" },
+    ],
     prefixes: ["/layers/"],
   },
   {

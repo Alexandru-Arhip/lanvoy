@@ -1,7 +1,7 @@
 // Package history lists what design/concepts/record.md calls the history:
 // every change, approval and run, every outside change, machines lost and
 // regained, accounts created, sign-in locks and flags acknowledged, in one
-// shape, filtered by machine, person and time.
+// shape, filtered by thing, person, time and kind.
 package history
 
 import (
@@ -78,10 +78,31 @@ func (e Entry) Who() string {
 	return "Lanvoy"
 }
 
+// The kinds of things the history filters by.
+const (
+	MachineThing    = "machine"
+	ClusterThing    = "cluster"
+	KubernetesThing = "kubernetes"
+	AssetThing      = "asset"
+)
+
+// Thing names what entries are about: a machine, a Proxmox VE cluster with
+// its members and guests, a Kubernetes cluster, or an asset with its machine.
+type Thing struct {
+	Kind string
+	ID   int64
+}
+
 // Filter narrows a listing; its zero value lists everything, a page at a time.
 type Filter struct {
-	// Machine keeps the entries about one machine.
-	Machine int64
+	// Thing keeps the entries about one thing; its zero value keeps all.
+	Thing Thing
+
+	// Kinds keeps the entries of these kinds; none keeps all.
+	Kinds []string
+
+	// Text keeps the entries whose summary holds it, whatever its case.
+	Text string
 
 	// Person keeps the entries in which a person acted or that concern
 	// them.
@@ -125,13 +146,23 @@ func List(ctx context.Context, db querier, f Filter) ([]Entry, error) {
 		LEFT JOIN accounts.people p ON p.id = e.person_id
 		LEFT JOIN accounts.people a ON a.id = e.about_person_id
 		LEFT JOIN live.machines m ON m.id = e.machine_id
-		WHERE ($1 = 0 OR e.machine_id = $1)
+		WHERE CASE $1
+		          WHEN 'machine' THEN e.machine_id = $7
+		          WHEN 'cluster' THEN e.cluster_id = $7
+		              OR e.machine_id IN (SELECT id FROM live.machines WHERE cluster_id = $7)
+		          WHEN 'kubernetes' THEN e.kubernetes_cluster_id = $7
+		          WHEN 'asset' THEN e.asset_id = $7
+		              OR e.machine_id = (SELECT machine_id FROM facts.assets WHERE id = $7)
+		          ELSE true
+		      END
 		  AND ($2 = 0 OR e.person_id = $2 OR e.about_person_id = $2)
 		  AND ($3::timestamptz IS NULL OR e.at >= $3)
 		  AND ($4::timestamptz IS NULL OR e.at < $4)
+		  AND (cardinality($8::text[]) = 0 OR e.kind = ANY($8))
+		  AND ($9 = '' OR strpos(lower(coalesce(e.summary, '')), lower($9)) > 0)
 		ORDER BY e.at DESC, e.key DESC
 		LIMIT $5 OFFSET $6`,
-		f.Machine, f.Person, optional(f.From), optional(f.To), limit, max(f.Offset, 0))
+		f.Thing.Kind, f.Person, optional(f.From), optional(f.To), limit, max(f.Offset, 0), f.Thing.ID, nonNil(f.Kinds), f.Text)
 	if err != nil {
 		return nil, fmt.Errorf("list the history: %w", err)
 	}
@@ -145,6 +176,14 @@ func List(ctx context.Context, db querier, f Filter) ([]Entry, error) {
 		return nil, fmt.Errorf("list the history: %w", err)
 	}
 	return entries, nil
+}
+
+// nonNil gives the database an empty list for none.
+func nonNil(kinds []string) []string {
+	if kinds == nil {
+		return []string{}
+	}
+	return kinds
 }
 
 // optional turns a zero time into no bound.

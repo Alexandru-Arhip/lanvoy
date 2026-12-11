@@ -103,7 +103,7 @@ func TestThePlanHandsOutTheNextFreeAddressAndRecordsEachEdit(t *testing.T) {
 			t.Errorf("the history lacks %q in %q", want, summaries)
 		}
 	}
-	machineEntries, _ := history.List(t.Context(), f.db.Core, history.Filter{Machine: f.lab1})
+	machineEntries, _ := history.List(t.Context(), f.db.Core, history.Filter{Thing: history.Thing{Kind: history.MachineThing, ID: f.lab1}})
 	if len(machineEntries) != 1 || machineEntries[0].Summary != "address 192.168.150.11: none → lab-1 eth0" {
 		t.Errorf("lab-1's history is %+v", machineEntries)
 	}

@@ -45,7 +45,7 @@ func TestATimeZoneChangedByHandIsAnOutsideChange(t *testing.T) {
 		t.Errorf("the record holds %s, want what the machine shows", got)
 	}
 
-	entries, err := history.List(t.Context(), f.db.Core, history.Filter{Machine: m.ID})
+	entries, err := history.List(t.Context(), f.db.Core, history.Filter{Thing: history.Thing{Kind: history.MachineThing, ID: m.ID}})
 	if err != nil {
 		t.Fatalf("list the history: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestTheConnectChangeBelongsToItsMachine(t *testing.T) {
 		t.Fatalf("find the machine: %v", err)
 	}
 
-	entries, err := history.List(t.Context(), f.db.Core, history.Filter{Machine: m.ID})
+	entries, err := history.List(t.Context(), f.db.Core, history.Filter{Thing: history.Thing{Kind: history.MachineThing, ID: m.ID}})
 	if err != nil {
 		t.Fatalf("list the history: %v", err)
 	}

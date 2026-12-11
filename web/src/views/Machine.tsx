@@ -16,6 +16,7 @@ import { MachineContainers } from "./MachineContainers";
 import { MachineServices } from "./MachineServices";
 import { MachineInterface } from "./MachineInterface";
 import { NetworkChanges } from "./MachineNetwork";
+import { ThingLinks } from "./things";
 
 /** inSubnet reports whether an IPv4 address lies in a range such as 10.20.0.0/24. */
 function inSubnet(address: string, network: string): boolean {
@@ -52,7 +53,7 @@ export function Machine() {
   const path = { params: { path: { machine: id } } };
   const machine = $api.useQuery("get", "/machines/{machine}", path);
   const history = $api.useQuery("get", "/history", {
-    params: { query: { machine: id, limit: 50 } },
+    params: { query: { thing: `machine:${String(id)}`, limit: 50 } },
   });
   const toChange = (p: { change: number }) =>
     navigate({ to: "/changes/$change", params: { change: p.change } });
@@ -102,6 +103,7 @@ export function Machine() {
   return (
     <>
       <h1>{m.hostName}</h1>
+      <ThingLinks thing={`machine:${String(m.id)}`} name={m.hostName} />
       {m.goneAt && (
         <p role="status">
           This machine left the model on {when(m.goneAt)}: it was wiped, and its

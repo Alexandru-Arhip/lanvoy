@@ -2641,6 +2641,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/layers/{layer}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A layer of the model, grouped
+         * @description Its things, grouped by Kubernetes cluster, then Proxmox VE cluster,
+         *     then the machines in no cluster, or by VLAN for the network; what
+         *     needs attention first in each group.
+         */
+        get: operations["getLayer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a thing runs on, and what runs on it
+         * @description A chain of tiers from what runs on the thing, through the thing, down
+         *     to its hardware, its storage and its network, following the model's
+         *     runs-on and uses relations.
+         */
+        get: operations["getTrace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the model and the history
+         * @description Things by name, address, serial number, system UUID or tag, whatever
+         *     the case, 8 of each kind at most, and the latest history entries
+         *     whose text holds the words; nothing for fewer than 2 characters.
+         */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/capacity": {
         parameters: {
             query?: never;
@@ -3281,7 +3347,7 @@ export interface paths {
         };
         /**
          * The history
-         * @description Newest first, filtered by machine, person and time range.
+         * @description Newest first, filtered by thing, person, time range and kind.
          */
         get: operations["listHistory"];
         put?: never;
@@ -3498,6 +3564,66 @@ export interface components {
             raisedAt: string;
             thing?: components["schemas"]["FlagThing"];
             acknowledgment?: components["schemas"]["Acknowledgment"];
+        };
+        /**
+         * @description How a thing is doing, as its color says.
+         * @enum {string}
+         */
+        ThingLevel: "act now" | "attention" | "off" | "ok";
+        ThingRef: {
+            /** @description The thing's name, such as machine:6; absent for one Lanvoy cannot open. */
+            thing?: string;
+            name: string;
+        };
+        LayerRow: {
+            thing?: string;
+            name: string;
+            kind: string;
+            state: string;
+            level: components["schemas"]["ThingLevel"];
+            on?: components["schemas"]["ThingRef"];
+            details: string[];
+        };
+        LayerGroup: {
+            /** @description The cluster's name, such as cluster:2; absent for the machines in no cluster or a VLAN. */
+            thing?: string;
+            name: string;
+            rows: components["schemas"]["LayerRow"][];
+        };
+        TraceBox: {
+            thing?: string;
+            name: string;
+            kind: string;
+            state: string;
+            level: components["schemas"]["ThingLevel"];
+            details: string[];
+        };
+        TraceTier: {
+            /** @description Services, Pods, Guests, This, Nodes, Machines, Containers, Members, Hardware, Storage or Network. */
+            name: string;
+            /** @description Whether the tier holds the thing traced. */
+            this: boolean;
+            boxes: components["schemas"]["TraceBox"][];
+        };
+        Trace: {
+            thing: components["schemas"]["ThingRef"];
+            /** @description From the top. */
+            tiers: components["schemas"]["TraceTier"][];
+        };
+        SearchResult: {
+            thing: string;
+            name: string;
+            kind: string;
+            /** @description What matched, when it is not the name. */
+            detail?: string;
+        };
+        SearchGroup: {
+            name: string;
+            results: components["schemas"]["SearchResult"][];
+        };
+        SearchResults: {
+            groups: components["schemas"]["SearchGroup"][];
+            history: components["schemas"]["Entry"][];
         };
         Capacity: {
             clusters: components["schemas"]["ClusterCapacity"][];
@@ -5427,11 +5553,12 @@ export interface components {
             runs: components["schemas"]["ChangeRun"][];
             steps: components["schemas"]["StepReport"][];
         };
+        /** @enum {string} */
+        EntryKind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "log reading" | "plan edit" | "USB stick" | "inventory edit" | "identity change" | "machine gone" | "cluster lost" | "cluster regained" | "encryption key shown" | "flag acknowledged" | "acknowledgment withdrawn";
         Entry: {
             /** Format: date-time */
             at: string;
-            /** @enum {string} */
-            kind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "log reading" | "plan edit" | "USB stick" | "inventory edit" | "identity change" | "machine gone" | "encryption key shown" | "flag acknowledged" | "acknowledgment withdrawn";
+            kind: components["schemas"]["EntryKind"];
             /** @description Who acted, by name; or Lanvoy, its console, or outside Lanvoy. */
             who: string;
             /** Format: int64 */
@@ -8729,6 +8856,79 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
+    getLayer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                layer: "services" | "containers" | "guests" | "systems" | "metal" | "network";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The layer's groups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LayerGroup"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getTrace: {
+        parameters: {
+            query: {
+                /** @description A thing's name, such as machine:6, pod:1:shop:web-1 or service:6:ssh.service. */
+                thing: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trace"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    search: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResults"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
     getCapacity: {
         parameters: {
             query?: never;
@@ -9499,7 +9699,14 @@ export interface operations {
     listHistory: {
         parameters: {
             query?: {
-                machine?: number;
+                /**
+                 * @description What entries are about: machine:6, its entries; cluster:2, a
+                 *     Proxmox VE cluster's and its members' and guests'; kubernetes:1;
+                 *     or asset:4, an asset's and its machine's.
+                 */
+                thing?: string;
+                /** @description The kinds kept, one or more; all when absent. */
+                kind?: components["schemas"]["EntryKind"][];
                 /** @description Who acted, or whom an entry concerns. */
                 person?: number;
                 from?: string;

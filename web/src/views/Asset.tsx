@@ -8,6 +8,7 @@ import { assetRoute } from "../router";
 import { warrantyText, whereText } from "../inventory";
 import { AssetForm } from "./AssetForm";
 import { HardwareParts } from "./HardwareParts";
+import { ThingLinks } from "./things";
 
 /**
  * An asset's page: what it holds, edited in place, the machine it records
@@ -49,6 +50,7 @@ export function Asset() {
         <Link to="/inventory">Inventory</Link>
       </p>
       <h1>{a.name}</h1>
+      <ThingLinks thing={`asset:${String(a.id)}`} name={a.name} />
       <p data-testid="asset-summary">
         {[
           a.kind,

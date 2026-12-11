@@ -22,6 +22,7 @@ import { $api } from "../api/client";
 import { useLiveState } from "../live";
 import { type Section, sectionOf, sections } from "../sections";
 import { useTheme } from "../theme";
+import { CommandBar } from "./CommandBar";
 import { Notices } from "./Notices";
 import { Tree } from "./Tree";
 
@@ -95,6 +96,7 @@ export function Layout() {
             </Link>
           )}
         </div>
+        {session.data && <CommandBar />}
         <div className="right">
           <button
             type="button"
