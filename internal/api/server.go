@@ -27,6 +27,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
 	"github.com/Alexandru-Arhip/lanvoy/internal/mail"
 	"github.com/Alexandru-Arhip/lanvoy/internal/model"
+	"github.com/Alexandru-Arhip/lanvoy/internal/notes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/terminal"
 	"github.com/Alexandru-Arhip/lanvoy/internal/updates"
@@ -75,7 +76,9 @@ type Options struct {
 	// Inventory keeps the places and the assets.
 	Inventory *inventory.Service
 	// Model shows the layers, traces things and searches the model.
-	Model  *model.Service
+	Model *model.Service
+	// Notes keeps engineers' notes on things.
+	Notes  *notes.Service
 	Events *events.Broker
 
 	// Background bounds the changes the API starts: they run past the

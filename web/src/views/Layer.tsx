@@ -4,7 +4,7 @@ import { useState } from "react";
 import { $api, message } from "../api/client";
 import type { LayerName } from "../router";
 import { dotLevel, hasPage } from "../things";
-import { ThingLink } from "./things";
+import { NotedMark, ThingLink } from "./things";
 import { Dot } from "./Tree";
 
 /** What each tab of the layers view lists. */
@@ -110,6 +110,7 @@ export function Layer({ layer }: { layer: LayerName }) {
                       ) : (
                         r.name
                       )}
+                      {r.noted && <NotedMark name={r.name} />}
                     </td>
                     <td>{r.kind}</td>
                     <td>

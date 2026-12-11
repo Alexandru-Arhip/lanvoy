@@ -2,6 +2,7 @@ package model
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -9,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/history"
 	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/notes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
@@ -30,7 +33,9 @@ type world struct {
 	db                    *recordtest.DB
 	office, lab           int64
 	m1, node, lab1, asset int64
-	subnet                int64
+	subnet, vlan          int64
+	site, room, rack      int64
+	assets                *inventory.Service
 }
 
 func newWorld(t *testing.T) *world {
@@ -46,7 +51,7 @@ func newWorld(t *testing.T) *world {
 	fl := flags.New(db.Core)
 	pl := plan.New(db.Core)
 	assets := inventory.New(db.Core)
-	w := &world{s: New(db.Core, machines.New(db.Core, box, sshconn.Client{}), pl, assets, fl), flags: fl, db: db}
+	w := &world{s: New(db.Core, machines.New(db.Core, box, sshconn.Client{}), pl, assets, fl, notes.New(db.Core)), flags: fl, db: db}
 	one := func(sql string, args ...any) int64 {
 		t.Helper()
 		var id int64
@@ -108,7 +113,22 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.vlan = vlan
 	if w.subnet, err = pl.AddSubnet(ctx, grace, plan.SubnetInput{Network: netip.MustParsePrefix("10.20.0.0/24"), VLAN: vlan, Purpose: "the servers"}); err != nil {
+		t.Fatal(err)
+	}
+	// A site with a rack, holding a power strip.
+	w.assets = assets
+	if w.site, err = assets.AddPlace(ctx, grace, inventory.PlaceInput{Name: "Bucharest"}); err != nil {
+		t.Fatal(err)
+	}
+	if w.room, err = assets.AddPlace(ctx, grace, inventory.PlaceInput{Parent: w.site, Name: "Room 2"}); err != nil {
+		t.Fatal(err)
+	}
+	if w.rack, err = assets.AddPlace(ctx, grace, inventory.PlaceInput{Parent: w.room, Name: "Rack A3", Rack: true, Height: 42}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := assets.AddAsset(ctx, grace, inventory.AssetInput{Name: "PDU-1", Kind: "other", Place: w.rack, RackUnit: 1, RackUnits: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pl.Assign(ctx, grace, plan.AssignmentInput{Address: netip.MustParseAddr("10.20.0.2"), Device: "core switch"}); err != nil {
@@ -144,13 +164,13 @@ func tierNamed(tr Trace, name string) Tier {
 func TestAThingsNameIsReadBack(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"machine:6", "cluster:2", "kubernetes:1", "workload:1:shop:Deployment:web", "pod:1:shop:web-1",
-		"stack:6:lab", "container:6:web", "service:6:systemd-networkd.service", "asset:4", "subnet:1"} {
+		"stack:6:lab", "container:6:web", "service:6:systemd-networkd.service", "asset:4", "subnet:1", "vlan:2", "place:5", "company"} {
 		got, err := ParseThing(name)
 		if err != nil || got.String() != name {
 			t.Errorf("%s reads as %+v, %v", name, got, err)
 		}
 	}
-	for _, name := range []string{"", "machine", "machine:x", "machine:0", "pod:1:shop", "pod:1::web", "volume:1"} {
+	for _, name := range []string{"", "machine", "machine:x", "machine:0", "pod:1:shop", "pod:1::web", "volume:1", "company:1"} {
 		if _, err := ParseThing(name); err == nil {
 			t.Errorf("%q reads as a thing", name)
 		}
@@ -299,7 +319,11 @@ func TestEveryKindOfThingTraces(t *testing.T) {
 		"container:" + itoa(w.node) + ":lab-web-1":         {"Services", "This", "Machines", "Members", "Hardware", "Storage", "Network"},
 		"service:" + itoa(w.node) + ":nginx.service":       {"This", "Machines", "Members", "Hardware", "Storage", "Network"},
 		"asset:" + itoa(w.asset):                           {"Services", "Pods", "Guests", "Machines", "This", "Network"},
-		"subnet:" + itoa(w.subnet):                         {"Machines", "This"},
+		"subnet:" + itoa(w.subnet):                         {"Machines", "This", "VLAN"},
+		"vlan:" + itoa(w.vlan):                             {"Subnets", "This"},
+		"place:" + itoa(w.rack):                            {"Assets", "This", "Within"},
+		"place:" + itoa(w.site):                            {"Places", "This"},
+		"place:" + itoa(w.room):                            {"Places", "This", "Within"},
 		"machine:" + itoa(w.lab1):                          {"This"},
 	} {
 		tr, err := w.s.Trace(t.Context(), name)
@@ -314,6 +338,11 @@ func TestEveryKindOfThingTraces(t *testing.T) {
 		if !slices.Equal(got, wantTiers) {
 			t.Errorf("%s traces through %q, want %q", name, got, wantTiers)
 		}
+	}
+	if tr, err := w.s.Trace(t.Context(), "place:"+itoa(w.rack)); err != nil ||
+		!slices.Equal(boxes(tierNamed(tr, "Within")), []string{"Bucharest / Room 2 ok", "Bucharest ok"}) ||
+		!slices.Equal(boxes(tierNamed(tr, "Assets")), []string{"PDU-1 ok"}) {
+		t.Errorf("the rack's trace: %+v %v", tr.Tiers, err)
 	}
 	for _, name := range []string{"machine:999", "pod:" + itoa(w.lab) + ":shop:gone", "service:" + itoa(w.node) + ":gone.service", "nonsense"} {
 		if _, err := w.s.Trace(t.Context(), name); err == nil {
@@ -372,11 +401,11 @@ func TestSearchFindsThingsByNameAddressSerialNumberAndTheHistory(t *testing.T) {
 	// k3s-node's time zone.
 	ctx := t.Context()
 	if _, err := w.db.Superuser.Exec(ctx, `INSERT INTO history.outside_changes (machine_id, fact, before, after)
-		VALUES ($1, 'time zone', 'Etc/UTC', 'Europe/Bucharest')`, w.node); err != nil {
+		VALUES ($1, 'time zone', 'Etc/UTC', 'Europe/Lisbon')`, w.node); err != nil {
 		t.Fatal(err)
 	}
-	if got := find("BUCHAREST"); len(got) != 1 || !slices.Equal(got["History"], []string{"outside change"}) {
-		t.Errorf("BUCHAREST finds %q", got)
+	if got := find("LISBON"); len(got) != 1 || !slices.Equal(got["History"], []string{"outside change"}) {
+		t.Errorf("LISBON finds %q", got)
 	}
 	// 8 of each kind at most: ten machines more named shelf-.
 	for i := range 10 {
@@ -389,5 +418,110 @@ func TestSearchFindsThingsByNameAddressSerialNumberAndTheHistory(t *testing.T) {
 	}
 	if got := find("shelf-"); len(got["Machines"]) != SearchLimit {
 		t.Errorf("shelf- finds %d machines, want %d: %q", len(got["Machines"]), SearchLimit, got["Machines"])
+	}
+}
+
+// A note shows on its thing wherever the thing shows: its trace's box, its
+// row of the layers, the notes, the search. It stays with a renamed machine,
+// and leaves with a machine gone, whose history keeps it.
+func TestANoteShowsWithItsThing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	n := notes.New(w.db.Core)
+	var grace int64
+	if err := w.db.Superuser.QueryRow(ctx, "SELECT id FROM accounts.people LIMIT 1").Scan(&grace); err != nil {
+		t.Fatal(err)
+	}
+	save := func(thing, text string) {
+		t.Helper()
+		on, err := w.s.Describe(ctx, thing)
+		if err != nil {
+			t.Fatalf("%s: %v", thing, err)
+		}
+		if _, err := n.Save(ctx, notes.Save{Thing: thing, Name: on.Name, Text: text, Person: grace}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	web := "workload:" + itoa(w.lab) + ":shop:Deployment:web"
+	// The company's note first, so it is the oldest.
+	save("company", "Escalate to Grace, then Ada.")
+	save("machine:"+itoa(w.lab1), "Runs the shop's cron jobs.\nAsk Grace before restarting it.")
+	save(web, "Two replicas; the second one crashes on Mondays.")
+	save("vlan:"+itoa(w.vlan), "Trunked to the core switch.")
+	for thing, want := range map[string]string{
+		"machine:" + itoa(w.lab1): "lab-1 virtual machine",
+		web:                       "shop/web deployment on lab",
+		"vlan:" + itoa(w.vlan):    "VLAN 20, servers VLAN",
+		"place:" + itoa(w.rack):   "Bucharest / Room 2 / Rack A3 rack of 42 units",
+		"company":                 "the company company",
+	} {
+		b, err := w.s.Describe(ctx, thing)
+		if err != nil || b.Name+" "+b.Kind != want {
+			t.Errorf("%s is %q, want %q: %v", thing, b.Name+" "+b.Kind, want, err)
+		}
+	}
+	list, err := w.s.Notes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range list {
+		got = append(got, l.On.Name)
+	}
+	if want := []string{"the company", "VLAN 20, servers", "shop/web", "lab-1"}; !slices.Equal(got, want) {
+		t.Errorf("the notes are on %q, want %q", got, want)
+	}
+	// The markers.
+	tr, err := w.s.Trace(ctx, "pod:"+itoa(w.lab)+":shop:web-7d4b9-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := tierNamed(tr, "Services"); len(s.Boxes) != 1 || !s.Boxes[0].Noted || tierNamed(tr, "This").Boxes[0].Noted {
+		t.Errorf("the pod's trace marks %+v", tr.Tiers)
+	}
+	groups, err := w.s.Layer(ctx, SystemsLayer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		for _, r := range g.Rows {
+			if r.Noted != (r.Name == "lab-1") {
+				t.Errorf("%s is marked %v", r.Name, r.Noted)
+			}
+		}
+	}
+	// The search, by the note's words, with the line that holds them.
+	found, err := w.s.Search(ctx, "MONDAYS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found.Groups) != 1 || found.Groups[0].Name != "Notes" || len(found.Groups[0].Results) != 1 ||
+		found.Groups[0].Results[0] != (Result{Thing: web, Name: "shop/web", Kind: "note on deployment on lab", Detail: "Two replicas; the second one crashes on Mondays."}) {
+		t.Errorf("MONDAYS finds %+v", found.Groups)
+	}
+	// Renamed, lab-1 keeps its note; gone, it leaves the notes and the
+	// search, and its history keeps the note.
+	if _, err := w.db.Superuser.Exec(ctx, "UPDATE live.machines SET host_name = 'lab-one' WHERE id = $1", w.lab1); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := w.s.Describe(ctx, "machine:"+itoa(w.lab1)); err != nil || b.Name != "lab-one" || !b.Noted {
+		t.Errorf("lab-1 renamed: %+v %v", b, err)
+	}
+	if _, err := w.db.Superuser.Exec(ctx, "UPDATE live.machines SET gone_at = now() WHERE id = $1", w.lab1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.Describe(ctx, "machine:"+itoa(w.lab1)); !errors.Is(err, ErrNoThing) {
+		t.Errorf("lab-1 gone: %v", err)
+	}
+	if list, _ := w.s.Notes(ctx); len(list) != 3 {
+		t.Errorf("with lab-1 gone, the notes: %+v", list)
+	}
+	if found, _ := w.s.Search(ctx, "cron jobs"); len(found.Groups) != 0 {
+		t.Errorf("with lab-1 gone, the search finds %+v", found.Groups)
+	}
+	entries, err := history.List(ctx, w.db.Core, history.Filter{Thing: history.Thing{Kind: history.MachineThing, ID: w.lab1}, Kinds: []string{history.NoteEdit}})
+	if err != nil || len(entries) != 1 || entries[0].Summary != "Wrote a note on lab-1: 2 lines" {
+		t.Errorf("lab-1's history: %+v %v", entries, err)
 	}
 }

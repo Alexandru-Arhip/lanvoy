@@ -2982,6 +2982,111 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /notes:
+    get:
+      operationId: listNotes
+      summary: Every note, with the thing it is on
+      description: |
+        Each note that holds text on a thing the model holds, the company's
+        first, then the latest saved first.
+      responses:
+        "200":
+          description: The notes.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NoteListing"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /note:
+    parameters:
+      - name: thing
+        in: query
+        required: true
+        description: The thing's name, such as machine:6, workload:1:shop:Deployment:web, vlan:2, place:5, or company.
+        schema:
+          type: string
+    get:
+      operationId: getNote
+      summary: A thing's note
+      description: The note on a thing the model holds; version 0 with no text when it never had one.
+      responses:
+        "200":
+          description: The note.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Note"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: saveNote
+      summary: Save a thing's note
+      description: |
+        Saves the note's next version, from the version the person read, as
+        design/features/documentation.md describes. Any engineer saves any
+        note; every version enters the history. Text that keeps the note's
+        saves nothing; empty text removes the note.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NoteSave"
+      responses:
+        "200":
+          description: The note, saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Note"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Someone saved the note since the version this save starts from.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoteConflict"
+        "422":
+          description: The note looks like it holds a secret, and the save does not confirm it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoteSecrets"
+  /note-versions/{version}:
+    get:
+      operationId: getNoteVersion
+      summary: One version of a note, as the history keeps it
+      parameters:
+        - name: version
+          in: path
+          required: true
+          description: The version's number, as its history entry gives it.
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoteVersion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /search:
     get:
       operationId: search
@@ -4101,13 +4206,11 @@ components:
           type: string
         warrantyProvider:
           type: string
-        notes:
-          type: string
     Asset:
       type: object
       description: An asset, as AssetFields describes, with what the inventory adds.
       required: [id, tag, name, kind, maker, model, serialNumber, state, place, placePath, rackUnit, rackUnits, owner, supplier,
-        purchasedOn, price, currency, orderReference, warrantyEnds, warrantyProvider, notes, warranty]
+        purchasedOn, price, currency, orderReference, warrantyEnds, warrantyProvider, warranty]
       properties:
         id:
           type: integer
@@ -4151,8 +4254,6 @@ components:
         warrantyEnds:
           type: string
         warrantyProvider:
-          type: string
-        notes:
           type: string
         warranty:
           description: Whether its warranty is flagged; empty when it is not.
@@ -4292,7 +4393,7 @@ components:
           type: string
     LayerRow:
       type: object
-      required: [name, kind, state, level, details]
+      required: [name, kind, state, level, details, noted]
       properties:
         thing:
           type: string
@@ -4310,6 +4411,9 @@ components:
           type: array
           items:
             type: string
+        noted:
+          description: Whether the thing has a note.
+          type: boolean
     LayerGroup:
       type: object
       required: [name, rows]
@@ -4325,7 +4429,7 @@ components:
             $ref: "#/components/schemas/LayerRow"
     TraceBox:
       type: object
-      required: [name, kind, state, level, details]
+      required: [name, kind, state, level, details, noted]
       properties:
         thing:
           type: string
@@ -4341,6 +4445,9 @@ components:
           type: array
           items:
             type: string
+        noted:
+          description: Whether the thing has a note.
+          type: boolean
     TraceTier:
       type: object
       required: [name, this, boxes]
@@ -4366,6 +4473,102 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/TraceTier"
+    Note:
+      type: object
+      required: [thing, name, kind, text, version]
+      properties:
+        thing:
+          type: string
+        name:
+          description: The thing's name, as the model calls it now.
+          type: string
+        kind:
+          type: string
+        text:
+          description: The note, in the Markdown subset notes take.
+          type: string
+        version:
+          description: The note's version; 0 for none ever.
+          type: integer
+        editedBy:
+          description: Who saved it, or Lanvoy; absent before the first version.
+          type: string
+        editedAt:
+          type: string
+          format: date-time
+    NoteListing:
+      allOf:
+        - $ref: "#/components/schemas/Note"
+        - type: object
+          required: [level]
+          properties:
+            level:
+              $ref: "#/components/schemas/ThingLevel"
+    NoteSave:
+      type: object
+      required: [text, from]
+      properties:
+        text:
+          type: string
+        from:
+          description: The version the person read, 0 for a thing without a note.
+          type: integer
+        confirmed:
+          description: Saves it though it looks like it holds a secret.
+          type: boolean
+    NoteFinding:
+      type: object
+      required: [line, what]
+      properties:
+        line:
+          type: integer
+        what:
+          type: string
+    NoteSecrets:
+      type: object
+      required: [message, findings]
+      properties:
+        message:
+          type: string
+        findings:
+          type: array
+          items:
+            $ref: "#/components/schemas/NoteFinding"
+    NoteConflict:
+      type: object
+      required: [message, current]
+      properties:
+        message:
+          type: string
+        current:
+          $ref: "#/components/schemas/Note"
+    NoteVersion:
+      type: object
+      required: [id, thing, thingName, text, previous, version, who, at, warned]
+      properties:
+        id:
+          type: integer
+          format: int64
+        thing:
+          type: string
+        thingName:
+          description: The thing's name when the version was saved.
+          type: string
+        text:
+          type: string
+        previous:
+          description: The version before, empty for the first.
+          type: string
+        version:
+          type: integer
+        who:
+          type: string
+        at:
+          type: string
+          format: date-time
+        warned:
+          description: Whether it was saved past a warning of a secret.
+          type: boolean
     SearchResult:
       type: object
       required: [thing, name, kind]
@@ -7637,7 +7840,7 @@ components:
             $ref: "#/components/schemas/StepReport"
     EntryKind:
       type: string
-      enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, log reading, plan edit, USB stick, inventory edit, identity change, machine gone, cluster lost, cluster regained, encryption key shown, flag acknowledged, acknowledgment withdrawn]
+      enum: [change, access change, approval, self-approval, run, outside change, machine lost, machine regained, machine observed, machine interface lost, machine interface regained, account created, sign-in lock, recovery, backup, update, setup code, account set up, account caught up, terminal session, console session, log reading, plan edit, USB stick, inventory edit, identity change, machine gone, cluster lost, cluster regained, encryption key shown, flag acknowledged, acknowledgment withdrawn, note edit]
     Entry:
       type: object
       required: [at, kind, who, summary]
@@ -7661,6 +7864,10 @@ components:
         machineName:
           type: string
         change:
+          type: integer
+          format: int64
+        noteVersion:
+          description: The version of a note a note edit saved, which getNoteVersion returns.
           type: integer
           format: int64
         summary:
@@ -8157,7 +8364,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [machine, cluster, kubernetes, change, backup, flag, update, plan, catalog, inventory]
+          enum: [machine, cluster, kubernetes, change, backup, flag, update, plan, catalog, inventory, note]
         id:
           type: integer
           format: int64

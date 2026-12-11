@@ -25,6 +25,8 @@ type Box struct {
 	State   string
 	Level   Level
 	Details []string
+	// Noted says the thing has a note.
+	Noted bool
 }
 
 // Tier is one level of a trace: what runs on the thing, the thing itself, or
@@ -53,6 +55,22 @@ func (s *Service) Trace(ctx context.Context, name string) (Trace, error) {
 	if err != nil {
 		return Trace{}, err
 	}
+	return sn.trace(t)
+}
+
+// trace follows a thing's relations in the snapshot, marking the things
+// with notes.
+func (sn *snapshot) trace(t Thing) (Trace, error) {
+	tr, err := sn.chainOf(t)
+	for i := range tr.Tiers {
+		for j := range tr.Tiers[i].Boxes {
+			tr.Tiers[i].Boxes[j].Noted = sn.noted[tr.Tiers[i].Boxes[j].Thing]
+		}
+	}
+	return tr, err
+}
+
+func (sn *snapshot) chainOf(t Thing) (Trace, error) {
 	switch t.Kind {
 	case MachineKind:
 		return sn.traceMachine(t)
@@ -70,6 +88,10 @@ func (s *Service) Trace(ctx context.Context, name string) (Trace, error) {
 		return sn.traceAsset(t)
 	case SubnetKind:
 		return sn.traceSubnet(t)
+	case VLANKind:
+		return sn.traceVLAN(t)
+	case PlaceKind:
+		return sn.tracePlace(t)
 	}
 	return Trace{}, ErrNoThing
 }
@@ -483,14 +505,15 @@ func (sn *snapshot) traceAsset(t Thing) (Trace, error) {
 	if a.PlacePath != "" {
 		b.Details = append(b.Details, a.PlacePath)
 	}
+	within := sn.placesWithin(a.Place)
 	m := sn.byMachine[a.Machine]
 	if m == nil {
-		return chain(b, nil, nil), nil
+		return chain(b, nil, []Tier{within}), nil
 	}
 	above := sn.above([]*machines.Machine{m}, true)
 	above = append(above, Tier{Name: "Machines", Boxes: []Box{sn.machineBox(m)}})
 	below := sn.below([]*machines.Machine{m})
-	return chain(b, above, below[2:]), nil
+	return chain(b, above, append([]Tier{within}, below[2:]...)), nil
 }
 
 func (sn *snapshot) traceSubnet(t Thing) (Trace, error) {
@@ -510,9 +533,85 @@ func (sn *snapshot) traceSubnet(t Thing) (Trace, error) {
 			}
 		}
 	}
-	b := Box{Thing: thing(SubnetKind, s.ID), Name: s.Network.String(), Kind: "subnet", Level: sn.flaggedAs(thing(SubnetKind, s.ID))}
+	b := sn.subnetBox(s)
+	vlan := Tier{Name: "VLAN"}
+	if s.VLAN != nil {
+		vlan.Boxes = append(vlan.Boxes, vlanBox(*s.VLAN))
+	}
+	return chain(b, []Tier{machinesTier}, []Tier{vlan}), nil
+}
+
+func (sn *snapshot) subnetBox(s *plan.Subnet) Box {
+	b := Box{Thing: thing(SubnetKind, s.ID), Name: s.Network.String(), Kind: "subnet", State: plan.UsageText(plan.UsageOf(*s)),
+		Level: sn.flaggedAs(thing(SubnetKind, s.ID))}
+	if s.Purpose != "" {
+		b.Details = append(b.Details, s.Purpose)
+	}
 	if s.VLAN != nil {
 		b.Details = append(b.Details, fmt.Sprintf("VLAN %d, %s", s.VLAN.VLANID, s.VLAN.Name))
 	}
-	return chain(b, []Tier{machinesTier}, nil), nil
+	return b
+}
+
+func vlanBox(v plan.VLAN) Box {
+	return Box{Thing: thing(VLANKind, v.ID), Name: fmt.Sprintf("VLAN %d, %s", v.VLANID, v.Name), Kind: "VLAN", Level: OK}
+}
+
+// traceVLAN shows a VLAN with the subnets on it.
+func (sn *snapshot) traceVLAN(t Thing) (Trace, error) {
+	i := slices.IndexFunc(sn.plan.VLANs, func(v plan.VLAN) bool { return v.ID == t.ID })
+	if i < 0 {
+		return Trace{}, ErrNoThing
+	}
+	subnets := Tier{Name: "Subnets"}
+	for j := range sn.plan.Subnets {
+		if s := &sn.plan.Subnets[j]; s.VLAN != nil && s.VLAN.ID == t.ID {
+			add(&subnets, sn.subnetBox(s))
+		}
+	}
+	return chain(vlanBox(sn.plan.VLANs[i]), []Tier{subnets}, nil), nil
+}
+
+func placeBox(p *inventory.Place) Box {
+	kind := "place"
+	if p.Rack {
+		kind = fmt.Sprintf("rack of %d units", p.Height)
+	}
+	return Box{Thing: thing(PlaceKind, p.ID), Name: p.Path, Kind: kind, Level: OK}
+}
+
+// placesWithin is the places a place is in, from the place itself outward.
+func (sn *snapshot) placesWithin(id int64) Tier {
+	within := Tier{Name: "Place"}
+	for p := sn.byPlace[id]; p != nil; p = sn.byPlace[p.Parent] {
+		add(&within, placeBox(p))
+	}
+	return within
+}
+
+// tracePlace shows a place with what is in it, above, and the places it is
+// in, below.
+func (sn *snapshot) tracePlace(t Thing) (Trace, error) {
+	p := sn.byPlace[t.ID]
+	if p == nil {
+		return Trace{}, ErrNoThing
+	}
+	inside, assets := Tier{Name: "Places"}, Tier{Name: "Assets"}
+	for i := range sn.places {
+		if sn.places[i].Parent == p.ID {
+			add(&inside, placeBox(&sn.places[i]))
+		}
+	}
+	for i := range sn.assets {
+		if a := &sn.assets[i]; a.Place == p.ID {
+			b := Box{Thing: thing(AssetKind, a.ID), Name: a.Name, Kind: a.Kind, State: a.State, Level: sn.flaggedAs(thing(AssetKind, a.ID))}
+			if a.RackUnit != 0 {
+				b.Details = append(b.Details, fmt.Sprintf("units %d to %d", a.RackUnit, a.RackUnit+a.RackUnits-1))
+			}
+			add(&assets, b)
+		}
+	}
+	within := sn.placesWithin(p.Parent)
+	within.Name = "Within"
+	return chain(placeBox(p), []Tier{assets, inside}, []Tier{within}), nil
 }

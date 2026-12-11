@@ -18,6 +18,7 @@ const (
 	Plan       = "plan"      // The address plan was edited; its ID is zero.
 	Catalog    = "catalog"   // A catalog image's state changed; its ID is zero.
 	Inventory  = "inventory" // The inventory was edited; its ID is zero.
+	Note       = "note"      // A note was saved; its ID is zero.
 )
 
 // Event names something that changed; subscribers fetch it again.

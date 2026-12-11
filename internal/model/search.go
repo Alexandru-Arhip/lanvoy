@@ -134,8 +134,11 @@ func (s *Service) Search(ctx context.Context, q string) (Found, error) {
 			}
 		}
 	}
+	if err := s.searchNotes(ctx, sn, &r, q); err != nil {
+		return Found{}, err
+	}
 	out := Found{}
-	for _, name := range []string{"Machines", "Clusters", "Workloads", "Pods", "Containers", "System services", "Assets", "Network"} {
+	for _, name := range []string{"Machines", "Clusters", "Workloads", "Pods", "Containers", "System services", "Assets", "Network", "Notes"} {
 		if g, ok := r.groups[name]; ok {
 			out.Groups = append(out.Groups, *g)
 		}

@@ -2,12 +2,14 @@ package inventory
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/history"
+	"github.com/Alexandru-Arhip/lanvoy/internal/notes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/record/recordtest"
 )
 
@@ -31,6 +33,19 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// note saves an asset's note, as an engineer does on its page.
+func (f *fixture) note(t *testing.T, asset int64, text string) {
+	t.Helper()
+	n := notes.New(f.db.Core)
+	current, err := n.Note(t.Context(), fmt.Sprintf("asset:%d", asset))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.Save(t.Context(), notes.Save{Thing: current.Thing, Name: "an asset", Text: text, From: current.Version, Person: f.grace}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // rack defines a site, a room in it and a rack of 42 units in the room.
@@ -229,18 +244,11 @@ func TestAnAssetNeedsANameAndAKindWithItsTagAndSerialNumberUnique(t *testing.T) 
 		{"a price with three decimals", AssetInput{Name: "Spare disk", Kind: "disk", Price: "80.125", Currency: "EUR"}, "a price is an amount"},
 		{"a currency of four letters", AssetInput{Name: "Spare disk", Kind: "disk", Price: "80", Currency: "EURO"}, "three-letter code"},
 		{"a name too long", AssetInput{Name: strings.Repeat("x", MaxText+1), Kind: "disk"}, "at most 200 characters"},
-		{"notes too long", AssetInput{Name: "Spare disk", Kind: "disk", Notes: strings.Repeat("x", MaxNotes+1)}, "at most 4000 characters"},
-		{"notes with a bell", AssetInput{Name: "Spare disk", Kind: "disk", Notes: "Ring\a"}, "a note cannot hold control characters"},
 		{"a name of two lines", AssetInput{Name: "Spare\ndisk", Kind: "disk"}, "a name cannot hold control characters"},
 	} {
 		if _, err := f.s.AddAsset(t.Context(), f.grace, c.in); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}
-	}
-	// Notes keep their lines.
-	disk := f.add(t, AssetInput{Name: "Spare disk", Kind: "disk", Notes: "Bought with the switch.\n\tKept in the cabinet."})
-	if a, _ := f.s.Asset(t.Context(), disk); a.Notes != "Bought with the switch.\n\tKept in the cabinet." {
-		t.Errorf("the notes are %q", a.Notes)
 	}
 	// An asset keeps its own tag and serial number when edited.
 	list, _ := f.s.Assets(t.Context(), Filter{Kind: "switch"})
@@ -248,9 +256,9 @@ func TestAnAssetNeedsANameAndAKindWithItsTagAndSerialNumberUnique(t *testing.T) 
 		t.Fatalf("the switches are %+v", list)
 	}
 	sw := list[0]
-	sw.Notes = "Uplinks on ports 47 and 48."
+	sw.Owner = "Network team"
 	if err := f.s.EditAsset(t.Context(), f.grace, sw.ID, sw.AssetInput); err != nil {
-		t.Errorf("editing the switch's notes: %v", err)
+		t.Errorf("editing the switch's owner: %v", err)
 	}
 	if _, err := f.s.Asset(t.Context(), 9999); !errors.Is(err, ErrNotFound) {
 		t.Errorf("reading no asset: %v", err)

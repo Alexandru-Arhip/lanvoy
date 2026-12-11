@@ -72,5 +72,8 @@ func entryOf(e history.Entry) Entry {
 	if e.ChangeID != 0 {
 		out.Change = &e.ChangeID
 	}
+	if e.NoteVersion != 0 {
+		out.NoteVersion = &e.NoteVersion
+	}
 	return out
 }

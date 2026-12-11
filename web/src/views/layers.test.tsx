@@ -17,6 +17,7 @@ const services: Schemas["LayerGroup"][] = [
         level: "attention",
         on: { thing: "kubernetes:1", name: "lab" },
         details: ["2 pods"],
+        noted: true,
       },
     ],
   },
@@ -32,6 +33,7 @@ const services: Schemas["LayerGroup"][] = [
         level: "act now",
         on: { thing: "machine:6", name: "k3s-node" },
         details: ["A web server"],
+        noted: false,
       },
       {
         thing: "service:6:ssh.service",
@@ -41,6 +43,7 @@ const services: Schemas["LayerGroup"][] = [
         level: "ok",
         on: { thing: "machine:6", name: "k3s-node" },
         details: ["OpenBSD Secure Shell server"],
+        noted: false,
       },
     ],
   },
@@ -60,6 +63,7 @@ const trace: Schemas["Trace"] = {
           state: "1 of 2 ready",
           level: "attention",
           details: [],
+          noted: false,
         },
       ],
     },
@@ -74,6 +78,7 @@ const trace: Schemas["Trace"] = {
           state: "ready",
           level: "ok",
           details: ["node k3s-node"],
+          noted: false,
         },
       ],
     },
@@ -88,6 +93,7 @@ const trace: Schemas["Trace"] = {
           state: "answering",
           level: "ok",
           details: ["debian 13"],
+          noted: false,
         },
       ],
     },
@@ -102,6 +108,7 @@ const trace: Schemas["Trace"] = {
           state: "in use",
           level: "attention",
           details: ["Bucharest / Room 2 / Rack A3", "warranty ends soon"],
+          noted: false,
         },
       ],
     },
@@ -123,6 +130,12 @@ describe("the layers view", () => {
       "ssh.servicesystem service runningk3s-nodeOpenBSD Secure Shell server",
     ]);
     expect(rows[0]?.querySelector(".dot")?.className).toBe("dot now");
+    // A thing with a note is marked, and only it.
+    expect(
+      screen
+        .getAllByRole("img", { name: /has a note/ })
+        .map((i) => i.getAttribute("aria-label")),
+    ).toEqual(["shop/web has a note"]);
     // A thing without a page opens its trace; where it runs, its page.
     expect(
       within(office)
@@ -184,6 +197,7 @@ describe("the layers view", () => {
                 level: "ok",
                 on: { thing: "machine:3", name: "lab-m1" },
                 details: ["VM 104"],
+                noted: false,
               },
             ],
           },

@@ -85,7 +85,7 @@ Each thing shows its state in words, colored by its flags, so trouble lower down
 
 ### History
 
-The history filters by kind of event, one or more, grouped as changes, outside changes, machines, clusters, accounts and access, sessions and log readings, plan and inventory edits, backups and updates, and flags; by person, by name; by time; and by thing, picked by searching for it:
+The history filters by kind of event, one or more, grouped as changes, outside changes, machines, clusters, accounts and access, sessions and log readings, plan and inventory edits, backups and updates, flags, and notes; by person, by name; by time; and by thing, picked by searching for it:
 
 - a machine: its entries;
 - a Proxmox VE cluster: its own entries, such as the changes that act on it and its reachability, and those of its members and guests;
@@ -96,7 +96,7 @@ The filters stay in the page's address, and every thing's page links to its hist
 
 ### Search
 
-The command bar finds things by name, any of their addresses, a serial number, a system UUID or an asset's tag, whatever the case, from 2 characters on: machines, clusters, Kubernetes workloads and pods, Docker stacks and containers, system services, assets, subnets and the plan's assignments, 8 of each kind at most; then the latest history entries whose text holds the words. Notes join it with the notes themselves. Commands, such as restarting a machine, join it with the side panel's change view.
+The command bar finds things by name, any of their addresses, a serial number, a system UUID or an asset's tag, whatever the case, from 2 characters on: machines, clusters, Kubernetes workloads and pods, Docker stacks and containers, system services, assets, subnets and the plan's assignments, 8 of each kind at most; then the notes whose text holds the words, as many, each with the line that holds them; then the latest history entries whose text holds the words. Commands, such as restarting a machine, join it with the side panel's change view.
 
 ## Actions
 

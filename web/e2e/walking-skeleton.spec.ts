@@ -606,6 +606,21 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(lab1Trace.getByRole("listitem", { name: "Pods" })).toContainText(
     "hello-",
   );
+  // A note on the deployment, from its trace, which then marks it.
+  await lab1Trace
+    .getByRole("listitem", { name: "Services" })
+    .getByRole("link", { name: "default/hello" })
+    .click();
+  const helloNote = page.getByRole("region", { name: "Note", exact: true });
+  await helloNote.getByRole("button", { name: "Write a note" }).click();
+  await helloNote
+    .getByLabel("Note on default/hello")
+    .fill("Restarts without approval; its pods say hello every *2 seconds*.");
+  await helloNote.getByRole("button", { name: "Save the note" }).click();
+  await expect(helloNote.locator("em")).toHaveText("2 seconds");
+  await expect(
+    page.getByRole("img", { name: "default/hello has a note" }),
+  ).toBeVisible();
   await page.keyboard.press("Control+k");
   const bar = page.getByRole("dialog", { name: "Search" });
   const barField = bar.getByRole("combobox", {
@@ -1268,6 +1283,88 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     page.getByRole("row").filter({ hasText: "acknowledgment withdrawn" }),
   ).toHaveCount(1);
 
+  // Notes: Grace writes a note on lab-1, with a list and a block of code,
+  // and Ada edits it; a line such as password= is warned about before it is
+  // saved, and taken out. Grace's page shows Ada's version as it is saved.
+  // The company's note goes on the Notes page; the command bar finds
+  // lab-1's note by its words; the history keeps each version, by its
+  // author, and opens it.
+  await goTo(page, "Infrastructure", "Machines");
+  await page.getByRole("link", { name: "lab-1", exact: true }).click();
+  const lab1Note = page.getByRole("region", { name: "Note", exact: true });
+  await lab1Note.getByRole("button", { name: "Write a note" }).click();
+  await lab1Note
+    .getByLabel("Note on lab-1")
+    .fill(
+      "Runs the walk's services.\n\n- ask Grace before restarting it\n- its logs go to the journal\n\n```\nsudo systemctl status ssh\n```",
+    );
+  await lab1Note.getByRole("button", { name: "Save the note" }).click();
+  await expect(lab1Note.getByRole("listitem")).toHaveCount(2);
+  await expect(lab1Note.locator("pre")).toHaveText("sudo systemctl status ssh");
+  await expect(lab1Note).toContainText("Version 1, saved by Grace Example");
+  await goTo(ada, "Infrastructure", "Machines");
+  await ada.getByRole("link", { name: "lab-1", exact: true }).click();
+  const adaNote = ada.getByRole("region", { name: "Note", exact: true });
+  await adaNote.getByRole("button", { name: "Edit the note" }).click();
+  const adaField = adaNote.getByLabel("Note on lab-1");
+  const before = await adaField.inputValue();
+  await adaField.fill(`${before}\nThe console password=walk-2026`);
+  await adaNote.getByRole("button", { name: "Save the note" }).click();
+  const secretWarning = adaNote.getByRole("alert");
+  await expect(secretWarning).toContainText("can never be removed");
+  await expect(secretWarning).toContainText(
+    "Line 9: a value given to “password”",
+  );
+  await adaField.fill(`${before}\nThe console's password is in the vault.`);
+  await adaNote.getByRole("button", { name: "Save the note" }).click();
+  await expect(adaNote).toContainText("Version 2, saved by Ada Example");
+  await expect(lab1Note).toContainText(
+    "The console's password is in the vault.",
+  );
+  await expect(lab1Note).toContainText("Version 2, saved by Ada Example");
+  await goTo(page, "Records", "Notes");
+  const companyNote = page.getByRole("region", { name: "The company's note" });
+  await companyNote.getByRole("button", { name: "Write a note" }).click();
+  await companyNote
+    .getByLabel("Note on the company")
+    .fill("Escalate to Grace, then Ada.");
+  await companyNote.getByRole("button", { name: "Save the note" }).click();
+  await expect(companyNote).toContainText("Escalate to Grace, then Ada.");
+  await expect(
+    page.getByRole("article", { name: "The note on lab-1" }),
+  ).toContainText("in the vault");
+  await page.keyboard.press("Control+k");
+  await page
+    .getByRole("combobox", { name: "Search the model and the history" })
+    .fill("IN THE VAULT");
+  const foundNote = page
+    .getByRole("dialog", { name: "Search" })
+    .getByRole("group", { name: "Notes" })
+    .getByRole("option")
+    .first();
+  await expect(foundNote).toContainText("lab-1");
+  await expect(foundNote).toContainText(
+    "The console's password is in the vault.",
+  );
+  await page.keyboard.press("Escape");
+  await goTo(page, "History");
+  await expect(
+    page
+      .getByRole("row")
+      .filter({ hasText: "note edit" })
+      .filter({ hasText: /Wrote a note on lab-1: 8 lines/ }),
+  ).toContainText("Grace Example");
+  const adaEdit = page
+    .getByRole("row")
+    .filter({ hasText: "note edit" })
+    .filter({ hasText: /Edited the note on lab-1: 9 lines, was 8/ });
+  await expect(adaEdit).toContainText("Ada Example");
+  await adaEdit.getByRole("link", { name: "note edit" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Version 2 of the note on lab-1" }),
+  ).toBeVisible();
+  await expect(page.getByText("The version before")).toBeVisible();
+
   // Scopes: Ada, an engineer without a scope on lab-1, needs approval to
   // change it; with the whole scope Grace gives her, she needs none; once
   // Grace marks lab-1, every change there needs approval again.
@@ -1599,6 +1696,18 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
       .getByRole("list", { name: "The trace of lab-1" })
       .getByRole("listitem", { name: "Network" }),
   ).toContainText("192.168.150.0/24");
+  // A note on the lab's subnet, from the address plan.
+  await goTo(page, "Infrastructure", "Address plan");
+  await page
+    .getByRole("link", { name: "The trace and note of 192.168.150.0/24" })
+    .click();
+  const subnetNote = page.getByRole("region", { name: "Note", exact: true });
+  await subnetNote.getByRole("button", { name: "Write a note" }).click();
+  await subnetNote
+    .getByLabel("Note on 192.168.150.0/24")
+    .fill("The lab's network, from libvirt; its DHCP pool is reserved.");
+  await subnetNote.getByRole("button", { name: "Save the note" }).click();
+  await expect(subnetNote).toContainText("Version 1, saved by Grace Example");
 
   // Capacity: lab-pve's member with its processors and memory, a cluster of
   // one, which is not reckoned; its backup pool, and its datastore once the

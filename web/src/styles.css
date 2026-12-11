@@ -649,6 +649,80 @@ kbd {
   gap: 12px;
   margin-top: -6px;
 }
+
+/* A thing's note: its text, then its editor with a preview. */
+.note {
+  max-width: 860px;
+  margin: 12px 0 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.note h2,
+.note h3 {
+  margin-top: 0;
+  font-size: 15px;
+}
+.note form {
+  max-width: none;
+}
+.note textarea {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.note-text h3 {
+  margin: 12px 0 4px;
+  font-size: 15px;
+}
+.note-text h4 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+}
+.note-text p,
+.note-text ul,
+.note-text ol {
+  margin: 6px 0;
+}
+.note-text pre {
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--sunken);
+}
+.note-preview {
+  min-height: 120px;
+  padding: 6px 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+}
+.note-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 10px 0 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.note-footer button:only-child {
+  margin-left: auto;
+}
+.tabs-inline {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.tabs-inline button[aria-pressed="true"] {
+  background: var(--accent-soft);
+}
+.noted {
+  margin-left: 5px;
+  color: var(--text-3);
+  vertical-align: -2px;
+}
 ol.trace {
   display: grid;
   gap: 10px;

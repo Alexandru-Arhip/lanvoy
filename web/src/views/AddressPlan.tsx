@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 
 import { $api, message } from "../api/client";
@@ -90,6 +90,13 @@ function Vlans({ vlans }: { vlans: Vlan[] }) {
         {vlans.map((v) => (
           <li key={v.id} data-testid={`vlan-${String(v.vlanId)}`}>
             VLAN {v.vlanId}, {v.name}{" "}
+            <Link
+              to="/trace"
+              search={{ thing: `vlan:${String(v.id)}` }}
+              aria-label={`The trace and note of VLAN ${String(v.vlanId)}`}
+            >
+              Trace and note
+            </Link>{" "}
             <button
               type="button"
               onClick={() => {
@@ -387,6 +394,15 @@ function Subnet({
   return (
     <section data-testid={`subnet-${subnet.network}`}>
       <h3>{subnet.network}</h3>
+      <p>
+        <Link
+          to="/trace"
+          search={{ thing: `subnet:${String(subnet.id)}` }}
+          aria-label={`The trace and note of ${subnet.network}`}
+        >
+          Trace and note
+        </Link>
+      </p>
       <p>
         {[
           subnet.vlan ? `VLAN ${String(subnet.vlan.vlanId)}` : "",

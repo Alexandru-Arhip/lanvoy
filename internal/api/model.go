@@ -43,7 +43,7 @@ func (s *Server) GetLayer(ctx context.Context, req GetLayerRequestObject) (GetLa
 		for j, r := range g.Rows {
 			out[i].Rows[j] = LayerRow{
 				Thing: optionalText(r.Thing), Name: r.Name, Kind: r.Kind, State: r.State, Level: ThingLevel(r.Level),
-				On: thingRef(r.On), Details: nonNilTexts(r.Details),
+				On: thingRef(r.On), Details: nonNilTexts(r.Details), Noted: r.Noted,
 			}
 		}
 	}
@@ -67,7 +67,7 @@ func (s *Server) GetTrace(ctx context.Context, req GetTraceRequestObject) (GetTr
 		out.Tiers[i] = TraceTier{Name: t.Name, This: t.This, Boxes: make([]TraceBox, len(t.Boxes))}
 		for j, b := range t.Boxes {
 			out.Tiers[i].Boxes[j] = TraceBox{Thing: optionalText(b.Thing), Name: b.Name, Kind: b.Kind, State: b.State,
-				Level: ThingLevel(b.Level), Details: nonNilTexts(b.Details)}
+				Level: ThingLevel(b.Level), Details: nonNilTexts(b.Details), Noted: b.Noted}
 		}
 	}
 	return out, nil

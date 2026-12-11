@@ -2685,6 +2685,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every note, with the thing it is on
+         * @description Each note that holds text on a thing the model holds, the company's
+         *     first, then the latest saved first.
+         */
+        get: operations["listNotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/note": {
+        parameters: {
+            query: {
+                /** @description The thing's name, such as machine:6, workload:1:shop:Deployment:web, vlan:2, place:5, or company. */
+                thing: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A thing's note
+         * @description The note on a thing the model holds; version 0 with no text when it never had one.
+         */
+        get: operations["getNote"];
+        /**
+         * Save a thing's note
+         * @description Saves the note's next version, from the version the person read, as
+         *     design/features/documentation.md describes. Any engineer saves any
+         *     note; every version enters the history. Text that keeps the note's
+         *     saves nothing; empty text removes the note.
+         */
+        put: operations["saveNote"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/note-versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One version of a note, as the history keeps it */
+        get: operations["getNoteVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;
@@ -3463,7 +3531,6 @@ export interface components {
             /** @description A date, such as 2029-03-31. */
             warrantyEnds?: string;
             warrantyProvider?: string;
-            notes?: string;
         };
         /** @description An asset, as AssetFields describes, with what the inventory adds. */
         Asset: {
@@ -3490,7 +3557,6 @@ export interface components {
             orderReference: string;
             warrantyEnds: string;
             warrantyProvider: string;
-            notes: string;
             /**
              * @description Whether its warranty is flagged; empty when it is not.
              * @enum {string}
@@ -3583,6 +3649,8 @@ export interface components {
             level: components["schemas"]["ThingLevel"];
             on?: components["schemas"]["ThingRef"];
             details: string[];
+            /** @description Whether the thing has a note. */
+            noted: boolean;
         };
         LayerGroup: {
             /** @description The cluster's name, such as cluster:2; absent for the machines in no cluster or a VLAN. */
@@ -3597,6 +3665,8 @@ export interface components {
             state: string;
             level: components["schemas"]["ThingLevel"];
             details: string[];
+            /** @description Whether the thing has a note. */
+            noted: boolean;
         };
         TraceTier: {
             /** @description Services, Pods, Guests, This, Nodes, Machines, Containers, Members, Hardware, Storage or Network. */
@@ -3609,6 +3679,58 @@ export interface components {
             thing: components["schemas"]["ThingRef"];
             /** @description From the top. */
             tiers: components["schemas"]["TraceTier"][];
+        };
+        Note: {
+            thing: string;
+            /** @description The thing's name, as the model calls it now. */
+            name: string;
+            kind: string;
+            /** @description The note, in the Markdown subset notes take. */
+            text: string;
+            /** @description The note's version; 0 for none ever. */
+            version: number;
+            /** @description Who saved it, or Lanvoy; absent before the first version. */
+            editedBy?: string;
+            /** Format: date-time */
+            editedAt?: string;
+        };
+        NoteListing: components["schemas"]["Note"] & {
+            level: components["schemas"]["ThingLevel"];
+        };
+        NoteSave: {
+            text: string;
+            /** @description The version the person read, 0 for a thing without a note. */
+            from: number;
+            /** @description Saves it though it looks like it holds a secret. */
+            confirmed?: boolean;
+        };
+        NoteFinding: {
+            line: number;
+            what: string;
+        };
+        NoteSecrets: {
+            message: string;
+            findings: components["schemas"]["NoteFinding"][];
+        };
+        NoteConflict: {
+            message: string;
+            current: components["schemas"]["Note"];
+        };
+        NoteVersion: {
+            /** Format: int64 */
+            id: number;
+            thing: string;
+            /** @description The thing's name when the version was saved. */
+            thingName: string;
+            text: string;
+            /** @description The version before, empty for the first. */
+            previous: string;
+            version: number;
+            who: string;
+            /** Format: date-time */
+            at: string;
+            /** @description Whether it was saved past a warning of a secret. */
+            warned: boolean;
         };
         SearchResult: {
             thing: string;
@@ -5554,7 +5676,7 @@ export interface components {
             steps: components["schemas"]["StepReport"][];
         };
         /** @enum {string} */
-        EntryKind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "log reading" | "plan edit" | "USB stick" | "inventory edit" | "identity change" | "machine gone" | "cluster lost" | "cluster regained" | "encryption key shown" | "flag acknowledged" | "acknowledgment withdrawn";
+        EntryKind: "change" | "access change" | "approval" | "self-approval" | "run" | "outside change" | "machine lost" | "machine regained" | "machine observed" | "machine interface lost" | "machine interface regained" | "account created" | "sign-in lock" | "recovery" | "backup" | "update" | "setup code" | "account set up" | "account caught up" | "terminal session" | "console session" | "log reading" | "plan edit" | "USB stick" | "inventory edit" | "identity change" | "machine gone" | "cluster lost" | "cluster regained" | "encryption key shown" | "flag acknowledged" | "acknowledgment withdrawn" | "note edit";
         Entry: {
             /** Format: date-time */
             at: string;
@@ -5569,6 +5691,11 @@ export interface components {
             machineName?: string;
             /** Format: int64 */
             change?: number;
+            /**
+             * Format: int64
+             * @description The version of a note a note edit saved, which getNoteVersion returns.
+             */
+            noteVersion?: number;
             summary: string;
         };
         /** @description A machine connected as a backup server. */
@@ -5855,7 +5982,7 @@ export interface components {
         /** @description Something changed; fetch it again. */
         Event: {
             /** @enum {string} */
-            kind: "machine" | "cluster" | "kubernetes" | "change" | "backup" | "flag" | "update" | "plan" | "catalog" | "inventory";
+            kind: "machine" | "cluster" | "kubernetes" | "change" | "backup" | "flag" | "update" | "plan" | "catalog" | "inventory" | "note";
             /** Format: int64 */
             id: number;
         };
@@ -8902,6 +9029,126 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteListing"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getNote: {
+        parameters: {
+            query: {
+                /** @description The thing's name, such as machine:6, workload:1:shop:Deployment:web, vlan:2, place:5, or company. */
+                thing: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The note. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    saveNote: {
+        parameters: {
+            query: {
+                /** @description The thing's name, such as machine:6, workload:1:shop:Deployment:web, vlan:2, place:5, or company. */
+                thing: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteSave"];
+            };
+        };
+        responses: {
+            /** @description The note, saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description Someone saved the note since the version this save starts from. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteConflict"];
+                };
+            };
+            /** @description The note looks like it holds a secret, and the save does not confirm it. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteSecrets"];
+                };
+            };
+        };
+    };
+    getNoteVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The version's number, as its history entry gives it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteVersion"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
         };

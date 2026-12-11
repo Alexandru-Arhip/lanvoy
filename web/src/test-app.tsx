@@ -22,6 +22,28 @@ export interface Answer {
  * It returns every request, with its query when it has one, and the router,
  * whose location tests read.
  */
+/**
+ * Every thing's page shows its note: a test that names no answer for it
+ * finds the thing without one.
+ */
+function emptyNote(method: string, url: URL): Answer | undefined {
+  if (method !== "GET" || url.pathname !== "/api/v1/note") {
+    return undefined;
+  }
+  return {
+    method,
+    path: "/note",
+    status: 200,
+    body: {
+      thing: url.searchParams.get("thing") ?? "",
+      name: "it",
+      kind: "",
+      text: "",
+      version: 0,
+    },
+  };
+}
+
 export function renderApp(path: string, answers: Answer[]) {
   const requests: {
     method: string;
@@ -40,10 +62,11 @@ export function renderApp(path: string, answers: Answer[]) {
         query: url.search || undefined,
         body,
       });
-      const answer = answers.find(
-        (a) =>
-          a.method === request.method && url.pathname === `/api/v1${a.path}`,
-      );
+      const answer =
+        answers.find(
+          (a) =>
+            a.method === request.method && url.pathname === `/api/v1${a.path}`,
+        ) ?? emptyNote(request.method, url);
       if (!answer) {
         return new Response(JSON.stringify({ message: "not in the test" }), {
           status: 404,

@@ -21,7 +21,7 @@ Every physical machine has an asset; an asset can also exist without a machine, 
 | Purchase | Supplier, date, price, order or invoice reference                                                                  |
 | Warranty | End date and provider; flagged 60 days before it ends, and once it has ended                                       |
 | Hardware | For physical machines only: processors, memory, disks and network cards, read live                                 |
-| Notes    | Free text                                                                                                          |
+| Notes    | Its note, as the [documentation feature](documentation.md) describes                                               |
 
 - An asset needs only a name and a kind. Its asset tag, the company's own label, and its serial number are each unique when given, ignoring case. Lanvoy neither generates tags nor prints them.
 - A price is an amount with the code of its currency, such as EUR, and is never converted. Purchase and warranty dates are calendar dates.
@@ -48,7 +48,7 @@ Every physical machine has an asset; an asset can also exist without a machine, 
 
 ## Spreadsheets
 
-- A spreadsheet is CSV in UTF-8, with a header row naming its columns: `id`, Lanvoy's own number of the asset, then the entered fields: tag, name, kind, maker, model, serial number, state, place, rack unit, rack units, owner, supplier, purchase date, price, currency, order reference, warranty end, warranty provider and notes. Lanvoy offers an empty one, its header row alone.
+- A spreadsheet is CSV in UTF-8, with a header row naming its columns: `id`, Lanvoy's own number of the asset, then the entered fields: tag, name, kind, maker, model, serial number, state, place, rack unit, rack units, owner, supplier, purchase date, price, currency, order reference, warranty end, warranty provider and notes. The notes column holds the asset's note: a changed cell saves its next version, and one that looks like it holds a secret is refused, since a spreadsheet cannot save it past the warning. Lanvoy offers an empty one, its header row alone.
 - Any set of assets the inventory lists can be exported, with every column, and the export imports back unchanged. A cell a spreadsheet could run as a formula, starting with `=`, `+`, `-`, `@`, a tab, a carriage return or an apostrophe, is exported after an apostrophe, which an import removes.
 - A row with an id updates that asset; a row without one adds an asset.
 - An import takes any of the columns, in any order, separated by commas, semicolons or tabs. A column left out keeps each updated asset's field, and an empty cell clears it. A column Lanvoy doesn't know refuses the whole spreadsheet.

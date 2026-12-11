@@ -23,7 +23,6 @@ interface Draft {
   orderReference: string;
   warrantyEnds: string;
   warrantyProvider: string;
-  notes: string;
 }
 
 const empty: Draft = {
@@ -45,7 +44,6 @@ const empty: Draft = {
   orderReference: "",
   warrantyEnds: "",
   warrantyProvider: "",
-  notes: "",
 };
 
 function draftOf(a: Asset): Draft {
@@ -77,7 +75,6 @@ function fieldsOf(d: Draft, rack: boolean): AssetFields {
     orderReference: d.orderReference,
     warrantyEnds: d.warrantyEnds,
     warrantyProvider: d.warrantyProvider,
-    notes: d.notes,
   };
 }
 
@@ -204,16 +201,6 @@ export function AssetForm({
         {text("warrantyEnds", "Warranty end", { type: "date" })}
         {text("warrantyProvider", "Warranty provider")}
       </fieldset>
-      <label>
-        Notes
-        <textarea
-          name="notes"
-          value={draft.notes}
-          onChange={(e) => {
-            set("notes", e.target.value);
-          }}
-        />
-      </label>
       <button type="submit" disabled={pending}>
         {submitLabel}
       </button>

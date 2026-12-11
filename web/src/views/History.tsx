@@ -43,6 +43,7 @@ const kindGroups: [string, Kind[]][] = [
   ["Plan and inventory edits", ["plan edit", "inventory edit", "USB stick"]],
   ["Backups and updates", ["backup", "update"]],
   ["Flags", ["flag acknowledged", "acknowledgment withdrawn"]],
+  ["Notes", ["note edit"]],
 ];
 
 const allKinds = kindGroups.flatMap(([, kinds]) => kinds);

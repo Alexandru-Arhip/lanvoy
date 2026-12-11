@@ -8,6 +8,7 @@ import { ClusterCapacity } from "./Capacity";
 import { AddMember, MemberMaintenance, UpdateCluster } from "./ClusterForms";
 import { ClusterStorage } from "./ClusterStorage";
 import { CreateGuest } from "./GuestForms";
+import { NoteBox } from "./NoteBox";
 import { ThingLinks } from "./things";
 
 export function Cluster() {
@@ -39,6 +40,7 @@ export function Cluster() {
     <>
       <h1>{c.name}</h1>
       <ThingLinks thing={`cluster:${String(c.id)}`} name={c.name} />
+      <NoteBox thing={`cluster:${String(c.id)}`} />
       {!c.reachable && (
         <p role="status">
           Unreachable: what follows was read on {when(c.readAt)}. {c.readError}

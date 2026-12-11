@@ -17,6 +17,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/kube"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/notes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 )
 
@@ -68,11 +69,16 @@ const (
 	ServiceKind    = "service"
 	AssetKind      = "asset"
 	SubnetKind     = "subnet"
+	VLANKind       = "vlan"
+	PlaceKind      = "place"
+	// CompanyKind is the company as a whole, a thing named company alone.
+	CompanyKind = "company"
 )
 
 // Thing names a thing of the model, as kind:id[:part…]: machine:6,
 // cluster:2, kubernetes:1, workload:1:shop:Deployment:web, pod:1:shop:web-1,
-// stack:6:lab, container:6:web, service:6:ssh.service, asset:4, subnet:1.
+// stack:6:lab, container:6:web, service:6:ssh.service, asset:4, subnet:1,
+// vlan:2, place:5; and company, the company as a whole.
 type Thing struct {
 	Kind  string
 	ID    int64
@@ -81,12 +87,15 @@ type Thing struct {
 
 // parts is how many parts each kind takes after its id.
 var parts = map[string]int{
-	MachineKind: 0, ClusterKind: 0, KubernetesKind: 0, AssetKind: 0, SubnetKind: 0,
+	MachineKind: 0, ClusterKind: 0, KubernetesKind: 0, AssetKind: 0, SubnetKind: 0, VLANKind: 0, PlaceKind: 0,
 	WorkloadKind: 3, PodKind: 2, StackKind: 1, ContainerKind: 1, ServiceKind: 1,
 }
 
 // ParseThing reads a thing's name.
 func ParseThing(name string) (Thing, error) {
+	if name == CompanyKind {
+		return Thing{Kind: CompanyKind}, nil
+	}
 	kind, rest, _ := strings.Cut(name, ":")
 	n, ok := parts[kind]
 	if !ok {
@@ -107,6 +116,9 @@ func ParseThing(name string) (Thing, error) {
 
 // String writes a thing's name.
 func (t Thing) String() string {
+	if t.Kind == CompanyKind {
+		return CompanyKind
+	}
 	return strings.Join(append([]string{t.Kind, strconv.FormatInt(t.ID, 10)}, t.Parts...), ":")
 }
 
@@ -127,12 +139,13 @@ type Service struct {
 	plan     *plan.Service
 	assets   *inventory.Service
 	flags    *flags.Service
+	notes    *notes.Service
 }
 
 // New returns a Service over the core's services, reading the record through
 // db, connected as the core's role.
-func New(db *pgxpool.Pool, m *machines.Service, p *plan.Service, a *inventory.Service, f *flags.Service) *Service {
-	return &Service{db: db, machines: m, plan: p, assets: a, flags: f}
+func New(db *pgxpool.Pool, m *machines.Service, p *plan.Service, a *inventory.Service, f *flags.Service, n *notes.Service) *Service {
+	return &Service{db: db, machines: m, plan: p, assets: a, flags: f, notes: n}
 }
 
 // snapshot is the model as the record holds it now, read once for a view.
@@ -144,7 +157,11 @@ type snapshot struct {
 	kubernetes []kubernetesCluster
 	assets     []inventory.Asset
 	assetOf    map[int64]*inventory.Asset // By machine.
+	places     []inventory.Place
+	byPlace    map[int64]*inventory.Place
 	plan       plan.Plan
+	// noted holds the things whose notes hold text, by their names.
+	noted map[string]bool
 	// flagged is the worst level of the flags on each thing, by its name,
 	// and bySubject each flag's level by its subject.
 	flagged   map[string]Level
@@ -159,7 +176,8 @@ type kubernetesCluster struct {
 
 func (s *Service) snapshot(ctx context.Context) (*snapshot, error) {
 	sn := &snapshot{byMachine: map[int64]*machines.Machine{}, byCluster: map[int64]*machines.Cluster{},
-		assetOf: map[int64]*inventory.Asset{}, flagged: map[string]Level{}, bySubject: map[string]Level{}}
+		assetOf: map[int64]*inventory.Asset{}, byPlace: map[int64]*inventory.Place{}, flagged: map[string]Level{},
+		bySubject: map[string]Level{}}
 	var err error
 	if sn.machines, err = s.machines.Machines(ctx); err != nil {
 		return nil, err
@@ -198,7 +216,16 @@ func (s *Service) snapshot(ctx context.Context) (*snapshot, error) {
 			sn.assetOf[sn.assets[i].Machine] = &sn.assets[i]
 		}
 	}
+	if sn.places, err = s.assets.Places(ctx); err != nil {
+		return nil, err
+	}
+	for i := range sn.places {
+		sn.byPlace[sn.places[i].ID] = &sn.places[i]
+	}
 	if sn.plan, err = s.plan.Plan(ctx); err != nil {
+		return nil, err
+	}
+	if sn.noted, err = notes.Noted(ctx, s.db); err != nil {
 		return nil, err
 	}
 	raised, err := s.flags.List(ctx)

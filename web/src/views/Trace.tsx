@@ -1,7 +1,8 @@
 import { $api, message } from "../api/client";
 import { traceRoute } from "../router";
 import { dotLevel } from "../things";
-import { ThingLink } from "./things";
+import { NoteBox } from "./NoteBox";
+import { NotedMark, ThingLink } from "./things";
 import { Dot } from "./Tree";
 
 /**
@@ -57,6 +58,7 @@ export function Trace() {
                     ) : (
                       b.name
                     )}
+                    {b.noted && <NotedMark name={b.name} />}
                   </span>
                   <span className="box-kind">{b.kind}</span>
                   {b.state && <span className="box-state">{b.state}</span>}
@@ -69,6 +71,7 @@ export function Trace() {
           </li>
         ))}
       </ol>
+      <NoteBox thing={thing} />
     </>
   );
 }

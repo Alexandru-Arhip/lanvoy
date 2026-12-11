@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { NotepadText } from "lucide-react";
 import type { ReactNode } from "react";
 
 /**
@@ -41,11 +42,27 @@ export function ThingLink({
       );
     case "subnet":
       return <Link to="/plan">{children}</Link>;
+    case "company":
+      return <Link to="/notes">{children}</Link>;
   }
   return (
     <Link to="/trace" search={{ thing }}>
       {children}
     </Link>
+  );
+}
+
+/** Marks a thing that has a note. */
+export function NotedMark({ name }: { name: string }) {
+  return (
+    <span
+      className="noted"
+      role="img"
+      aria-label={`${name} has a note`}
+      title="Has a note"
+    >
+      <NotepadText size={13} aria-hidden="true" />
+    </span>
   );
 }
 

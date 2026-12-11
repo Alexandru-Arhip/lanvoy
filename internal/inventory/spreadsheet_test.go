@@ -193,7 +193,7 @@ func TestAConfirmationRefusedOnceTheInventoryChangedShowsItAnew(t *testing.T) {
 	// confirmed.
 	desk := sheetOf([]string{"name", "kind"}, []string{"Desk", "other"})
 	preview = f.importSheet(t, desk, "")
-	if err := f.s.EditAsset(t.Context(), f.grace, storage, AssetInput{Name: "Storage", Kind: "server", Notes: "rack 2"}); err != nil {
+	if err := f.s.EditAsset(t.Context(), f.grace, storage, AssetInput{Name: "Storage", Kind: "server", Owner: "rack 2"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.Import(t.Context(), f.grace, desk, preview.Fingerprint); !errors.Is(err, ErrChanged) {
@@ -255,12 +255,12 @@ func TestAnExportOfTheRetiredAssetsImportsBackUnchanged(t *testing.T) {
 		{Tag: "IT-7", Name: "=HYPERLINK(\"http://example.com\")", Kind: "server", Maker: "Dell Inc.", Model: "PowerEdge R640",
 			SerialNumber: "-B51", State: "retired", Place: rack, RackUnit: 3, RackUnits: 2, Owner: "Ștefan, Infrastructure",
 			Supplier: "Example; Supplier", PurchasedOn: time.Date(2019, 5, 2, 0, 0, 0, 0, time.UTC), Price: "12000.00", Currency: "EUR",
-			OrderReference: "@PO-1", WarrantyEnds: time.Date(2024, 5, 2, 0, 0, 0, 0, time.UTC), WarrantyProvider: "Dell",
-			Notes: "'quoted' and \"double\"\nsecond line\twith a tab"},
-		{Name: "Old switch", Kind: "switch", State: "retired", Place: room, Notes: "+48 ports"},
+			OrderReference: "@PO-1", WarrantyEnds: time.Date(2024, 5, 2, 0, 0, 0, 0, time.UTC), WarrantyProvider: "Dell"},
+		{Name: "Old switch", Kind: "switch", State: "retired", Place: room},
 	}
-	for _, in := range retired {
-		f.add(t, in)
+	notes := []string{"'quoted' and \"double\"\nsecond line\twith a tab", "+48 ports"}
+	for i, in := range retired {
+		f.note(t, f.add(t, in), notes[i])
 	}
 	f.add(t, AssetInput{Name: "In use", Kind: "laptop"})
 
@@ -302,7 +302,8 @@ func TestAnExportOfTheRetiredAssetsImportsBackUnchanged(t *testing.T) {
 func TestASpreadsheetTakesAnyColumnsInAnyOrder(t *testing.T) {
 	f := newFixture(t)
 	f.rack(t)
-	kept := f.add(t, AssetInput{Name: "Kept", Kind: "server", Owner: "Infrastructure", Maker: "HPE", Notes: "old"})
+	kept := f.add(t, AssetInput{Name: "Kept", Kind: "server", Owner: "Infrastructure", Maker: "HPE"})
+	f.note(t, kept, "old")
 
 	// Semicolons, a byte order mark and a few columns, named in any case.
 	got := shown(f.importSheet(t, "\ufeffName; KIND ;Serial number\r\nweb-4;server;S-4\r\n;;\r\n", ""))
@@ -391,5 +392,32 @@ func TestAnImportedEditOfAMachinesAssetDoesWhatAnEditByHandDoes(t *testing.T) {
 	}
 	if got := f.machineEdits(t, metal); !strings.HasSuffix(got, "Grace Example: asset lab-metal: state: in use → retired") {
 		t.Errorf("the machine's history:\n%s", got)
+	}
+}
+
+// The notes column saves an asset's note: a changed cell saves its next
+// version, as the asset's page does, and leaves the asset's fields alone; a
+// cell that looks like it holds a secret is refused, since a spreadsheet
+// cannot save it past the warning.
+func TestASpreadsheetSavesAnAssetsNote(t *testing.T) {
+	f := newFixture(t)
+	sw := f.add(t, AssetInput{Name: "Core switch", Kind: "switch"})
+	f.note(t, sw, "Uplinks on ports 47 and 48.")
+	edits := f.editCount(t)
+	text := sheetOf([]string{"id", "notes"}, []string{fmt.Sprint(sw), "Uplinks on ports 47 and 48.\nSpare PSU in the cabinet."})
+	preview := f.importSheet(t, text, "")
+	if got := shown(preview); got != "2 update Core switch; notes: Uplinks on ports 47 and 48. → Uplinks on ports 47 and 48.\nSpare PSU in the cabinet." {
+		t.Errorf("the preview: %s", got)
+	}
+	if got := f.importSheet(t, text, preview.Fingerprint); !got.Written || f.editCount(t) != edits {
+		t.Errorf("written %v, %d inventory edits", got.Written, f.editCount(t)-edits)
+	}
+	if a, _ := f.s.Asset(t.Context(), sw); a.Note != "Uplinks on ports 47 and 48.\nSpare PSU in the cabinet." || a.NoteVersion != 2 {
+		t.Errorf("the note: %q, version %d", a.Note, a.NoteVersion)
+	}
+	secret := sheetOf([]string{"id", "notes"}, []string{fmt.Sprint(sw), "Console password=Summer2026"})
+	if got := shown(f.importSheet(t, secret, "")); !strings.Contains(got, "2 conflict Core switch") ||
+		!strings.Contains(got, "line 1: a value given to “password”; a spreadsheet cannot save it past the warning") {
+		t.Errorf("a secret: %s", got)
 	}
 }
