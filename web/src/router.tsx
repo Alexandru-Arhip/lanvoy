@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 
 import { whenUnauthorized } from "./api/client";
+import { Capacity } from "./views/Capacity";
 import { Change } from "./views/Change";
 import { Connect } from "./views/Connect";
 import { ConnectInterface } from "./views/ConnectInterface";
@@ -301,6 +302,12 @@ export const flagsRoute = createRoute({
   component: Flags,
 });
 
+const capacityRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/layers/capacity",
+  component: Capacity,
+});
+
 const emailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/email",
@@ -340,6 +347,7 @@ export const routeTree = rootRoute.addChildren([
     historyRoute,
     flagsRoute,
     emailRoute,
+    capacityRoute,
   ]),
 ]);
 

@@ -9,6 +9,7 @@ import {
   BookOpen,
   Clock,
   Flag,
+  Layers,
   LogOut,
   type LucideIcon,
   Moon,
@@ -27,6 +28,7 @@ import { Tree } from "./Tree";
 const icons: Record<Section["label"], LucideIcon> = {
   Flags: Flag,
   Infrastructure: Server,
+  Layers: Layers,
   Records: BookOpen,
   History: Clock,
   Lanvoy: Settings,

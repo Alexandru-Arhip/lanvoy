@@ -121,6 +121,8 @@ type Member struct {
 	Memory  int64
 	Used    int64 // Memory in use.
 	Disk    int64
+	// Load is how busy its processors are, from 0 to 1; 0 reports 5%.
+	Load    float64
 	Bridges []string
 	// Starting: the member's own API does not answer yet, as for a few
 	// seconds after it starts, so a call through another member gets 595.
@@ -477,8 +479,12 @@ func (c *Cluster) resources() []map[string]any {
 		if m.Online {
 			status = "online"
 		}
+		load := m.Load
+		if load == 0 {
+			load = 0.05
+		}
 		out = append(out, map[string]any{
-			"type": "node", "id": "node/" + m.Name, "node": m.Name, "status": status, "maxcpu": m.CPUs, "cpu": 0.05,
+			"type": "node", "id": "node/" + m.Name, "node": m.Name, "status": status, "maxcpu": m.CPUs, "cpu": load,
 			"maxmem": m.Memory, "mem": m.Used, "maxdisk": m.Disk, "disk": m.Disk / 4,
 		})
 	}

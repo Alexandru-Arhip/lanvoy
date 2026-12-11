@@ -320,3 +320,50 @@ func (s *Service) MarkEmailed(ctx context.Context, subjects []string, at time.Ti
 		WHERE subject = ANY($1) AND level = 'act now' AND emailed_at IS NULL`, subjects, at)
 	return err
 }
+
+// Thresholds are where a measured flag rises, for attention and to act on
+// now, and how far below each it falls back or clears, so a value that
+// hovers at a threshold does not raise the flag anew at each read.
+type Thresholds struct {
+	Attention float64
+	ActNow    float64
+	Margin    float64
+}
+
+// Level returns the level a flag takes at value, given the level it holds
+// now, or empty for none: it rises at a threshold, and falls back or clears
+// only Margin below it.
+func (t Thresholds) Level(value float64, current Level) Level {
+	switch {
+	case value >= t.ActNow, current == ActNow && value >= t.ActNow-t.Margin:
+		return ActNow
+	case value >= t.Attention, current != "" && value >= t.Attention-t.Margin:
+		return Attention
+	}
+	return ""
+}
+
+// Current returns the level of the subject's flag, or empty when none is
+// raised.
+func (s *Service) Current(ctx context.Context, subject string) (Level, error) {
+	var level Level
+	err := s.db.QueryRow(ctx, "SELECT level FROM live.flags WHERE subject = $1", subject).Scan(&level)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return level, err
+}
+
+// Measure raises the subject's flag at the level thresholds give value, with
+// the message for that level, or clears it.
+func (s *Service) Measure(ctx context.Context, subject string, t Thresholds, value float64, message func(Level) string) error {
+	current, err := s.Current(ctx, subject)
+	if err != nil {
+		return err
+	}
+	level := t.Level(value, current)
+	if level == "" {
+		return s.Clear(ctx, subject)
+	}
+	return s.Raise(ctx, subject, level, message(level))
+}

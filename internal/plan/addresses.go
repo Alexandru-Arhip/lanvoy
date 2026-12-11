@@ -138,13 +138,17 @@ func interfaceMAC(network json.RawMessage, name string) string {
 func unknownFlag(subnet int64) string { return fmt.Sprintf("unknown addresses:%d", subnet) }
 
 // Check forgets addresses unseen for SeenFor, then raises or clears each
-// subnet's flag for the addresses in use outside the plan.
+// subnet's flags: for the addresses in use outside the plan, and for its
+// space.
 func (s *Service) Check(ctx context.Context) error {
 	if _, err := s.db.Exec(ctx, "DELETE FROM live.seen_addresses WHERE last_seen <= $1", s.seenSince()); err != nil {
 		return err
 	}
 	if s.flags == nil {
 		return nil
+	}
+	if err := s.flagSpace(ctx); err != nil {
+		return err
 	}
 	unknown, err := s.unknowns(ctx)
 	if err != nil {

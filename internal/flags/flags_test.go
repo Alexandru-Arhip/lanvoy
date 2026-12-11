@@ -310,3 +310,49 @@ func TestEachFlagIsOnTheThingItsSubjectNames(t *testing.T) {
 		t.Errorf("the acknowledgment is on the machine %d, %v; want %d", on, err, machine)
 	}
 }
+
+func TestThresholdsRiseAtEachAndFallBackOnlyAMarginBelow(t *testing.T) {
+	t.Parallel()
+	th := Thresholds{Attention: 0.8, ActNow: 0.9, Margin: 0.05}
+	for _, c := range []struct {
+		value   float64
+		current Level
+		want    Level
+	}{
+		{0.79, "", ""},
+		{0.80, "", Attention},
+		{0.90, "", ActNow},
+		{0.89, Attention, Attention},
+		{0.86, ActNow, ActNow},
+		{0.85, ActNow, ActNow},
+		{0.84, ActNow, Attention},
+		{0.76, Attention, Attention},
+		{0.76, ActNow, Attention},
+		{0.74, Attention, ""},
+		{0.76, "", ""},
+	} {
+		if got := th.Level(c.value, c.current); got != c.want {
+			t.Errorf("at %.2f from %q, the level is %q, want %q", c.value, c.current, got, c.want)
+		}
+	}
+}
+
+func TestAMeasuredFlagKeepsItsLevelWithinTheMargin(t *testing.T) {
+	t.Parallel()
+	s := New(recordtest.New(t).Core)
+	ctx := t.Context()
+	th := Thresholds{Attention: 0.8, ActNow: 0.9, Margin: 0.05}
+	message := func(l Level) string { return "the pool is full, " + string(l) }
+	for _, step := range []struct {
+		value float64
+		want  Level
+	}{{0.5, ""}, {0.92, ActNow}, {0.87, ActNow}, {0.82, Attention}, {0.7, ""}} {
+		if err := s.Measure(ctx, "pool space:1:pve1:tank", th, step.value, message); err != nil {
+			t.Fatal(err)
+		}
+		level, err := s.Current(ctx, "pool space:1:pve1:tank")
+		if err != nil || level != step.want {
+			t.Errorf("at %.2f, the flag is %q, %v; want %q", step.value, level, err, step.want)
+		}
+	}
+}

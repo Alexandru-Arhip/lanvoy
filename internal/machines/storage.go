@@ -355,6 +355,14 @@ func poolWarningFlag(cluster int64, member, pool string) string {
 	return fmt.Sprintf("pool warning:%d:%s:%s", cluster, member, pool)
 }
 
+func poolSpaceFlag(cluster int64, member, pool string) string {
+	return fmt.Sprintf("pool space:%d:%s:%s", cluster, member, pool)
+}
+
+func thinPoolSpaceFlag(cluster int64, member, pool string) string {
+	return fmt.Sprintf("thin pool space:%d:%s:%s", cluster, member, pool)
+}
+
 func storageFlag(cluster int64, member, storage string) string {
 	return fmt.Sprintf("storage unavailable:%d:%s:%s", cluster, member, storage)
 }
@@ -364,7 +372,7 @@ func cephFlag(cluster int64) string { return fmt.Sprintf("ceph health:%d", clust
 // storageFlagMember is the member a flag of the cluster's storage names;
 // false for any other flag.
 func storageFlagMember(subject string, cluster int64) (string, bool) {
-	for _, kind := range []string{"pool health", "pool data", "pool warning", "storage unavailable"} {
+	for _, kind := range []string{"pool health", "pool data", "pool warning", "pool space", "thin pool space", "storage unavailable"} {
 		if rest, ok := strings.CutPrefix(subject, fmt.Sprintf("%s:%d:", kind, cluster)); ok {
 			member, _, found := strings.Cut(rest, ":")
 			return member, found
@@ -431,10 +439,11 @@ func (s *Service) flagStorage(ctx context.Context, c Cluster, v StorageView) {
 	for subject, alert := range alerts {
 		_ = s.flags.Raise(ctx, subject, alert.level, alert.message)
 	}
+	measured := s.flagPoolSpace(ctx, c, v, unread)
 	if raised, err := s.flags.List(ctx); err == nil {
 		for _, f := range raised {
 			member, ours := storageFlagMember(f.Subject, c.ID)
-			if _, still := alerts[f.Subject]; ours && !still && !unread[member] {
+			if _, still := alerts[f.Subject]; ours && !still && !measured[f.Subject] && !unread[member] {
 				_ = s.flags.Clear(ctx, f.Subject)
 			}
 		}
@@ -556,4 +565,49 @@ func guestsText(guests []GuestOnStorage, none string) string {
 		names[i] = g.Name
 	}
 	return "Guests on it: " + joinAnd(names) + "."
+}
+
+// flagPoolSpace raises or clears the space flag of each ZFS pool, by what it
+// has allocated, and of each LVM thin pool, by its data or its metadata,
+// whichever is fuller, at the thresholds design/features/dashboard.md sets.
+// It returns the flags it measured; a member whose storage could not be read
+// keeps its flags as they are.
+func (s *Service) flagPoolSpace(ctx context.Context, c Cluster, v StorageView, unread map[string]bool) map[string]bool {
+	measured := map[string]bool{}
+	for _, p := range v.Pools {
+		if unread[p.Member] || p.Size <= 0 {
+			continue
+		}
+		subject := poolSpaceFlag(c.ID, p.Member, p.Name)
+		measured[subject] = true
+		full := float64(p.Alloc) / float64(p.Size)
+		text := fmt.Sprintf("The ZFS pool %s on %s is %d%% full: %s of %s allocated.", p.Name, p.Member, int(full*100), spaceText(p.Alloc), spaceText(p.Size))
+		_ = s.flags.Measure(ctx, subject, SpaceThresholds, full, func(l flags.Level) string {
+			if l == flags.ActNow {
+				return text + " Once it is full, its guests can no longer write."
+			}
+			return text + " ZFS slows down past 80%."
+		})
+	}
+	for _, p := range v.ThinPools {
+		if unread[p.Member] || p.Size <= 0 {
+			continue
+		}
+		subject := thinPoolSpaceFlag(c.ID, p.Member, p.VG+"/"+p.Name)
+		measured[subject] = true
+		full, part, used, size := float64(p.Used)/float64(p.Size), "data", p.Used, p.Size
+		if p.MetadataSize > 0 {
+			if meta := float64(p.MetadataUsed) / float64(p.MetadataSize); meta > full {
+				full, part, used, size = meta, "metadata", p.MetadataUsed, p.MetadataSize
+			}
+		}
+		text := fmt.Sprintf("The LVM thin pool %s/%s on %s is %d%% full in its %s: %s of %s used.", p.VG, p.Name, p.Member, int(full*100), part, spaceText(used), spaceText(size))
+		_ = s.flags.Measure(ctx, subject, SpaceThresholds, full, func(l flags.Level) string {
+			if l == flags.ActNow {
+				return text + " Once it is full, its guests' disks fail."
+			}
+			return text
+		})
+	}
+	return measured
 }

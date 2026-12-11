@@ -2926,6 +2926,24 @@ paths:
                   $ref: "#/components/schemas/Flag"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /capacity:
+    get:
+      operationId: getCapacity
+      summary: What each cluster, member, pool and subnet holds, and what is in use
+      description: |
+        Clusters with their members' processors and memory, given to running
+        guests and used now, and whether the other members could hold the
+        guests of the largest; pools, the other storage and backup
+        datastores; and subnets, by what Lanvoy can no longer hand out.
+      responses:
+        "200":
+          description: The capacity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Capacity"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /flags/acknowledgments:
     post:
       operationId: acknowledgeFlag
@@ -4167,6 +4185,171 @@ components:
           $ref: "#/components/schemas/FlagThing"
         acknowledgment:
           $ref: "#/components/schemas/Acknowledgment"
+    Capacity:
+      type: object
+      required: [clusters, pools, storage, datastores, subnets]
+      properties:
+        clusters:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClusterCapacity"
+        pools:
+          description: ZFS and LVM thin pools, which are flagged at 80% and 90% full.
+          type: array
+          items:
+            $ref: "#/components/schemas/StorageCapacity"
+        storage:
+          description: The clusters' other storage, which is not flagged.
+          type: array
+          items:
+            $ref: "#/components/schemas/StorageCapacity"
+        datastores:
+          type: array
+          items:
+            $ref: "#/components/schemas/DatastoreCapacity"
+        subnets:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubnetCapacity"
+    ClusterCapacity:
+      type: object
+      required: [id, name, members]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemberCapacity"
+        reckoning:
+          $ref: "#/components/schemas/Reckoning"
+    MemberCapacity:
+      type: object
+      required: [name, online, inMaintenance, cores, cpusGiven, load, memory, memoryGiven, memoryUsed]
+      properties:
+        name:
+          type: string
+        machine:
+          description: The machine Lanvoy knows it as; absent when it does not reach it.
+          type: integer
+          format: int64
+        online:
+          type: boolean
+        inMaintenance:
+          type: boolean
+        cores:
+          type: integer
+        cpusGiven:
+          description: The virtual processors given to its running guests.
+          type: integer
+        load:
+          description: How busy its processors are now, from 0 to 1.
+          type: number
+        memory:
+          type: integer
+          format: int64
+        memoryGiven:
+          description: The memory given to its running guests.
+          type: integer
+          format: int64
+        memoryUsed:
+          description: The memory used now, the ZFS cache included.
+          type: integer
+          format: int64
+    Reckoning:
+      description: Whether the other members could hold every guest of the largest member, as its maintenance would move them.
+      type: object
+      required: [member, holds, at]
+      properties:
+        member:
+          description: The largest member, whose running guests are given the most memory.
+          type: string
+        holds:
+          type: boolean
+        why:
+          description: The guests they could not hold, and why, with the figures; absent when they could.
+          type: string
+        at:
+          type: string
+          format: date-time
+    StorageCapacity:
+      type: object
+      required: [cluster, clusterName, name, kind, size, used]
+      properties:
+        cluster:
+          type: integer
+          format: int64
+        clusterName:
+          type: string
+        member:
+          description: The member that holds it; absent for a storage the members share.
+          type: string
+        name:
+          type: string
+        kind:
+          description: zfs, lvm-thin, or the storage's type, such as dir or nfs.
+          type: string
+        size:
+          type: integer
+          format: int64
+        used:
+          type: integer
+          format: int64
+        metadataSize:
+          description: A thin pool's metadata size.
+          type: integer
+          format: int64
+        metadataUsed:
+          type: integer
+          format: int64
+    DatastoreCapacity:
+      type: object
+      required: [server, serverName, name, size, used]
+      properties:
+        server:
+          type: integer
+          format: int64
+        serverName:
+          type: string
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+        used:
+          type: integer
+          format: int64
+    SubnetCapacity:
+      type: object
+      required: [id, network, hosts, assigned, reserved, gateway, used, left]
+      properties:
+        id:
+          type: integer
+          format: int64
+        network:
+          type: string
+        vlan:
+          description: The VLAN ID, if it has one.
+          type: integer
+        hosts:
+          description: Its host addresses, all but the network and broadcast addresses.
+          type: integer
+        assigned:
+          type: integer
+        reserved:
+          description: The host addresses in its reserved ranges, assigned ones aside.
+          type: integer
+        gateway:
+          description: Whether its gateway is one of its host addresses.
+          type: boolean
+        used:
+          type: integer
+        left:
+          description: The addresses Lanvoy can still hand out.
+          type: integer
     FlagThing:
       description: What a flag is on.
       type: object
