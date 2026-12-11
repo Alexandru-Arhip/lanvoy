@@ -33,6 +33,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/mail"
 	"github.com/Alexandru-Arhip/lanvoy/internal/media"
 	"github.com/Alexandru-Arhip/lanvoy/internal/model"
+	"github.com/Alexandru-Arhip/lanvoy/internal/notes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/probe"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
@@ -116,6 +117,8 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	assets.UseFlags(fl)
 	assets.OnChange(func() { broker.Publish(events.Event{Kind: events.Inventory}) })
 	mach.UseAssets(assets)
+	nts := notes.New(pool)
+	nts.OnChange(func() { broker.Publish(events.Event{Kind: events.Note}) })
 	assets.OnOutOfUse(func(ctx context.Context, machine, person int64) {
 		if err := mach.LeaveIfDone(ctx, machine, person); err != nil {
 			slog.Error("a wiped machine leaving", "machine", machine, "error", err)
@@ -179,7 +182,8 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	})
 	apiServer := api.New(api.Options{
 		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Mail: mailer, Updates: upd, Terminal: term, Plan: addresses,
-		Catalog: images, Inventory: assets, Model: model.New(pool, mach, addresses, assets, fl), Engine: engine, Events: broker, Background: background,
+		Catalog: images, Inventory: assets, Model: model.New(pool, mach, addresses, assets, fl, nts), Notes: nts, Engine: engine, Events: broker,
+		Background: background,
 	})
 	routes := http.NewServeMux()
 	routes.Handle(api.BasePath+"/", apiServer.Handler())

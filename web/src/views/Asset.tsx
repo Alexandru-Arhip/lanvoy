@@ -8,6 +8,7 @@ import { assetRoute } from "../router";
 import { warrantyText, whereText } from "../inventory";
 import { AssetForm } from "./AssetForm";
 import { HardwareParts } from "./HardwareParts";
+import { NoteBox } from "./NoteBox";
 import { ThingLinks } from "./things";
 
 /**
@@ -51,6 +52,7 @@ export function Asset() {
       </p>
       <h1>{a.name}</h1>
       <ThingLinks thing={`asset:${String(a.id)}`} name={a.name} />
+      <NoteBox thing={`asset:${String(a.id)}`} />
       <p data-testid="asset-summary">
         {[
           a.kind,

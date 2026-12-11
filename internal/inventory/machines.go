@@ -176,7 +176,7 @@ func (s *Service) flagDisagreement(ctx context.Context, id int64) error {
 	if s.flags == nil {
 		return nil
 	}
-	a, err := scanAsset(s.db.QueryRow(ctx, "SELECT "+assetColumns+" FROM facts.assets a WHERE a.id = $1", id))
+	a, err := scanAsset(s.db.QueryRow(ctx, "SELECT "+assetColumns+assetTables+" WHERE a.id = $1", id))
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && a.Machine == 0 {
 		return s.flags.Clear(ctx, disagreementSubject(id))
 	}

@@ -27,6 +27,13 @@ export function HistoryTable({ entries }: { entries: Schemas["Entry"][] }) {
                 <Link to="/changes/$change" params={{ change: e.change }}>
                   {e.kind}
                 </Link>
+              ) : e.noteVersion ? (
+                <Link
+                  to="/notes/versions/$version"
+                  params={{ version: e.noteVersion }}
+                >
+                  {e.kind}
+                </Link>
               ) : (
                 e.kind
               )}

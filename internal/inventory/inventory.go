@@ -27,8 +27,6 @@ import (
 const (
 	// MaxText is the longest name, reference or other line an entry takes.
 	MaxText = 200
-	// MaxNotes is the longest an asset's notes are.
-	MaxNotes = 4000
 	// MaxRackHeight is the tallest rack, in units.
 	MaxRackHeight = 100
 	// RackHeight is a rack's height when none is given.
@@ -453,7 +451,6 @@ type AssetInput struct {
 	// The warranty.
 	WarrantyEnds     time.Time // Zero for none; a date.
 	WarrantyProvider string
-	Notes            string
 }
 
 // Asset is an asset the inventory holds.
@@ -467,6 +464,10 @@ type Asset struct {
 	// named MachineName.
 	Machine     int64
 	MachineName string
+	// Note is the asset's note, as the notes keep it, at NoteVersion, zero
+	// for none ever.
+	Note        string
+	NoteVersion int
 }
 
 var (
@@ -486,7 +487,6 @@ func (in AssetInput) normalized() AssetInput {
 		&in.Supplier, &in.Price, &in.OrderReference, &in.WarrantyProvider} {
 		*f = strings.TrimSpace(*f)
 	}
-	in.Notes = strings.TrimRight(in.Notes, " \n\t")
 	in.Currency = strings.ToUpper(strings.TrimSpace(in.Currency))
 	in.Price = price(in.Price)
 	if in.State == "" {
@@ -524,9 +524,6 @@ func (in AssetInput) check() error {
 			return err
 		}
 	}
-	if err := checkLines("note", in.Notes, MaxNotes, false, true); err != nil {
-		return err
-	}
 	switch {
 	case !slices.Contains(Kinds, in.Kind):
 		return invalid("an asset's kind is %s", strings.Join(Kinds, ", "))
@@ -547,15 +544,20 @@ func (in AssetInput) check() error {
 // assetColumns are an asset's columns, as scanAsset reads them.
 const assetColumns = `a.id, coalesce(a.tag, ''), a.name, a.kind, a.maker, a.model, coalesce(a.serial_number, ''), a.state,
 	coalesce(a.place_id, 0), coalesce(a.rack_unit, 0), coalesce(a.rack_units, 0), a.owner, a.supplier, a.purchased_on,
-	coalesce(a.price::text, ''), coalesce(a.currency, ''), a.order_reference, a.warranty_ends, a.warranty_provider, a.notes,
-	coalesce(a.machine_id, 0), coalesce((SELECT m.host_name FROM live.machines m WHERE m.id = a.machine_id), '')`
+	coalesce(a.price::text, ''), coalesce(a.currency, ''), a.order_reference, a.warranty_ends, a.warranty_provider,
+	coalesce(a.machine_id, 0), coalesce((SELECT m.host_name FROM live.machines m WHERE m.id = a.machine_id), ''),
+	coalesce(n.body, ''), coalesce(n.version, 0)`
+
+// assetTables are the tables assetColumns reads, the asset as a.
+const assetTables = ` FROM facts.assets a LEFT JOIN facts.notes n ON n.thing = 'asset:' || a.id`
 
 func scanAsset(row pgx.Row) (Asset, error) {
 	var a Asset
 	var purchased, ends *time.Time
 	err := row.Scan(&a.ID, &a.Tag, &a.Name, &a.Kind, &a.Maker, &a.Model, &a.SerialNumber, &a.State,
 		&a.Place, &a.RackUnit, &a.RackUnits, &a.Owner, &a.Supplier, &purchased,
-		&a.Price, &a.Currency, &a.OrderReference, &ends, &a.WarrantyProvider, &a.Notes, &a.Machine, &a.MachineName)
+		&a.Price, &a.Currency, &a.OrderReference, &ends, &a.WarrantyProvider, &a.Machine, &a.MachineName,
+		&a.Note, &a.NoteVersion)
 	if purchased != nil {
 		a.PurchasedOn = *purchased
 	}
@@ -579,7 +581,7 @@ func (s *Service) Assets(ctx context.Context, f Filter) ([]Asset, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, "SELECT "+assetColumns+` FROM facts.assets a
+	rows, err := s.db.Query(ctx, "SELECT "+assetColumns+assetTables+`
 		WHERE ($1 = '' OR a.kind = $1) AND ($2 = '' OR a.state = $2) ORDER BY lower(a.name), a.id`, f.Kind, f.State)
 	if err != nil {
 		return nil, fmt.Errorf("list the assets: %w", err)
@@ -624,7 +626,7 @@ func (s *Service) Asset(ctx context.Context, id int64) (Asset, error) {
 	if err != nil {
 		return Asset{}, err
 	}
-	a, err := scanAsset(s.db.QueryRow(ctx, "SELECT "+assetColumns+" FROM facts.assets a WHERE a.id = $1", id))
+	a, err := scanAsset(s.db.QueryRow(ctx, "SELECT "+assetColumns+assetTables+" WHERE a.id = $1", id))
 	if err != nil {
 		return Asset{}, notFound(err)
 	}
@@ -727,7 +729,7 @@ func writeArgs(in AssetInput) []any {
 	}
 	return []any{nullText(in.Tag), in.Name, in.Kind, in.Maker, in.Model, nullText(in.SerialNumber), in.State, place,
 		nullInt(in.RackUnit), nullInt(in.RackUnits), in.Owner, in.Supplier, nullDate(in.PurchasedOn),
-		nullText(in.Price), nullText(in.Currency), in.OrderReference, nullDate(in.WarrantyEnds), in.WarrantyProvider, in.Notes}
+		nullText(in.Price), nullText(in.Currency), in.OrderReference, nullDate(in.WarrantyEnds), in.WarrantyProvider}
 }
 
 // AddAsset adds an asset, and returns its id.
@@ -757,8 +759,8 @@ func insertAsset(ctx context.Context, tx pgx.Tx, person int64, in AssetInput) (i
 	var id int64
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO facts.assets (tag, name, kind, maker, model, serial_number, state, place_id, rack_unit, rack_units, owner,
-		                          supplier, purchased_on, price, currency, order_reference, warranty_ends, warranty_provider, notes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::numeric, $15, $16, $17, $18, $19) RETURNING id`,
+		                          supplier, purchased_on, price, currency, order_reference, warranty_ends, warranty_provider)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::numeric, $15, $16, $17, $18) RETURNING id`,
 		writeArgs(in)...).Scan(&id); err != nil {
 		return 0, err
 	}
@@ -792,7 +794,7 @@ func (s *Service) EditAsset(ctx context.Context, person, id int64, in AssetInput
 
 // lockAsset reads an asset in tx, locked until tx ends.
 func lockAsset(ctx context.Context, tx pgx.Tx, id int64) (Asset, error) {
-	a, err := scanAsset(tx.QueryRow(ctx, "SELECT "+assetColumns+" FROM facts.assets a WHERE a.id = $1 FOR UPDATE", id))
+	a, err := scanAsset(tx.QueryRow(ctx, "SELECT "+assetColumns+assetTables+" WHERE a.id = $1 FOR UPDATE OF a", id))
 	return a, notFound(err)
 }
 
@@ -807,7 +809,7 @@ func updateAsset(ctx context.Context, tx pgx.Tx, person int64, byID map[int64]*P
 	if _, err := tx.Exec(ctx, `
 		UPDATE facts.assets SET tag = $2, name = $3, kind = $4, maker = $5, model = $6, serial_number = $7, state = $8,
 		    place_id = $9, rack_unit = $10, rack_units = $11, owner = $12, supplier = $13, purchased_on = $14, price = $15::numeric,
-		    currency = $16, order_reference = $17, warranty_ends = $18, warranty_provider = $19, notes = $20
+		    currency = $16, order_reference = $17, warranty_ends = $18, warranty_provider = $19
 		WHERE id = $1`, args...); err != nil {
 		return err
 	}
@@ -899,7 +901,6 @@ func fields(byID map[int64]*Place) []field {
 		{"order reference", func(a AssetInput) string { return orNone(a.OrderReference) }},
 		{"warranty end", func(a AssetInput) string { return dateText(a.WarrantyEnds) }},
 		{"warranty provider", func(a AssetInput) string { return orNone(a.WarrantyProvider) }},
-		{"notes", func(a AssetInput) string { return orNone(a.Notes) }},
 	}
 }
 
@@ -907,7 +908,7 @@ func fields(byID map[int64]*Place) []field {
 // existed.
 func (s *Service) DeleteAsset(ctx context.Context, person, id int64) error {
 	err := s.edit(ctx, func(tx pgx.Tx) error {
-		old, err := scanAsset(tx.QueryRow(ctx, "SELECT "+assetColumns+" FROM facts.assets a WHERE a.id = $1 FOR UPDATE", id))
+		old, err := scanAsset(tx.QueryRow(ctx, "SELECT "+assetColumns+assetTables+" WHERE a.id = $1 FOR UPDATE OF a", id))
 		if err != nil {
 			return notFound(err)
 		}

@@ -172,7 +172,7 @@ describe("the rail and the section tabs", () => {
       within(tabs)
         .getAllByRole("link")
         .map((l) => l.textContent),
-    ).toEqual(["Inventory", "Places"]);
+    ).toEqual(["Inventory", "Places", "Notes"]);
     expect(
       within(tabs)
         .getByRole("link", { name: "Inventory" })

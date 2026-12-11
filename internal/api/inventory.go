@@ -96,7 +96,7 @@ func assetOut(a inventory.Asset) Asset {
 		SerialNumber: a.SerialNumber, State: AssetState(a.State), Place: a.Place, PlacePath: a.PlacePath,
 		RackUnit: a.RackUnit, RackUnits: a.RackUnits, Owner: a.Owner, Supplier: a.Supplier,
 		PurchasedOn: dateOut(a.PurchasedOn), Price: a.Price, Currency: a.Currency, OrderReference: a.OrderReference,
-		WarrantyEnds: dateOut(a.WarrantyEnds), WarrantyProvider: a.WarrantyProvider, Notes: a.Notes,
+		WarrantyEnds: dateOut(a.WarrantyEnds), WarrantyProvider: a.WarrantyProvider,
 		Warranty: AssetWarranty(a.Warranty), Machine: optionalID(a.Machine), MachineName: optionalText(a.MachineName),
 	}
 }
@@ -127,7 +127,7 @@ func assetInput(f AssetFields) (inventory.AssetInput, error) {
 		SerialNumber: value(f.SerialNumber), State: string(value(f.State)), Place: value(f.Place),
 		RackUnit: value(f.RackUnit), RackUnits: value(f.RackUnits), Owner: value(f.Owner), Supplier: value(f.Supplier),
 		Price: value(f.Price), Currency: value(f.Currency), OrderReference: value(f.OrderReference),
-		WarrantyProvider: value(f.WarrantyProvider), Notes: value(f.Notes),
+		WarrantyProvider: value(f.WarrantyProvider),
 	}
 	var err error
 	if in.PurchasedOn, err = parseDate("purchase date", value(f.PurchasedOn)); err != nil {

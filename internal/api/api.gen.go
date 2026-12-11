@@ -435,6 +435,7 @@ const (
 	EntryKindMachineLost              EntryKind = "machine lost"
 	EntryKindMachineObserved          EntryKind = "machine observed"
 	EntryKindMachineRegained          EntryKind = "machine regained"
+	EntryKindNoteEdit                 EntryKind = "note edit"
 	EntryKindOutsideChange            EntryKind = "outside change"
 	EntryKindPlanEdit                 EntryKind = "plan edit"
 	EntryKindRecovery                 EntryKind = "recovery"
@@ -494,6 +495,8 @@ func (e EntryKind) Valid() bool {
 		return true
 	case EntryKindMachineRegained:
 		return true
+	case EntryKindNoteEdit:
+		return true
 	case EntryKindOutsideChange:
 		return true
 	case EntryKindPlanEdit:
@@ -529,6 +532,7 @@ const (
 	EventKindInventory  EventKind = "inventory"
 	EventKindKubernetes EventKind = "kubernetes"
 	EventKindMachine    EventKind = "machine"
+	EventKindNote       EventKind = "note"
 	EventKindPlan       EventKind = "plan"
 	EventKindUpdate     EventKind = "update"
 )
@@ -551,6 +555,8 @@ func (e EventKind) Valid() bool {
 	case EventKindKubernetes:
 		return true
 	case EventKindMachine:
+		return true
+	case EventKindNote:
 		return true
 	case EventKindPlan:
 		return true
@@ -1497,7 +1503,6 @@ type Asset struct {
 	Maker          string  `json:"maker"`
 	Model          string  `json:"model"`
 	Name           string  `json:"name"`
-	Notes          string  `json:"notes"`
 	OrderReference string  `json:"orderReference"`
 	Owner          string  `json:"owner"`
 	Place          int64   `json:"place"`
@@ -1530,7 +1535,6 @@ type AssetFields struct {
 	Maker          *string   `json:"maker,omitempty"`
 	Model          *string   `json:"model,omitempty"`
 	Name           string    `json:"name"`
-	Notes          *string   `json:"notes,omitempty"`
 	OrderReference *string   `json:"orderReference,omitempty"`
 
 	// Owner A person or a team.
@@ -2400,8 +2404,11 @@ type Entry struct {
 	Kind        EntryKind `json:"kind"`
 	Machine     *int64    `json:"machine,omitempty"`
 	MachineName *string   `json:"machineName,omitempty"`
-	Person      *int64    `json:"person,omitempty"`
-	Summary     string    `json:"summary"`
+
+	// NoteVersion The version of a note a note edit saved, which getNoteVersion returns.
+	NoteVersion *int64 `json:"noteVersion,omitempty"`
+	Person      *int64 `json:"person,omitempty"`
+	Summary     string `json:"summary"`
 
 	// Who Who acted, by name; or Lanvoy, its console, or outside Lanvoy.
 	Who string `json:"who"`
@@ -2886,9 +2893,12 @@ type LayerRow struct {
 	// Level How a thing is doing, as its color says.
 	Level ThingLevel `json:"level"`
 	Name  string     `json:"name"`
-	On    *ThingRef  `json:"on,omitempty"`
-	State string     `json:"state"`
-	Thing *string    `json:"thing,omitempty"`
+
+	// Noted Whether the thing has a note.
+	Noted bool      `json:"noted"`
+	On    *ThingRef `json:"on,omitempty"`
+	State string    `json:"state"`
+	Thing *string   `json:"thing,omitempty"`
 }
 
 // LocalUser A local user on a machine.
@@ -3519,6 +3529,94 @@ type NewScopeLevel string
 type NewVlan struct {
 	Name   string `json:"name"`
 	VlanId int    `json:"vlanId"`
+}
+
+// Note defines model for Note.
+type Note struct {
+	EditedAt *time.Time `json:"editedAt,omitempty"`
+
+	// EditedBy Who saved it, or Lanvoy; absent before the first version.
+	EditedBy *string `json:"editedBy,omitempty"`
+	Kind     string  `json:"kind"`
+
+	// Name The thing's name, as the model calls it now.
+	Name string `json:"name"`
+
+	// Text The note, in the Markdown subset notes take.
+	Text  string `json:"text"`
+	Thing string `json:"thing"`
+
+	// Version The note's version; 0 for none ever.
+	Version int `json:"version"`
+}
+
+// NoteConflict defines model for NoteConflict.
+type NoteConflict struct {
+	Current Note   `json:"current"`
+	Message string `json:"message"`
+}
+
+// NoteFinding defines model for NoteFinding.
+type NoteFinding struct {
+	Line int    `json:"line"`
+	What string `json:"what"`
+}
+
+// NoteListing defines model for NoteListing.
+type NoteListing struct {
+	EditedAt *time.Time `json:"editedAt,omitempty"`
+
+	// EditedBy Who saved it, or Lanvoy; absent before the first version.
+	EditedBy *string `json:"editedBy,omitempty"`
+	Kind     string  `json:"kind"`
+
+	// Level How a thing is doing, as its color says.
+	Level ThingLevel `json:"level"`
+
+	// Name The thing's name, as the model calls it now.
+	Name string `json:"name"`
+
+	// Text The note, in the Markdown subset notes take.
+	Text  string `json:"text"`
+	Thing string `json:"thing"`
+
+	// Version The note's version; 0 for none ever.
+	Version int `json:"version"`
+}
+
+// NoteSave defines model for NoteSave.
+type NoteSave struct {
+	// Confirmed Saves it though it looks like it holds a secret.
+	Confirmed *bool `json:"confirmed,omitempty"`
+
+	// From The version the person read, 0 for a thing without a note.
+	From int    `json:"from"`
+	Text string `json:"text"`
+}
+
+// NoteSecrets defines model for NoteSecrets.
+type NoteSecrets struct {
+	Findings []NoteFinding `json:"findings"`
+	Message  string        `json:"message"`
+}
+
+// NoteVersion defines model for NoteVersion.
+type NoteVersion struct {
+	At time.Time `json:"at"`
+	Id int64     `json:"id"`
+
+	// Previous The version before, empty for the first.
+	Previous string `json:"previous"`
+	Text     string `json:"text"`
+	Thing    string `json:"thing"`
+
+	// ThingName The thing's name when the version was saved.
+	ThingName string `json:"thingName"`
+	Version   int    `json:"version"`
+
+	// Warned Whether it was saved past a warning of a secret.
+	Warned bool   `json:"warned"`
+	Who    string `json:"who"`
 }
 
 // Notice A recovery at the Lanvoy machine's console, with the recovery key:
@@ -4204,8 +4302,11 @@ type TraceBox struct {
 	// Level How a thing is doing, as its color says.
 	Level ThingLevel `json:"level"`
 	Name  string     `json:"name"`
-	State string     `json:"state"`
-	Thing *string    `json:"thing,omitempty"`
+
+	// Noted Whether the thing has a note.
+	Noted bool    `json:"noted"`
+	State string  `json:"state"`
+	Thing *string `json:"thing,omitempty"`
 }
 
 // TraceTier defines model for TraceTier.
@@ -4478,6 +4579,18 @@ type CheckPodLogsParams struct {
 // GetLayerParamsLayer defines parameters for GetLayer.
 type GetLayerParamsLayer string
 
+// GetNoteParams defines parameters for GetNote.
+type GetNoteParams struct {
+	// Thing The thing's name, such as machine:6, workload:1:shop:Deployment:web, vlan:2, place:5, or company.
+	Thing string `form:"thing" json:"thing"`
+}
+
+// SaveNoteParams defines parameters for SaveNote.
+type SaveNoteParams struct {
+	// Thing The thing's name, such as machine:6, workload:1:shop:Deployment:web, vlan:2, place:5, or company.
+	Thing string `form:"thing" json:"thing"`
+}
+
 // SearchParams defines parameters for Search.
 type SearchParams struct {
 	Q string `form:"q" json:"q"`
@@ -4638,6 +4751,9 @@ type PreviewWipeJSONRequestBody = WipeRequest
 
 // PreviewMailJSONRequestBody defines body for PreviewMail for application/json ContentType.
 type PreviewMailJSONRequestBody = NewMailSettings
+
+// SaveNoteJSONRequestBody defines body for SaveNote for application/json ContentType.
+type SaveNoteJSONRequestBody = NoteSave
 
 // PreviewInstallPackagesJSONRequestBody defines body for PreviewInstallPackages for application/json ContentType.
 type PreviewInstallPackagesJSONRequestBody = PackagesRequest
@@ -5052,6 +5168,18 @@ type ServerInterface interface {
 	// TestMail Send a test email
 	// (POST /mail/test)
 	TestMail(w http.ResponseWriter, r *http.Request)
+	// GetNote A thing's note
+	// (GET /note)
+	GetNote(w http.ResponseWriter, r *http.Request, params GetNoteParams)
+	// SaveNote Save a thing's note
+	// (PUT /note)
+	SaveNote(w http.ResponseWriter, r *http.Request, params SaveNoteParams)
+	// GetNoteVersion One version of a note, as the history keeps it
+	// (GET /note-versions/{version})
+	GetNoteVersion(w http.ResponseWriter, r *http.Request, version int64)
+	// ListNotes Every note, with the thing it is on
+	// (GET /notes)
+	ListNotes(w http.ResponseWriter, r *http.Request)
 	// PreviewInstallPackages Preview installing packages on machines
 	// (POST /packages/install)
 	PreviewInstallPackages(w http.ResponseWriter, r *http.Request)
@@ -8160,6 +8288,112 @@ func (siw *ServerInterfaceWrapper) TestMail(w http.ResponseWriter, r *http.Reque
 	handler.ServeHTTP(w, r)
 }
 
+// GetNote operation middleware
+func (siw *ServerInterfaceWrapper) GetNote(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetNoteParams
+
+	// ------------- Required query parameter "thing" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "thing", r.URL.Query(), &params.Thing, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thing"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thing", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNote(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SaveNote operation middleware
+func (siw *ServerInterfaceWrapper) SaveNote(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SaveNoteParams
+
+	// ------------- Required query parameter "thing" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "thing", r.URL.Query(), &params.Thing, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "thing"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thing", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SaveNote(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetNoteVersion operation middleware
+func (siw *ServerInterfaceWrapper) GetNoteVersion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "version" -------------
+	var version int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "version", r.PathValue("version"), &version, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNoteVersion(w, r, version)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNotes operation middleware
+func (siw *ServerInterfaceWrapper) ListNotes(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNotes(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewInstallPackages operation middleware
 func (siw *ServerInterfaceWrapper) PreviewInstallPackages(w http.ResponseWriter, r *http.Request) {
 
@@ -9408,6 +9642,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/flags", wrapper.ListFlags)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/layers/{layer}", wrapper.GetLayer)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/trace", wrapper.GetTrace)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/notes", wrapper.ListNotes)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/note", wrapper.GetNote)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/note", wrapper.SaveNote)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/note-versions/{version}", wrapper.GetNoteVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/search", wrapper.Search)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/capacity", wrapper.GetCapacity)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/flags/acknowledgments", wrapper.WithdrawAcknowledgment)
@@ -16458,6 +16696,248 @@ func (response TestMail422JSONResponse) VisitTestMailResponse(w http.ResponseWri
 	return err
 }
 
+type GetNoteRequestObject struct {
+	Params GetNoteParams
+}
+
+type GetNoteResponseObject interface {
+	VisitGetNoteResponse(w http.ResponseWriter) error
+}
+
+type GetNote200JSONResponse Note
+
+func (response GetNote200JSONResponse) VisitGetNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNote400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetNote400JSONResponse) VisitGetNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNote401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetNote401JSONResponse) VisitGetNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNote404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetNote404JSONResponse) VisitGetNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveNoteRequestObject struct {
+	Params SaveNoteParams
+	Body   *SaveNoteJSONRequestBody
+}
+
+type SaveNoteResponseObject interface {
+	VisitSaveNoteResponse(w http.ResponseWriter) error
+}
+
+type SaveNote200JSONResponse Note
+
+func (response SaveNote200JSONResponse) VisitSaveNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveNote400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SaveNote400JSONResponse) VisitSaveNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveNote401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SaveNote401JSONResponse) VisitSaveNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveNote404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SaveNote404JSONResponse) VisitSaveNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveNote409JSONResponse NoteConflict
+
+func (response SaveNote409JSONResponse) VisitSaveNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveNote422JSONResponse NoteSecrets
+
+func (response SaveNote422JSONResponse) VisitSaveNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNoteVersionRequestObject struct {
+	Version int64 `json:"version"`
+}
+
+type GetNoteVersionResponseObject interface {
+	VisitGetNoteVersionResponse(w http.ResponseWriter) error
+}
+
+type GetNoteVersion200JSONResponse NoteVersion
+
+func (response GetNoteVersion200JSONResponse) VisitGetNoteVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNoteVersion401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetNoteVersion401JSONResponse) VisitGetNoteVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNoteVersion404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetNoteVersion404JSONResponse) VisitGetNoteVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotesRequestObject struct {
+}
+
+type ListNotesResponseObject interface {
+	VisitListNotesResponse(w http.ResponseWriter) error
+}
+
+type ListNotes200JSONResponse []NoteListing
+
+func (response ListNotes200JSONResponse) VisitListNotesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotes401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListNotes401JSONResponse) VisitListNotesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewInstallPackagesRequestObject struct {
 	Body *PreviewInstallPackagesJSONRequestBody
 }
@@ -20143,6 +20623,18 @@ type StrictServerInterface interface {
 	// TestMail Send a test email
 	// (POST /mail/test)
 	TestMail(ctx context.Context, request TestMailRequestObject) (TestMailResponseObject, error)
+	// GetNote A thing's note
+	// (GET /note)
+	GetNote(ctx context.Context, request GetNoteRequestObject) (GetNoteResponseObject, error)
+	// SaveNote Save a thing's note
+	// (PUT /note)
+	SaveNote(ctx context.Context, request SaveNoteRequestObject) (SaveNoteResponseObject, error)
+	// GetNoteVersion One version of a note, as the history keeps it
+	// (GET /note-versions/{version})
+	GetNoteVersion(ctx context.Context, request GetNoteVersionRequestObject) (GetNoteVersionResponseObject, error)
+	// ListNotes Every note, with the thing it is on
+	// (GET /notes)
+	ListNotes(ctx context.Context, request ListNotesRequestObject) (ListNotesResponseObject, error)
 	// PreviewInstallPackages Preview installing packages on machines
 	// (POST /packages/install)
 	PreviewInstallPackages(ctx context.Context, request PreviewInstallPackagesRequestObject) (PreviewInstallPackagesResponseObject, error)
@@ -23500,6 +23992,115 @@ func (sh *strictHandler) TestMail(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(TestMailResponseObject); ok {
 		if err := validResponse.VisitTestMailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNote operation middleware
+func (sh *strictHandler) GetNote(w http.ResponseWriter, r *http.Request, params GetNoteParams) {
+	var request GetNoteRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetNote(ctx, request.(GetNoteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNote")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNoteResponseObject); ok {
+		if err := validResponse.VisitGetNoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SaveNote operation middleware
+func (sh *strictHandler) SaveNote(w http.ResponseWriter, r *http.Request, params SaveNoteParams) {
+	var request SaveNoteRequestObject
+
+	request.Params = params
+
+	var body SaveNoteJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SaveNote(ctx, request.(SaveNoteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SaveNote")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SaveNoteResponseObject); ok {
+		if err := validResponse.VisitSaveNoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNoteVersion operation middleware
+func (sh *strictHandler) GetNoteVersion(w http.ResponseWriter, r *http.Request, version int64) {
+	var request GetNoteVersionRequestObject
+
+	request.Version = version
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetNoteVersion(ctx, request.(GetNoteVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNoteVersion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNoteVersionResponseObject); ok {
+		if err := validResponse.VisitGetNoteVersionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNotes operation middleware
+func (sh *strictHandler) ListNotes(w http.ResponseWriter, r *http.Request) {
+	var request ListNotesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListNotes(ctx, request.(ListNotesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNotes")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNotesResponseObject); ok {
+		if err := validResponse.VisitListNotesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

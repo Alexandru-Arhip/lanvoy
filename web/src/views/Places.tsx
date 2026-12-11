@@ -86,7 +86,14 @@ function PlaceItem({
       }}
     >
       {place.name}
-      {place.rack ? `, a rack of ${String(place.height)} units` : ""}
+      {place.rack ? `, a rack of ${String(place.height)} units` : ""}{" "}
+      <Link
+        to="/trace"
+        search={{ thing: `place:${String(place.id)}` }}
+        aria-label={`The trace and note of ${place.path}`}
+      >
+        Trace and note
+      </Link>
       {admin && (
         <>
           {" "}

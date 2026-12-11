@@ -18,6 +18,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/notes"
 )
 
 // Spreadsheets, as design/features/inventory.md says: assets are exported
@@ -142,12 +144,15 @@ var columns = []column{
 	{"warranty end", func(a Asset) string { return dayText(a.WarrantyEnds) },
 		day("warranty end", func(a *AssetInput) *time.Time { return &a.WarrantyEnds })},
 	{"warranty provider", func(a Asset) string { return a.WarrantyProvider }, text(func(a *AssetInput) *string { return &a.WarrantyProvider })},
-	{"notes", func(a Asset) string { return a.Notes }, text(func(a *AssetInput) *string { return &a.Notes })},
 }
 
 // idColumn names the column holding Lanvoy's own number of an asset, which
 // an import takes to update it; a row without one adds an asset.
 const idColumn = "id"
+
+// noteColumn names the column holding the asset's note, which the notes keep
+// apart from its fields: a changed cell saves its next version.
+const noteColumn = "notes"
 
 // Columns names the spreadsheet's columns, in the order an export writes
 // them.
@@ -156,7 +161,7 @@ func Columns() []string {
 	for _, c := range columns {
 		names = append(names, c.name)
 	}
-	return names
+	return append(names, noteColumn)
 }
 
 var loosePattern = regexp.MustCompile(`\s*/\s*`)
@@ -248,6 +253,7 @@ func (s *Service) Export(ctx context.Context, f Filter) ([]byte, error) {
 		for _, c := range columns {
 			row = append(row, guarded(c.out(a)))
 		}
+		row = append(row, guarded(a.Note))
 		if err := sheet.w.Write(row); err != nil {
 			return nil, err
 		}
@@ -285,7 +291,8 @@ type Import struct {
 // cells, and its rows.
 type sheet struct {
 	id      int       // The position of the id column; -1 for none.
-	columns []*column // By position; nil at the id.
+	note    int       // The position of the notes column; -1 for none.
+	columns []*column // By position; nil at the id and the notes.
 	rows    []sheetRow
 }
 
@@ -328,7 +335,7 @@ func readSheet(text string) (sheet, error) {
 	if err != nil {
 		return sheet{}, invalid("the spreadsheet is not CSV: %v", err)
 	}
-	sh := sheet{id: -1, columns: make([]*column, len(names))}
+	sh := sheet{id: -1, note: -1, columns: make([]*column, len(names))}
 	seen := map[string]bool{}
 	for i, name := range names {
 		name = strings.ToLower(strings.TrimSpace(name))
@@ -339,8 +346,12 @@ func readSheet(text string) (sheet, error) {
 			return sheet{}, invalid("the header row names the column %s twice", name)
 		}
 		seen[name] = true
-		if name == idColumn {
+		switch name {
+		case idColumn:
 			sh.id = i
+			continue
+		case noteColumn:
+			sh.note = i
 			continue
 		}
 		for j := range columns {
@@ -545,11 +556,28 @@ func (s *Service) importRow(ctx context.Context, tx pgx.Tx, person int64, byID m
 		row.Reason = reason(err)
 		return row, nil, nil
 	}
+	note := old.Note
+	if sh.note >= 0 {
+		note = notes.Normal(unguarded(r.cells[sh.note]))
+		if err := notes.Check(note); err != nil {
+			row.Reason = err.Error()
+			return row, nil, nil
+		}
+		if found := notes.Findings(note); len(found) > 0 && note != old.Note {
+			row.Reason = notes.SecretError{Findings: found}.Error() +
+				"; a spreadsheet cannot save it past the warning, which the asset's page can"
+			return row, nil, nil
+		}
+	}
+	var noteChange []Change
+	if note != old.Note {
+		noteChange = []Change{{Field: noteColumn, Before: orNone(old.Note), After: orNone(note)}}
+	}
 
 	var after func() error
 	var changed []Change
 	if id == 0 {
-		changed = changes(byID, AssetInput{}, in)
+		changed = append(changes(byID, AssetInput{}, in), noteChange...)
 		var added int64
 		if added, err = insertAsset(ctx, sp, person, in); err == nil {
 			row.Asset = added
@@ -557,16 +585,27 @@ func (s *Service) importRow(ctx context.Context, tx pgx.Tx, person int64, byID m
 		}
 	} else {
 		updated[id] = r.line
-		if changed = changes(byID, old.AssetInput, in); len(changed) == 0 {
+		fields := changes(byID, old.AssetInput, in)
+		if changed = append(fields, noteChange...); len(changed) == 0 {
 			row.Status = RowUnchanged
 			return row, nil, sp.Commit(ctx)
 		}
-		if err = updateAsset(ctx, sp, person, byID, old, in); err == nil {
-			after = func() error { return s.edited(ctx, person, old, in) }
+		if len(fields) > 0 {
+			if err = updateAsset(ctx, sp, person, byID, old, in); err == nil {
+				after = func() error { return s.edited(ctx, person, old, in) }
+			}
 		}
 	}
+	if err == nil && noteChange != nil {
+		_, err = notes.SaveIn(ctx, sp, notes.Save{Thing: fmt.Sprintf("asset:%d", row.Asset), Name: in.Name, Text: note,
+			From: old.NoteVersion, Person: person})
+	}
+	var stale notes.StaleError
 	var pgErr *pgconn.PgError
 	switch {
+	case errors.As(err, &stale):
+		row.Reason = "the asset's note " + stale.Error()
+		return row, nil, nil
 	case errors.Is(err, ErrInvalid):
 		row.Reason = reason(err)
 		return row, nil, nil

@@ -16,6 +16,7 @@ import { MachineContainers } from "./MachineContainers";
 import { MachineServices } from "./MachineServices";
 import { MachineInterface } from "./MachineInterface";
 import { NetworkChanges } from "./MachineNetwork";
+import { NoteBox } from "./NoteBox";
 import { ThingLinks } from "./things";
 
 /** inSubnet reports whether an IPv4 address lies in a range such as 10.20.0.0/24. */
@@ -104,6 +105,7 @@ export function Machine() {
     <>
       <h1>{m.hostName}</h1>
       <ThingLinks thing={`machine:${String(m.id)}`} name={m.hostName} />
+      {!m.goneAt && <NoteBox thing={`machine:${String(m.id)}`} />}
       {m.goneAt && (
         <p role="status">
           This machine left the model on {when(m.goneAt)}: it was wiped, and its

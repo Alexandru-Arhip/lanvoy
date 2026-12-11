@@ -120,6 +120,10 @@ The inventory has three tabs:
 
 An asset opens in the side panel, to read or edit, with its machine and its live hardware, so the list stays in view. A page per asset was rejected: most inventory work checks or corrects one field across many assets.
 
+## Notes
+
+A thing's note sits under its name on its page and on its trace: its text, then a button to edit it. The editor is a text field with a preview, never a word processor. A save that looks like it holds a secret shows what was found, on which line, and waits for "Save anyway"; one refused because someone saved since shows their version beside the person's own text. The Notes page, under Records, lists the company's note first, then every note, the latest saved first, with a filter. A note edit in the history opens that version, with the one before.
+
 ## Documentation
 
 The documentation reads inside Lanvoy exactly as its export does: an index of pages on the left; each page as a document, stamped with the time it was generated, with its summary, diagram, notes, facts and recent history. A page is generated when it is opened, and downloads as HTML or Markdown. Each note shows who edited it last and when, opens in the side panel to be edited, and keeps its earlier versions.

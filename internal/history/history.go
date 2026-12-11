@@ -41,6 +41,7 @@ const (
 	KeyShown                = "encryption key shown"
 	FlagAcknowledged        = "flag acknowledged"
 	AcknowledgmentWithdrawn = "acknowledgment withdrawn"
+	NoteEdit                = "note edit"
 )
 
 // Entry is one event in the history.
@@ -63,6 +64,9 @@ type Entry struct {
 	MachineName string
 	ChangeID    int64
 	Summary     string
+	// NoteVersion is the version of a note a note edit saved, by its
+	// number, or zero.
+	NoteVersion int64
 }
 
 // Who names who acted.
@@ -141,7 +145,8 @@ func List(ctx context.Context, db querier, f Filter) ([]Entry, error) {
 		       coalesce(e.person_id, 0), coalesce(p.name, ''),
 		       coalesce(e.about_person_id, 0), coalesce(a.name, ''),
 		       coalesce(e.machine_id, 0), coalesce(m.host_name, ''),
-		       coalesce(e.change_id, 0), coalesce(e.summary, '')
+		       coalesce(e.change_id, 0), coalesce(e.summary, ''),
+		       coalesce(substring(e.key FROM '^note edit:([0-9]+)$')::bigint, 0)
 		FROM history.entries e
 		LEFT JOIN accounts.people p ON p.id = e.person_id
 		LEFT JOIN accounts.people a ON a.id = e.about_person_id
@@ -169,7 +174,7 @@ func List(ctx context.Context, db querier, f Filter) ([]Entry, error) {
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var e Entry
 		err := row.Scan(&e.At, &e.Kind, &e.PersonID, &e.PersonName, &e.AboutPersonID, &e.AboutPersonName,
-			&e.MachineID, &e.MachineName, &e.ChangeID, &e.Summary)
+			&e.MachineID, &e.MachineName, &e.ChangeID, &e.Summary, &e.NoteVersion)
 		return e, err
 	})
 	if err != nil {

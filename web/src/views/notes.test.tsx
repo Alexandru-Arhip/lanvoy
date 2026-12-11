@@ -1,0 +1,338 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { describe, expect, test } from "vitest";
+
+import type { Schemas } from "../api/client";
+import { renderApp, session } from "../test-app";
+import { NoteText } from "./NoteText";
+
+const web = "workload:1:shop:Deployment:web";
+
+const trace: Schemas["Trace"] = {
+  thing: { thing: web, name: "shop/web" },
+  tiers: [
+    {
+      name: "This",
+      this: true,
+      boxes: [
+        {
+          thing: web,
+          name: "shop/web",
+          kind: "deployment on lab",
+          state: "2 of 2 ready",
+          level: "ok",
+          details: [],
+          noted: true,
+        },
+      ],
+    },
+    {
+      name: "Nodes",
+      this: false,
+      boxes: [
+        {
+          thing: "machine:6",
+          name: "k3s-node",
+          kind: "node k3s-node, virtual machine",
+          state: "answering",
+          level: "ok",
+          details: [],
+          noted: true,
+        },
+      ],
+    },
+  ],
+};
+
+const note: Schemas["Note"] = {
+  thing: web,
+  name: "shop/web",
+  kind: "deployment on lab",
+  text: "Two replicas.\n- the second crashes on **Mondays**",
+  version: 1,
+  editedBy: "Grace Example",
+  editedAt: "2026-12-10T10:00:00Z",
+};
+
+function traceAnswers(put: { status: number; body: unknown }) {
+  return [
+    session,
+    { method: "GET", path: "/trace", status: 200, body: trace },
+    { method: "GET", path: "/note", status: 200, body: note },
+    { method: "PUT", path: "/note", ...put },
+  ];
+}
+
+async function edit(text: string) {
+  fireEvent.click(await screen.findByRole("button", { name: "Edit the note" }));
+  fireEvent.change(screen.getByLabelText("Note on shop/web"), {
+    target: { value: text },
+  });
+}
+
+describe("a note", () => {
+  test("renders its subset of Markdown as page elements, never as HTML", () => {
+    const { container } = render(
+      <NoteText
+        text={[
+          "# Restarting",
+          "## Before",
+          "Ask **Grace**, or *Ada*, then run `systemctl restart web`.",
+          "Second line, same paragraph: see https://wiki.lab/web.",
+          "",
+          "- one",
+          "- [the runbook](https://wiki.lab/runbook)",
+          "",
+          "3. three",
+          "4. four",
+          "",
+          "```",
+          "sudo systemctl restart web",
+          "```",
+          "[a trap](javascript:alert(1)) <b>not bold</b>",
+        ].join("\n")}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 3 }).textContent).toBe(
+      "Restarting",
+    );
+    expect(screen.getByRole("heading", { level: 4 }).textContent).toBe(
+      "Before",
+    );
+    expect(container.querySelector("strong")?.textContent).toBe("Grace");
+    expect(container.querySelector("em")?.textContent).toBe("Ada");
+    expect(container.querySelector("p code")?.textContent).toBe(
+      "systemctl restart web",
+    );
+    expect(container.querySelector("p br")).not.toBeNull();
+    expect(
+      screen
+        .getByRole("link", { name: "https://wiki.lab/web" })
+        .getAttribute("href"),
+    ).toBe("https://wiki.lab/web");
+    expect(
+      screen.getByRole("link", { name: "the runbook" }).getAttribute("href"),
+    ).toBe("https://wiki.lab/runbook");
+    expect(container.querySelector("ul")?.children).toHaveLength(2);
+    expect(container.querySelector("ol")?.getAttribute("start")).toBe("3");
+    expect(container.querySelector("pre code")?.textContent).toBe(
+      "sudo systemctl restart web",
+    );
+    // Other links and HTML stay as written.
+    expect(screen.queryByRole("link", { name: "a trap" })).toBeNull();
+    expect(container.querySelector("b")).toBeNull();
+    expect(container.textContent).toContain(
+      "[a trap](javascript:alert(1)) <b>not bold</b>",
+    );
+  });
+
+  test("shows on its thing's trace, marked on the boxes of things with notes, and saves an edit from its version", async () => {
+    const requests = renderApp(
+      `/trace?thing=${encodeURIComponent(web)}`,
+      traceAnswers({ status: 200, body: { ...note, version: 2 } }),
+    );
+    const box = await screen.findByRole("region", { name: "Note" });
+    expect(within(box).getByText("Mondays").tagName).toBe("STRONG");
+    expect(box.textContent).toContain("Version 1, saved by Grace Example");
+    expect(
+      screen.getByRole("img", { name: "k3s-node has a note" }),
+    ).toBeTruthy();
+    await edit("Two replicas.\n\n# Restart\nAsk Grace.");
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(
+      within(screen.getByLabelText("Preview")).getByRole("heading", {
+        name: "Restart",
+      }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save the note" }));
+    await waitFor(() => {
+      expect(requests.find((r) => r.method === "PUT")).toBeDefined();
+    });
+    const put = requests.find((r) => r.method === "PUT");
+    expect(put?.query).toBe(`?thing=${encodeURIComponent(web)}`);
+    expect(put?.body).toEqual({
+      text: "Two replicas.\n\n# Restart\nAsk Grace.",
+      from: 1,
+      confirmed: false,
+    });
+    expect(
+      await screen.findByRole("button", { name: "Edit the note" }),
+    ).toBeTruthy();
+  });
+
+  test("that looks like it holds a secret says what, and that it is kept for good, before Save anyway", async () => {
+    const requests = renderApp(
+      `/trace?thing=${encodeURIComponent(web)}`,
+      traceAnswers({
+        status: 422,
+        body: {
+          message: "the note looks like it holds a secret",
+          findings: [{ line: 2, what: "a value given to “password”" }],
+        },
+      }),
+    );
+    await edit("Two replicas.\nroot password=Summer2026");
+    fireEvent.click(screen.getByRole("button", { name: "Save the note" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "can never be removed: the history keeps every version for good",
+    );
+    expect(alert.textContent).toContain("Line 2: a value given to “password”");
+    fireEvent.click(within(alert).getByRole("button", { name: "Save anyway" }));
+    await waitFor(() => {
+      expect(requests.filter((r) => r.method === "PUT")).toHaveLength(2);
+    });
+    expect(requests.filter((r) => r.method === "PUT")[1]?.body).toEqual({
+      text: "Two replicas.\nroot password=Summer2026",
+      from: 1,
+      confirmed: true,
+    });
+  });
+
+  test("saved by someone else since shows their version, keeping the person's own text", async () => {
+    const requests = renderApp(
+      `/trace?thing=${encodeURIComponent(web)}`,
+      traceAnswers({
+        status: 409,
+        body: {
+          message: "Ada Example saved this note since, as version 2",
+          current: { ...note, text: "Three replicas now.", version: 2 },
+        },
+      }),
+    );
+    await edit("Mine.");
+    fireEvent.click(screen.getByRole("button", { name: "Save the note" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "Ada Example saved this note since, as version 2.",
+    );
+    expect(within(alert).getByLabelText("Version 2").textContent).toBe(
+      "Three replicas now.",
+    );
+    expect(
+      screen.getByLabelText<HTMLTextAreaElement>("Note on shop/web").value,
+    ).toBe("Mine.");
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Save the note" })
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(
+      within(alert).getByRole("button", {
+        name: "Keep my text, over version 2",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save the note" }));
+    await waitFor(() => {
+      expect(requests.filter((r) => r.method === "PUT")).toHaveLength(2);
+    });
+    expect(requests.filter((r) => r.method === "PUT")[1]?.body).toEqual({
+      text: "Mine.",
+      from: 2,
+      confirmed: false,
+    });
+  });
+});
+
+describe("the Notes page", () => {
+  test("shows the company's note first, then every note, with a filter", async () => {
+    renderApp("/notes", [
+      session,
+      {
+        method: "GET",
+        path: "/notes",
+        status: 200,
+        body: [
+          {
+            ...note,
+            thing: "company",
+            name: "the company",
+            kind: "company",
+            text: "Escalate to Grace.",
+            level: "ok",
+          },
+          { ...note, level: "attention" },
+          {
+            ...note,
+            thing: "vlan:2",
+            name: "VLAN 20, servers",
+            kind: "VLAN",
+            text: "Trunked to the core switch.",
+            level: "ok",
+          },
+        ],
+      },
+    ]);
+    expect(
+      await screen.findByRole("region", { name: "The company's note" }),
+    ).toBeTruthy();
+    expect(
+      (await screen.findAllByRole("article")).map((a) =>
+        a.getAttribute("aria-label"),
+      ),
+    ).toEqual(["The note on shop/web", "The note on VLAN 20, servers"]);
+    fireEvent.change(screen.getByLabelText("Filter"), {
+      target: { value: "TRUNKED" },
+    });
+    expect(
+      screen.getAllByRole("article").map((a) => a.getAttribute("aria-label")),
+    ).toEqual(["The note on VLAN 20, servers"]);
+    expect(
+      screen
+        .getByRole("link", { name: "VLAN 20, servers" })
+        .getAttribute("href"),
+    ).toBe("/trace?thing=vlan%3A2");
+  });
+
+  test("opens a version from the history, with the one before", async () => {
+    renderApp("/history", [
+      session,
+      {
+        method: "GET",
+        path: "/history",
+        status: 200,
+        body: [
+          {
+            at: "2026-12-10T10:00:00Z",
+            kind: "note edit",
+            who: "Ada Example",
+            noteVersion: 7,
+            summary: "Edited the note on lab-1: 2 lines, was 1",
+          },
+        ],
+      },
+      { method: "GET", path: "/people", status: 200, body: [] },
+      {
+        method: "GET",
+        path: "/note-versions/7",
+        status: 200,
+        body: {
+          id: 7,
+          thing: "machine:3",
+          thingName: "lab-1",
+          text: "Runs the shop.\nAsk Grace.",
+          previous: "Runs the shop.",
+          version: 2,
+          who: "Ada Example",
+          at: "2026-12-10T10:00:00Z",
+          warned: true,
+        },
+      },
+    ]);
+    fireEvent.click(await screen.findByRole("link", { name: "note edit" }));
+    expect(
+      await screen.findByRole("heading", {
+        name: "Version 2 of the note on lab-1",
+      }),
+    ).toBeTruthy();
+    expect(screen.getByText(/Saved past a warning/)).toBeTruthy();
+    expect(screen.getByText("The version before")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Open lab-1" }).getAttribute("href"),
+    ).toBe("/machines/3");
+  });
+});

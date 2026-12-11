@@ -35,6 +35,8 @@ type Row struct {
 	Level   Level
 	On      *Ref
 	Details []string
+	// Noted says the thing has a note.
+	Noted bool
 }
 
 // Group is the rows of one cluster, of the machines in no cluster, or of one
@@ -71,6 +73,9 @@ func (s *Service) Layer(ctx context.Context, layer string) ([]Group, error) {
 		return nil, fmt.Errorf("no layer %q", layer)
 	}
 	for i := range groups {
+		for j := range groups[i].Rows {
+			groups[i].Rows[j].Noted = sn.noted[groups[i].Rows[j].Thing]
+		}
 		slices.SortStableFunc(groups[i].Rows, func(a, b Row) int {
 			if a.Level.rank() != b.Level.rank() {
 				return cmp.Compare(a.Level.rank(), b.Level.rank())

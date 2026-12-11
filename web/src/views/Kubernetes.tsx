@@ -3,6 +3,7 @@ import { type SubmitEvent, useState } from "react";
 
 import { $api, message, type Schemas } from "../api/client";
 import { LogStream } from "./WorkloadLogs";
+import { NoteBox } from "./NoteBox";
 import { ThingLinks } from "./things";
 import { when } from "../format";
 import { kubernetesRoute } from "../router";
@@ -204,6 +205,7 @@ export function KubernetesCluster() {
     <>
       <h1>{c.name}</h1>
       <ThingLinks thing={`kubernetes:${String(c.id)}`} name={c.name} />
+      <NoteBox thing={`kubernetes:${String(c.id)}`} />
       <p data-testid="kubernetes-summary">
         Kubernetes {c.version || "not read yet"} at {c.server}, trusting its
         certificate authority, SHA-256 {c.authorityFingerprint}.{" "}
