@@ -196,6 +196,49 @@ func TestABackupJobRunsOnItsScheduleAndAtOnceWithEachGuestsResult(t *testing.T) 
 	}
 }
 
+// A backup read while the server still writes it has no notes yet, and so
+// no job; once its notes come, a later read gives it its job.
+func TestABackupReadBeforeItsNotesTakesItsJobOnceTheyCome(t *testing.T) {
+	t.Parallel()
+	b := newBackupsFixture(t)
+	if _, report := b.setUp(t, 0, BackupJobInput{Name: "nightly", Days: []string{"mon"}, Covers: CoversAll}); report.State != changes.Succeeded {
+		t.Fatalf("set up: %+v", report.Steps)
+	}
+	job := b.job(t, "nightly")
+	// The server lists each backup before its notes are written.
+	written := map[string]proxmoxtest.BackupWrite{}
+	b.pc.Update(func(s *proxmoxtest.State) {
+		s.BackupTo = func(w proxmoxtest.BackupWrite) error {
+			written[w.ID] = w
+			return b.srv.Backup(w.Username, w.Password, w.Fingerprint, w.Datastore, w.Kind, w.ID, "", w.KeyFingerprint, w.Size, w.At)
+		}
+	})
+	if _, report := b.previewAndRun(t, BackUpNowKind, b.jobChoice(t, job.ID)); report.State != changes.Succeeded {
+		t.Fatalf("back up now: %+v", report.Steps)
+	}
+	b.observeOnce(t)
+	db := b.guest(t, 100)
+	backups, err := b.machines.GuestBackups(t.Context(), b.cluster.ID, db.ID)
+	if err != nil || len(backups) != 1 || backups[0].Job != 0 || backups[0].Notes != "" {
+		t.Fatalf("db's backup while it is written: %+v %v", backups, err)
+	}
+
+	// The backup done, the server lists its notes.
+	b.srv.Update(func(s *pbstest.State) {
+		for i, sn := range s.Snapshots {
+			if w, ok := written[sn.ID]; ok {
+				s.Snapshots[i].Notes = w.Notes
+			}
+		}
+	})
+	b.observeOnce(t)
+	backups, err = b.machines.GuestBackups(t.Context(), b.cluster.ID, db.ID)
+	if err != nil || len(backups) != 1 || backups[0].Job != job.ID || backups[0].JobName != "nightly" ||
+		backups[0].Notes != strings.Replace(jobNotes(job.ID), "{{guestname}}", "db", 1) || backups[0].Size != written["100"].Size || backups[0].GuestName != "db" {
+		t.Errorf("db's backup once written: %+v %v", backups, err)
+	}
+}
+
 func TestABackupAtOnceThatFailsNamesEachGuest(t *testing.T) {
 	t.Parallel()
 	b := newBackupsFixture(t)

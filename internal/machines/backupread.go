@@ -264,6 +264,7 @@ type backupRow struct {
 	verified   string
 	verifiedAt *time.Time
 	size       int64
+	notes      string
 }
 
 // readServerBackups reads the backups each datastore of a backup server
@@ -284,7 +285,7 @@ func (s *Service) readServerBackups(ctx context.Context, client *pbs.Client, ser
 			continue
 		}
 		_ = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-			rows, err := tx.Query(ctx, "SELECT kind, guest_id, taken_at, verified, verified_at, size FROM live.backups WHERE attachment_id = $1", a.ID)
+			rows, err := tx.Query(ctx, "SELECT kind, guest_id, taken_at, verified, verified_at, size, notes FROM live.backups WHERE attachment_id = $1", a.ID)
 			if err != nil {
 				return err
 			}
@@ -294,7 +295,7 @@ func (s *Service) readServerBackups(ctx context.Context, client *pbs.Client, ser
 				var id int
 				var taken time.Time
 				var r backupRow
-				if err := rows.Scan(&kind, &id, &taken, &r.verified, &r.verifiedAt, &r.size); err != nil {
+				if err := rows.Scan(&kind, &id, &taken, &r.verified, &r.verifiedAt, &r.size, &r.notes); err != nil {
 					rows.Close()
 					return err
 				}
@@ -321,13 +322,18 @@ func (s *Service) readServerBackups(ctx context.Context, client *pbs.Client, ser
 					}
 				}
 				if r, ok := held[key]; ok {
-					if r.verified == verified && r.size == sn.Size && sameTime(r.verifiedAt, verifiedAt) {
+					if r.verified == verified && r.size == sn.Size && sameTime(r.verifiedAt, verifiedAt) && r.notes == sn.Notes {
 						continue
 					}
+					// A backup read while it was still being written has
+					// no notes yet: once they come, they name its job, and
+					// its guest when the cluster no longer holds it.
 					if _, err := tx.Exec(ctx, `
-						UPDATE live.backups SET verified = $5, verified_at = $6, size = $7
+						UPDATE live.backups SET verified = $5, verified_at = $6, size = $7, notes = $8,
+						    job_id = coalesce(job_id, (SELECT id FROM live.backup_jobs WHERE id = $9 AND cluster_id = $10)),
+						    guest_name = CASE WHEN machine_id IS NULL AND $11 <> '' THEN $11 ELSE guest_name END
 						WHERE attachment_id = $1 AND kind = $2 AND guest_id = $3 AND taken_at = $4`,
-						a.ID, kind, id, sn.Taken, verified, verifiedAt, sn.Size); err != nil {
+						a.ID, kind, id, sn.Taken, verified, verifiedAt, sn.Size, sn.Notes, namedJob(sn.Notes), a.Cluster, noteName(sn.Notes)); err != nil {
 						return err
 					}
 					continue
