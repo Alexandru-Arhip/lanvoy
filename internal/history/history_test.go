@@ -309,3 +309,39 @@ func TestTheHistoryFiltersByItsText(t *testing.T) {
 		}
 	}
 }
+
+// A change that connects several machines, as forming a cluster connects its
+// members, names the first of them, and the history still lists.
+func TestAChangeConnectingSeveralMachinesNamesTheFirst(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	var form int64
+	if err := w.db.Superuser.QueryRow(ctx, `INSERT INTO history.changes (requested_by, action, parameters, targets, access)
+		VALUES ($1, 'form-cluster', '{}', '{address:192.168.150.41}', true) RETURNING id`, w.grace).Scan(&form); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.Superuser.Exec(ctx, `INSERT INTO history.change_steps (change_id, position, name, stops, destroys, undoable)
+		VALUES ($1, 1, 'Form the cluster lab of m1 and m2', '{}', '{}', false)`, form); err != nil {
+		t.Fatal(err)
+	}
+	var members []int64
+	for _, name := range []string{"m2", "m1"} {
+		var id int64
+		if err := w.db.Superuser.QueryRow(ctx, `INSERT INTO live.machines (system_uuid, address, state, connected_at, read_at, connected_by,
+			host_name, distribution, version, kernel, started_at, time_zone)
+			VALUES (gen_random_uuid(), '192.168.150.4' || $2, 'observed', now(), now(), $1, $2, 'debian', '13', '6.12', now(), 'Etc/UTC')
+			RETURNING id`, form, name).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, id)
+	}
+	entries := w.list(t, Filter{Kinds: []string{AccessChange}})
+	i := slices.IndexFunc(entries, func(e Entry) bool { return e.ChangeID == form })
+	if i < 0 || entries[i].MachineID != members[0] || entries[i].MachineName != "m2" {
+		t.Fatalf("the cluster's forming: %+v", entries)
+	}
+	if got := w.list(t, Filter{Thing: Thing{Kind: MachineThing, ID: members[0]}}); len(got) != 1 || got[0].ChangeID != form {
+		t.Errorf("m2's history: %+v", got)
+	}
+}
