@@ -1350,6 +1350,24 @@ func (e GetClusterRoomParamsKind) Valid() bool {
 	}
 }
 
+// Defines values for GetDocumentationPageParamsTheme.
+const (
+	Dark  GetDocumentationPageParamsTheme = "dark"
+	Light GetDocumentationPageParamsTheme = "light"
+)
+
+// Valid indicates whether the value is a known member of the GetDocumentationPageParamsTheme enum.
+func (e GetDocumentationPageParamsTheme) Valid() bool {
+	switch e {
+	case Dark:
+		return true
+	case Light:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetLayerParamsLayer.
 const (
 	GetLayerParamsLayerContainers GetLayerParamsLayer = "containers"
@@ -2385,6 +2403,19 @@ type DockerContainer struct {
 // unless someone stopped it; stopped, when a container without such
 // a policy stopped on the signal docker stop sends.
 type DockerContainerState string
+
+// DocumentationGroup defines model for DocumentationGroup.
+type DocumentationGroup struct {
+	Name  string                 `json:"name"`
+	Pages []DocumentationPageRef `json:"pages"`
+}
+
+// DocumentationPageRef defines model for DocumentationPageRef.
+type DocumentationPageRef struct {
+	Kind  *string `json:"kind,omitempty"`
+	Page  string  `json:"page"`
+	Title string  `json:"title"`
+}
 
 // EmergencyKeys defines model for EmergencyKeys.
 type EmergencyKeys struct {
@@ -4522,6 +4553,15 @@ type GetClusterRoomParams struct {
 // GetClusterRoomParamsKind defines parameters for GetClusterRoom.
 type GetClusterRoomParamsKind string
 
+// GetDocumentationPageParams defines parameters for GetDocumentationPage.
+type GetDocumentationPageParams struct {
+	// Theme Lanvoy's theme; without it, the page follows the reader's system.
+	Theme *GetDocumentationPageParamsTheme `form:"theme,omitempty" json:"theme,omitempty"`
+}
+
+// GetDocumentationPageParamsTheme defines parameters for GetDocumentationPage.
+type GetDocumentationPageParamsTheme string
+
 // WithdrawAcknowledgmentParams defines parameters for WithdrawAcknowledgment.
 type WithdrawAcknowledgmentParams struct {
 	// Subject The flag's subject.
@@ -4958,6 +4998,12 @@ type ServerInterface interface {
 	// GiveCredentials Keep credentials to connect a machine
 	// (POST /credentials)
 	GiveCredentials(w http.ResponseWriter, r *http.Request)
+	// GetDocumentationIndex The documentation's pages, grouped
+	// (GET /documentation)
+	GetDocumentationIndex(w http.ResponseWriter, r *http.Request)
+	// GetDocumentationPage One page of the documentation, generated now
+	// (GET /documentation/{page})
+	GetDocumentationPage(w http.ResponseWriter, r *http.Request, page string, params GetDocumentationPageParams)
 	// ListEmergencyKeys The company's emergency keys
 	// (GET /emergency-keys)
 	ListEmergencyKeys(w http.ResponseWriter, r *http.Request)
@@ -6419,6 +6465,62 @@ func (siw *ServerInterfaceWrapper) GiveCredentials(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GiveCredentials(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDocumentationIndex operation middleware
+func (siw *ServerInterfaceWrapper) GetDocumentationIndex(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDocumentationIndex(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDocumentationPage operation middleware
+func (siw *ServerInterfaceWrapper) GetDocumentationPage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "page" -------------
+	var page string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "page", r.PathValue("page"), &page, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetDocumentationPageParams
+
+	// ------------- Optional query parameter "theme" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "theme", r.URL.Query(), &params.Theme, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "theme"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "theme", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDocumentationPage(w, r, page, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9646,6 +9748,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/note", wrapper.GetNote)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/note", wrapper.SaveNote)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/note-versions/{version}", wrapper.GetNoteVersion)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/documentation", wrapper.GetDocumentationIndex)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/documentation/{page}", wrapper.GetDocumentationPage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/search", wrapper.Search)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/capacity", wrapper.GetCapacity)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/flags/acknowledgments", wrapper.WithdrawAcknowledgment)
@@ -12309,6 +12413,112 @@ func (response GiveCredentials401JSONResponse) VisitGiveCredentialsResponse(w ht
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDocumentationIndexRequestObject struct {
+}
+
+type GetDocumentationIndexResponseObject interface {
+	VisitGetDocumentationIndexResponse(w http.ResponseWriter) error
+}
+
+type GetDocumentationIndex200JSONResponse []DocumentationGroup
+
+func (response GetDocumentationIndex200JSONResponse) VisitGetDocumentationIndexResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDocumentationIndex401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetDocumentationIndex401JSONResponse) VisitGetDocumentationIndexResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDocumentationPageRequestObject struct {
+	Page   string `json:"page"`
+	Params GetDocumentationPageParams
+}
+
+type GetDocumentationPageResponseObject interface {
+	VisitGetDocumentationPageResponse(w http.ResponseWriter) error
+}
+
+type GetDocumentationPage200ResponseHeaders struct {
+	ContentSecurityPolicy *string
+}
+
+type GetDocumentationPage200TexthtmlResponse struct {
+	Body          io.Reader
+	Headers       GetDocumentationPage200ResponseHeaders
+	ContentLength int64
+}
+
+func (response GetDocumentationPage200TexthtmlResponse) VisitGetDocumentationPageResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/html")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentSecurityPolicy != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Security-Policy", *response.Headers.ContentSecurityPolicy, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Security-Policy: %w", err)
+			}
+			w.Header().Set("Content-Security-Policy", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetDocumentationPage401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetDocumentationPage401JSONResponse) VisitGetDocumentationPageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDocumentationPage404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetDocumentationPage404JSONResponse) VisitGetDocumentationPageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -20413,6 +20623,12 @@ type StrictServerInterface interface {
 	// GiveCredentials Keep credentials to connect a machine
 	// (POST /credentials)
 	GiveCredentials(ctx context.Context, request GiveCredentialsRequestObject) (GiveCredentialsResponseObject, error)
+	// GetDocumentationIndex The documentation's pages, grouped
+	// (GET /documentation)
+	GetDocumentationIndex(ctx context.Context, request GetDocumentationIndexRequestObject) (GetDocumentationIndexResponseObject, error)
+	// GetDocumentationPage One page of the documentation, generated now
+	// (GET /documentation/{page})
+	GetDocumentationPage(ctx context.Context, request GetDocumentationPageRequestObject) (GetDocumentationPageResponseObject, error)
 	// ListEmergencyKeys The company's emergency keys
 	// (GET /emergency-keys)
 	ListEmergencyKeys(ctx context.Context, request ListEmergencyKeysRequestObject) (ListEmergencyKeysResponseObject, error)
@@ -21985,6 +22201,57 @@ func (sh *strictHandler) GiveCredentials(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GiveCredentialsResponseObject); ok {
 		if err := validResponse.VisitGiveCredentialsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetDocumentationIndex operation middleware
+func (sh *strictHandler) GetDocumentationIndex(w http.ResponseWriter, r *http.Request) {
+	var request GetDocumentationIndexRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetDocumentationIndex(ctx, request.(GetDocumentationIndexRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetDocumentationIndex")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetDocumentationIndexResponseObject); ok {
+		if err := validResponse.VisitGetDocumentationIndexResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetDocumentationPage operation middleware
+func (sh *strictHandler) GetDocumentationPage(w http.ResponseWriter, r *http.Request, page string, params GetDocumentationPageParams) {
+	var request GetDocumentationPageRequestObject
+
+	request.Page = page
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetDocumentationPage(ctx, request.(GetDocumentationPageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetDocumentationPage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetDocumentationPageResponseObject); ok {
+		if err := validResponse.VisitGetDocumentationPageResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

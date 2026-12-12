@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/catalog"
@@ -1196,7 +1197,19 @@ func labTraceAGuestsNode(t *testing.T, svc *Service, engine *changes.Engine, gra
 	if traces[0].Machine != id || traces[0].Physical != member.ID || !member.Physical() {
 		t.Errorf("lab-k3s's node traces to %+v, want lab-k3s %d on %s %d", traces[0], id, member.HostName, member.ID)
 	}
+	// The cluster's page draws its members, lab-k3s among the guests, and
+	// the deployment on it.
+	if LabDocumentCluster == nil {
+		t.Error("no check of the cluster's documentation is set")
+	} else {
+		LabDocumentCluster(t, svc.db, svc, c.ID, "lab-k3s", "shop/web")
+	}
 	if _, report := labStep(t, svc, engine, grace, DeleteGuestKind, DeleteGuestParameters{Machine: id, RequestedBy: grace}); report.State != changes.Succeeded {
 		t.Fatalf("deleting lab-k3s: %+v", report.Steps)
 	}
 }
+
+// LabDocumentCluster checks a cluster's documentation page: its members, the
+// guest, and the workload on it. docs_lab_test.go sets it, since this
+// package's tests cannot import the model, which imports this package.
+var LabDocumentCluster func(t *testing.T, db *pgxpool.Pool, svc *Service, cluster int64, guest, workload string)

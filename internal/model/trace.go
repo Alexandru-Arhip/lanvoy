@@ -388,7 +388,7 @@ func (sn *snapshot) traceCluster(t Thing) (Trace, error) {
 	below := append([]Tier{memberTier}, sn.below(members)[1:]...)
 	b := Box{Thing: thing(ClusterKind, c.ID), Name: c.Name, Kind: "Proxmox VE cluster", Level: sn.flaggedAs(thing(ClusterKind, c.ID))}
 	if c.Status != nil {
-		b.State = fmt.Sprintf("%d members", len(c.Status.Members))
+		b.State = count(len(c.Status.Members), "member")
 	}
 	return chain(b, sn.above(members, true), below), nil
 }

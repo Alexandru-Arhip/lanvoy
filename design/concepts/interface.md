@@ -126,7 +126,7 @@ A thing's note sits under its name on its page and on its trace: its text, then 
 
 ## Documentation
 
-The documentation reads inside Lanvoy exactly as its export does: an index of pages on the left; each page as a document, stamped with the time it was generated, with its summary, diagram, notes, facts and recent history. A page is generated when it is opened, and downloads as HTML or Markdown. Each note shows who edited it last and when, opens in the side panel to be edited, and keeps its earlier versions.
+The documentation, under Records, reads inside Lanvoy exactly as its export does: an index of pages on the left; each page as a document, stamped with the time it was generated, with its summary, diagram, notes, facts and recent history, shown in a frame that runs no script. Its links leave the frame, so the address and Back follow the page read, and each thing's page links to its documentation. A page is generated when it is opened, in Lanvoy's theme, and downloads as HTML or Markdown. Each note shows who edited it last and when; it is edited on its thing's page, a document having no editor.
 
 Showing only the last daily export was rejected: it is up to a day old, and empty until an admin sets the export up.
 

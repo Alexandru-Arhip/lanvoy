@@ -62,8 +62,9 @@ export const sections: Section[] = [
       { label: "Inventory", to: "/inventory" },
       { label: "Places", to: "/places" },
       { label: "Notes", to: "/notes" },
+      { label: "Documentation", to: "/documentation" },
     ],
-    prefixes: ["/inventory/", "/notes/"],
+    prefixes: ["/inventory/", "/notes/", "/documentation/"],
   },
   {
     label: "History",

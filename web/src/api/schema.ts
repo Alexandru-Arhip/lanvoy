@@ -2753,6 +2753,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The documentation's pages, grouped
+         * @description The company's pages, then the clusters, the machines by cluster, the
+         *     backup servers, the subnets and the assets, each group by name, as
+         *     design/features/documentation.md describes.
+         */
+        get: operations["getDocumentationIndex"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documentation/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One page of the documentation, generated now
+         * @description The page as a document of its own: HTML with its stylesheet and its
+         *     diagrams in SVG, stamped with when it was generated, its links
+         *     leaving the frame Lanvoy shows it in. It runs no script, and only
+         *     Lanvoy's own pages may frame it.
+         */
+        get: operations["getDocumentationPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;
@@ -3731,6 +3776,15 @@ export interface components {
             at: string;
             /** @description Whether it was saved past a warning of a secret. */
             warned: boolean;
+        };
+        DocumentationGroup: {
+            name: string;
+            pages: components["schemas"]["DocumentationPageRef"][];
+        };
+        DocumentationPageRef: {
+            page: string;
+            title: string;
+            kind?: string;
         };
         SearchResult: {
             thing: string;
@@ -9147,6 +9201,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NoteVersion"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getDocumentationIndex: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The index. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentationGroup"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getDocumentationPage: {
+        parameters: {
+            query?: {
+                /** @description Lanvoy's theme; without it, the page follows the reader's system. */
+                theme?: "light" | "dark";
+            };
+            header?: never;
+            path: {
+                /** @description The page's name, such as overview, plan or machine-3. */
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page. */
+            200: {
+                headers: {
+                    "Content-Security-Policy"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
             401: components["responses"]["Unauthorized"];

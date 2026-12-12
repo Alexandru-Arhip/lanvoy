@@ -35,6 +35,7 @@ import { MachineUpdates } from "./views/MachineUpdates";
 import { Packages } from "./views/Packages";
 import { Settings } from "./views/Settings";
 import { People } from "./views/People";
+import { Documentation, DocumentationPage } from "./views/Documentation";
 import { Notes, NoteVersion } from "./views/Notes";
 import { Places } from "./views/Places";
 import { Profile } from "./views/Profile";
@@ -184,6 +185,18 @@ const placesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/places",
   component: Places,
+});
+
+const documentationRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/documentation",
+  component: () => <Documentation page="overview" />,
+});
+
+export const documentationPageRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/documentation/$page",
+  component: DocumentationPage,
 });
 
 const notesRoute = createRoute({
@@ -411,6 +424,8 @@ export const routeTree = rootRoute.addChildren([
     placesRoute,
     notesRoute,
     noteVersionRoute,
+    documentationRoute,
+    documentationPageRoute,
     machineUpdatesRoute,
     packagesRoute,
     settingsRoute,

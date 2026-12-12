@@ -542,6 +542,11 @@ describe("a machine", () => {
         .getByRole("link", { name: /^The history of / })
         .getAttribute("href"),
     ).toBe("/history?thing=machine%3A5");
+    expect(
+      screen
+        .getByRole("link", { name: /^The documentation of / })
+        .getAttribute("href"),
+    ).toBe("/documentation/machine-5");
     expect(requests.find((r) => r.path === "/api/v1/history")?.query).toBe(
       "?thing=machine%3A5&limit=50",
     );

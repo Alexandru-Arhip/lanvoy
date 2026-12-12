@@ -80,6 +80,13 @@ export function ThingLinks({ thing, name }: { thing: string; name: string }) {
       >
         History
       </Link>
+      <Link
+        to="/documentation/$page"
+        params={{ page: thing.replace(":", "-") }}
+        aria-label={`The documentation of ${name}`}
+      >
+        Documentation
+      </Link>
     </p>
   );
 }

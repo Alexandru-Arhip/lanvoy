@@ -3087,6 +3087,62 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /documentation:
+    get:
+      operationId: getDocumentationIndex
+      summary: The documentation's pages, grouped
+      description: |
+        The company's pages, then the clusters, the machines by cluster, the
+        backup servers, the subnets and the assets, each group by name, as
+        design/features/documentation.md describes.
+      responses:
+        "200":
+          description: The index.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DocumentationGroup"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /documentation/{page}:
+    get:
+      operationId: getDocumentationPage
+      summary: One page of the documentation, generated now
+      description: |
+        The page as a document of its own: HTML with its stylesheet and its
+        diagrams in SVG, stamped with when it was generated, its links
+        leaving the frame Lanvoy shows it in. It runs no script, and only
+        Lanvoy's own pages may frame it.
+      parameters:
+        - name: page
+          in: path
+          required: true
+          description: The page's name, such as overview, plan or machine-3.
+          schema:
+            type: string
+        - name: theme
+          in: query
+          description: Lanvoy's theme; without it, the page follows the reader's system.
+          schema:
+            type: string
+            enum: [light, dark]
+      responses:
+        "200":
+          description: The page.
+          headers:
+            Content-Security-Policy:
+              schema:
+                type: string
+          content:
+            text/html:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /search:
     get:
       operationId: search
@@ -4569,6 +4625,26 @@ components:
         warned:
           description: Whether it was saved past a warning of a secret.
           type: boolean
+    DocumentationGroup:
+      type: object
+      required: [name, pages]
+      properties:
+        name:
+          type: string
+        pages:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentationPageRef"
+    DocumentationPageRef:
+      type: object
+      required: [page, title]
+      properties:
+        page:
+          type: string
+        title:
+          type: string
+        kind:
+          type: string
     SearchResult:
       type: object
       required: [thing, name, kind]
