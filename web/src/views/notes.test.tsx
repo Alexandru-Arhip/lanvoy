@@ -336,3 +336,55 @@ describe("the Notes page", () => {
     ).toBe("/machines/3");
   });
 });
+
+describe("the documentation", () => {
+  test("lists its pages beside the one read, framed without scripts, in Lanvoy's theme", async () => {
+    window.localStorage.setItem("lanvoy-theme", "dark");
+    renderApp("/documentation/machine-3", [
+      session,
+      {
+        method: "GET",
+        path: "/documentation",
+        status: 200,
+        body: [
+          {
+            name: "Company",
+            pages: [
+              { page: "overview", title: "Overview" },
+              { page: "plan", title: "Address plan" },
+            ],
+          },
+          {
+            name: "Machines in no cluster",
+            pages: [
+              { page: "machine-3", title: "lab-1", kind: "virtual machine" },
+            ],
+          },
+        ],
+      },
+    ]);
+    const index = await screen.findByRole("navigation", {
+      name: "The documentation's pages",
+    });
+    expect(
+      (await within(index).findAllByRole("region")).map((r) =>
+        r.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Company", "Machines in no cluster"]);
+    const current = within(index).getByRole("link", { name: "lab-1" });
+    expect(current.getAttribute("aria-current")).toBe("page");
+    expect(
+      within(index)
+        .getByRole("link", { name: "Address plan" })
+        .getAttribute("href"),
+    ).toBe("/documentation/plan");
+    const frame = await screen.findByTitle("The documentation's page: lab-1");
+    expect(frame.getAttribute("src")).toBe(
+      "/api/v1/documentation/machine-3?theme=dark",
+    );
+    expect(frame.getAttribute("sandbox")).toBe(
+      "allow-top-navigation-by-user-activation",
+    );
+    window.localStorage.removeItem("lanvoy-theme");
+  });
+});

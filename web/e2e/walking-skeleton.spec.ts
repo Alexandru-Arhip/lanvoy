@@ -1735,6 +1735,86 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(page.getByTestId("subnet-192.168.150.0/24")).toContainText(
     /\d+ of 254 used: \d+ assigned, 100 reserved, the gateway; \d+ left to hand out/,
   );
+
+  // The documentation: its index by group, and each page, generated as it
+  // opens and stamped so: lab-1's, with its addresses, what it runs on, its
+  // note and its history; lab-pve's cluster, drawing web-ct on its member;
+  // the address plan, drawing the lab's subnet with lab-1; the locations,
+  // drawing the rack with Core switch; lab-pve as a backup server, with its
+  // datastore; the subnet's; and Core switch's, at unit 40. A link in a page
+  // leaves the frame for Lanvoy's own address.
+  await goTo(page, "Records", "Documentation");
+  const docIndex = page.getByRole("navigation", {
+    name: "The documentation's pages",
+  });
+  await expect(docIndex.getByRole("region")).toHaveText([
+    /^Company/,
+    /^Clusters/,
+    /^Machines in the cluster lab-pve/,
+    /^Machines in no cluster/,
+    /^Backup servers/,
+    /^Subnets/,
+    /^Assets/,
+  ]);
+  const doc = page.frameLocator('iframe[title^="The documentation\'s page"]');
+  const openDoc = async (group: string, name: string) => {
+    await docIndex
+      .getByRole("region", { name: group, exact: true })
+      .getByRole("link", { name, exact: true })
+      .click();
+    await expect(doc.getByRole("heading", { level: 1 })).toHaveText(name);
+    await expect(doc.getByTestId("stamp")).toContainText(
+      /^Generated on \d+ \w+ 20\d\d at \d\d:\d\d .* from Lanvoy's live model; not live\.$/,
+    );
+  };
+  await expect(doc.getByRole("heading", { level: 1 })).toHaveText("Overview");
+  await openDoc("Machines in no cluster", "lab-1");
+  await expect(
+    doc.getByRole("region", { name: "What Lanvoy read" }),
+  ).toContainText(lab1);
+  await expect(
+    doc.getByRole("region", { name: "What it runs on" }),
+  ).toContainText("192.168.150.0/24");
+  await expect(doc.getByRole("region", { name: "Note" })).toContainText(
+    "in the vault",
+  );
+  await expect(
+    doc.getByRole("region", { name: "Recent history" }),
+  ).toContainText("note edit");
+  await openDoc("Clusters", "lab-pve");
+  await expect(
+    doc.locator("svg").filter({ hasText: "web-ct" }).first(),
+  ).toContainText("Generated on");
+  await openDoc("Company", "Address plan");
+  await expect(
+    doc.getByRole("region", { name: "The network diagram" }).locator("svg"),
+  ).toContainText(/192\.168\.150\.0\/24.*lab-1/);
+  await openDoc("Company", "Locations");
+  await expect(
+    doc.locator("svg").filter({ hasText: "Bucharest / Room 2 / Rack A3" }),
+  ).toContainText("Core switch");
+  await openDoc("Backup servers", "lab-pve");
+  await expect(
+    doc.getByRole("region", { name: "A backup server" }),
+  ).toContainText("lab-pve");
+  await openDoc("Subnets", "192.168.150.0/24");
+  await expect(doc.getByRole("region", { name: "The plan" })).toContainText(
+    "lab-1",
+  );
+  await openDoc("Assets", "Core switch");
+  await expect(
+    doc.getByRole("region", { name: "Entered facts" }),
+  ).toContainText("units 40 to 40");
+  await openDoc("Machines in no cluster", "lab-1");
+  await doc
+    .getByRole("region", { name: "What it runs on" })
+    .getByRole("link", { name: "192.168.150.0/24" })
+    .click();
+  await expect(page).toHaveURL(/\/documentation\/subnet-\d+$/);
+  await expect(doc.getByRole("heading", { level: 1 })).toHaveText(
+    "192.168.150.0/24",
+  );
+
   await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await expect(page.getByTestId("backup-attachment")).toContainText(
