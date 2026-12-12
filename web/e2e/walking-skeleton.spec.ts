@@ -1815,6 +1815,120 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     "192.168.150.0/24",
   );
 
+  // The export: both archives download. The HTML bundle, unzipped, opens in
+  // a browser cut off from the network, its links and diagrams working, and
+  // prints to a PDF; the Markdown holds README.md and the diagrams; neither
+  // holds the mail server's password Lanvoy keeps. Grace sets the daily
+  // export up to lab-1 over SFTP, as the user docs, with Lanvoy's key and
+  // lab-1's host key confirmed; Export now writes both archives there. The
+  // folder made read-only, the export fails and is flagged; restored, the
+  // flag clears.
+  const exports = mkdtempSync(join(tmpdir(), "lanvoy-export-"));
+  const saveDownload = async (button: string) => {
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: button, exact: true }).click(),
+    ]);
+    const path = join(exports, file.suggestedFilename());
+    await file.saveAs(path);
+    execFileSync("python3", ["-m", "zipfile", "-e", path, exports]);
+    return file.suggestedFilename().replace(/\.zip$/, "");
+  };
+  const bundleDir = join(exports, await saveDownload("Download as HTML"));
+  const markdownDir = join(exports, await saveDownload("Download as Markdown"));
+  expect(existsSync(join(markdownDir, "README.md"))).toBe(true);
+  expect(existsSync(join(markdownDir, "plan-network.svg"))).toBe(true);
+  for (const dir of [bundleDir, markdownDir]) {
+    expect(
+      execFileSync(
+        "sh",
+        ["-c", `grep -rl correct-horse-battery "${dir}" || true`],
+        {
+          encoding: "utf8",
+        },
+      ).trim(),
+    ).toBe("");
+  }
+  const offline = await browser.newContext({ offline: true });
+  const reader = await offline.newPage();
+  await reader.goto(`file://${join(bundleDir, "index.html")}`);
+  await expect(reader.getByRole("heading", { level: 1 })).toHaveText(
+    "Overview",
+  );
+  await reader.getByRole("link", { name: "Address plan" }).first().click();
+  await expect(reader.locator("svg").first()).toContainText("192.168.150.0/24");
+  await reader.goto(`file://${join(bundleDir, "print.html")}`);
+  const pdf = await reader.pdf();
+  expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
+  expect(pdf.length).toBeGreaterThan(20_000);
+  await offline.close();
+  rmSync(exports, { recursive: true });
+
+  await goTo(page, "Lanvoy", "Documentation export");
+  const exportKey = (await page.getByTestId("export-key").textContent()) ?? "";
+  onLab1With(
+    "sudo useradd -m docs && sudo install -d -m 700 -o docs -g docs /home/docs/.ssh /home/docs/lanvoy && " +
+      "sudo tee /home/docs/.ssh/authorized_keys >/dev/null && sudo chown docs:docs /home/docs/.ssh/authorized_keys",
+    exportKey + "\n",
+  );
+  await page.getByLabel("File server, such as files.example.com").fill(lab1);
+  await page.getByLabel("User", { exact: true }).fill("docs");
+  await page.getByLabel(/^Folder/).fill("lanvoy");
+  await page.getByRole("button", { name: "Read the host key" }).click();
+  const shownKey =
+    (await page.getByTestId("export-host-key").textContent()) ?? "";
+  expect(
+    onLab1With(
+      "for k in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $k; done",
+    ),
+  ).toContain(shownKey);
+  await page
+    .getByLabel(new RegExp(`^${lab1.replace(/\./g, "\\.")}'s host key is`))
+    .check();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(
+    page.getByText(
+      new RegExp(
+        `^Export the documentation every day at 02:30 to sftp://docs@${lab1.replace(/\./g, "\\.")}:22, in lanvoy`,
+      ),
+    ),
+  ).toBeVisible({ timeout: 30_000 });
+  await approveOwn(page);
+  await startAndSucceed(page);
+  await goTo(page, "Lanvoy", "Documentation export");
+  await page.getByRole("button", { name: "Export now" }).click();
+  await expect(page.getByText("Written.")).toBeVisible({ timeout: 120_000 });
+  expect(onLab1With("sudo ls /home/docs/lanvoy")).toMatch(
+    /lanvoy-documentation-\d{4}-\d\d-\d\d-markdown\.zip\s+lanvoy-documentation-\d{4}-\d\d-\d\d\.zip/,
+  );
+  onLab1With("sudo chmod 500 /home/docs/lanvoy");
+  await page.getByRole("button", { name: "Export now" }).click();
+  await expect(page.getByRole("alert")).toContainText(/permission denied/i, {
+    timeout: 120_000,
+  });
+  await goTo(page, "Flags");
+  const exportFlag = page
+    .getByRole("region", { name: "New" })
+    .getByRole("listitem")
+    .filter({ hasText: /^.*The documentation export to sftp:\/\/docs@/ });
+  await expect(exportFlag).toContainText("on Lanvoy's documentation export");
+  onLab1With("sudo chmod 700 /home/docs/lanvoy");
+  await goTo(page, "Lanvoy", "Documentation export");
+  await page.getByRole("button", { name: "Export now" }).click();
+  await expect(page.getByText("Written.")).toBeVisible({ timeout: 120_000 });
+  await goTo(page, "Flags");
+  await expect(exportFlag).toHaveCount(0);
+  // Lanvoy holds no session open on lab-1 once an export is written; then
+  // docs's login ends, and docs goes.
+  onLab1With(
+    "for _ in $(seq 20); do pgrep -u docs -f 'sshd|sftp-server' >/dev/null || exit 0; sleep 0.5; done; " +
+      "echo 'a session of docs stays open:'; ps -o pid,args -u docs; exit 1",
+  );
+  onLab1With(
+    "sudo loginctl terminate-user docs 2>/dev/null; " +
+      "for _ in $(seq 30); do sudo pkill -KILL -u docs; sudo userdel -r docs 2>/dev/null && exit 0; sleep 1; done; sudo userdel -r docs",
+  );
+
   await goTo(page, "Infrastructure", "Machines");
   await page.getByRole("link", { name: "lab-pve", exact: true }).click();
   await expect(page.getByTestId("backup-attachment")).toContainText(

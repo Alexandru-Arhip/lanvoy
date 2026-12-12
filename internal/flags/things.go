@@ -22,6 +22,7 @@ const (
 	BackupsThing    ThingKind = "backups"
 	UpdatesThing    ThingKind = "updates"
 	EmailThing      ThingKind = "email"
+	ExportThing     ThingKind = "documentation export"
 )
 
 // Thing is what a flag is on.
@@ -92,9 +93,10 @@ var on = map[string]string{
 
 // lanvoys names the flags on Lanvoy's own parts, by subject.
 var lanvoys = map[string]Thing{
-	"backups": {Kind: BackupsThing, Name: "Lanvoy's backups"},
-	"updates": {Kind: UpdatesThing, Name: "Lanvoy's updates"},
-	"mail":    {Kind: EmailThing, Name: "Lanvoy's email"},
+	"backups":              {Kind: BackupsThing, Name: "Lanvoy's backups"},
+	"updates":              {Kind: UpdatesThing, Name: "Lanvoy's updates"},
+	"mail":                 {Kind: EmailThing, Name: "Lanvoy's email"},
+	"documentation export": {Kind: ExportThing, Name: "Lanvoy's documentation export"},
 }
 
 // firstNumber returns the number after a subject's kind, or zero.

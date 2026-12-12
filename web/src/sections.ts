@@ -79,6 +79,7 @@ export const sections: Section[] = [
       { label: "Emergency keys", to: "/emergency-keys" },
       { label: "Time servers, console and DNS servers", to: "/settings" },
       { label: "Email", to: "/email" },
+      { label: "Documentation export", to: "/documentation-export" },
       { label: "Certificate", to: "/certificate" },
       { label: "Updates", to: "/updates" },
       { label: "Backups", to: "/backups" },

@@ -3143,6 +3143,151 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /documentation/archive/{format}:
+    get:
+      operationId: downloadDocumentation
+      summary: The whole documentation, as one archive
+      description: |
+        Every page, generated now: as HTML, a bundle that opens from a folder
+        in any browser, with index.html the overview and print.html every page
+        in one document; or as Markdown, every page with its diagrams beside
+        it and README.md the overview. An export holding a secret Lanvoy keeps
+        is refused.
+      parameters:
+        - name: format
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [html, markdown]
+      responses:
+        "200":
+          description: The archive.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /documentation/{page}/download/{format}:
+    get:
+      operationId: downloadDocumentationPage
+      summary: One page of the documentation, to keep
+      description: The page, generated now, as its HTML file, or as an archive of its Markdown with its diagrams.
+      parameters:
+        - name: page
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [html, markdown]
+      responses:
+        "200":
+          description: The page.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            text/html:
+              schema:
+                type: string
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /documentation-export:
+    get:
+      operationId: getDocumentationExport
+      summary: The daily export's settings and how it went
+      responses:
+        "200":
+          description: The export's setup.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportSetup"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: previewDocumentationExport
+      summary: Preview setting the daily export
+      description: |
+        Checks that Lanvoy can write to the place, then previews the access
+        change that sets the export there; admins only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewExportSettings"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /documentation-export/host-key:
+    post:
+      operationId: readExportHostKey
+      summary: Read a file server's host key, to confirm and pin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExportServer"
+      responses:
+        "200":
+          description: The host key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportHostKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+  /documentation-export/run:
+    post:
+      operationId: runDocumentationExport
+      summary: Export the documentation now, to the daily export's place
+      responses:
+        "204":
+          description: Written.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /search:
     get:
       operationId: search
@@ -4645,6 +4790,115 @@ components:
           type: string
         kind:
           type: string
+    ExportSettings:
+      type: object
+      required: [enabled, at, kind, place]
+      properties:
+        enabled:
+          type: boolean
+        at:
+          description: The time of day it goes, in the Lanvoy machine's time zone.
+          type: string
+        kind:
+          type: string
+          enum: [sftp, s3]
+        place:
+          description: Where it goes, in words.
+          type: string
+        host:
+          type: string
+        port:
+          type: integer
+        username:
+          type: string
+        folder:
+          type: string
+        hostKeyFingerprint:
+          type: string
+        endpoint:
+          type: string
+        bucket:
+          type: string
+        prefix:
+          type: string
+        accessKey:
+          type: string
+    NewExportSettings:
+      type: object
+      required: [enabled, at, kind]
+      properties:
+        enabled:
+          type: boolean
+        at:
+          type: string
+        kind:
+          type: string
+          enum: [sftp, s3]
+        host:
+          type: string
+        port:
+          type: integer
+        username:
+          type: string
+        folder:
+          type: string
+        hostKey:
+          description: The host key read from the file server, as confirmed.
+          type: string
+        endpoint:
+          type: string
+        bucket:
+          type: string
+        prefix:
+          type: string
+        accessKey:
+          type: string
+        secretKey:
+          type: string
+        authority:
+          type: string
+    ExportState:
+      type: object
+      properties:
+        attemptedAt:
+          type: string
+          format: date-time
+        error:
+          type: string
+        writtenAt:
+          type: string
+          format: date-time
+        written:
+          type: string
+    ExportSetup:
+      type: object
+      required: [state, publicKey, keepDays]
+      properties:
+        settings:
+          $ref: "#/components/schemas/ExportSettings"
+        state:
+          $ref: "#/components/schemas/ExportState"
+        publicKey:
+          description: The key Lanvoy signs in to a file server with, to install there.
+          type: string
+        keepDays:
+          type: integer
+    ExportServer:
+      type: object
+      required: [host, port]
+      properties:
+        host:
+          type: string
+        port:
+          type: integer
+    ExportHostKey:
+      type: object
+      required: [hostKey, fingerprint]
+      properties:
+        hostKey:
+          type: string
+        fingerprint:
+          type: string
     SearchResult:
       type: object
       required: [thing, name, kind]
@@ -4852,7 +5106,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [machine, cluster, kubernetes cluster, asset, subnet, backups, updates, email]
+          enum: [machine, cluster, kubernetes cluster, asset, subnet, backups, updates, email, documentation export]
         id:
           description: The thing's in the model; absent for Lanvoy's own parts.
           type: integer
@@ -8440,7 +8694,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [machine, cluster, kubernetes, change, backup, flag, update, plan, catalog, inventory, note]
+          enum: [machine, cluster, kubernetes, change, backup, flag, update, plan, catalog, inventory, note, export]
         id:
           type: integer
           format: int64

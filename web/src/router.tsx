@@ -36,6 +36,7 @@ import { Packages } from "./views/Packages";
 import { Settings } from "./views/Settings";
 import { People } from "./views/People";
 import { Documentation, DocumentationPage } from "./views/Documentation";
+import { DocumentationExport } from "./views/DocumentationExport";
 import { Notes, NoteVersion } from "./views/Notes";
 import { Places } from "./views/Places";
 import { Profile } from "./views/Profile";
@@ -395,6 +396,12 @@ const capacityRoute = createRoute({
   component: Capacity,
 });
 
+const documentationExportRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/documentation-export",
+  component: DocumentationExport,
+});
+
 const emailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/email",
@@ -438,6 +445,7 @@ export const routeTree = rootRoute.addChildren([
     historyRoute,
     flagsRoute,
     emailRoute,
+    documentationExportRoute,
     capacityRoute,
     servicesRoute,
     containersRoute,

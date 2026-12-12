@@ -27,6 +27,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
+	"github.com/Alexandru-Arhip/lanvoy/internal/export"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
@@ -138,6 +139,10 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	maps.Copy(kinds, term.Kinds())
 	maps.Copy(kinds, addresses.Kinds())
 	maps.Copy(kinds, images.Kinds())
+	world := model.New(pool, mach, addresses, assets, fl, nts)
+	exporter := export.New(pool, box, world, fl, mach, backup, mailer, term, acc, certs)
+	exporter.OnChange(func() { broker.Publish(events.Event{Kind: events.Export}) })
+	maps.Copy(kinds, exporter.Kinds())
 	engine := changes.New(pool, acc, kinds)
 	upd.UseEngine(engine)
 	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })
@@ -182,7 +187,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	})
 	apiServer := api.New(api.Options{
 		DB: pool, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Mail: mailer, Updates: upd, Terminal: term, Plan: addresses,
-		Catalog: images, Inventory: assets, Model: model.New(pool, mach, addresses, assets, fl, nts), Notes: nts, Engine: engine, Events: broker,
+		Catalog: images, Inventory: assets, Model: world, Notes: nts, Export: exporter, Engine: engine, Events: broker,
 		Background: background,
 	})
 	routes := http.NewServeMux()
@@ -201,6 +206,7 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	wg.Go(func() { mach.Observe(background) })
 	wg.Go(func() { sweep(background, mach, certs, mailer) })
 	wg.Go(func() { mailer.Run(background) })
+	wg.Go(func() { exporter.Run(background, time.Minute) })
 	wg.Go(func() { backup.Run(background) })
 	wg.Go(func() { upd.Run(background) })
 	wg.Go(func() { addresses.RunScans(background) })

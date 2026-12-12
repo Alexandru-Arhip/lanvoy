@@ -651,11 +651,22 @@ kbd {
 }
 
 /* The documentation: its index, then the page, a document of its own. */
+.downloads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.downloads p {
+  flex-basis: 100%;
+  margin: 0;
+}
 .documentation {
   display: grid;
   grid-template-columns: 220px 1fr;
   gap: 16px;
-  height: calc(100vh - 140px);
+  height: calc(100vh - 190px);
 }
 .documentation nav {
   overflow: auto;

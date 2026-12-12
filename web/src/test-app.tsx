@@ -15,6 +15,8 @@ export interface Answer {
   path: string;
   status: number;
   body?: unknown;
+  // Headers beside the JSON type, such as a download's name.
+  headers?: Record<string, string>;
 }
 
 /**
@@ -76,7 +78,7 @@ export function renderApp(path: string, answers: Answer[]) {
         answer.body === undefined ? null : JSON.stringify(answer.body),
         {
           status: answer.status,
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...answer.headers },
         },
       );
     }),

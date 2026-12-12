@@ -53,3 +53,10 @@ func (b *Box) Open(sealed []byte, place string) ([]byte, error) {
 	}
 	return secret, nil
 }
+
+// Kept is a secret Lanvoy keeps, opened, so an export can be checked
+// against it: Kind says what it is, never the secret itself.
+type Kept struct {
+	Kind  string
+	Value []byte
+}
