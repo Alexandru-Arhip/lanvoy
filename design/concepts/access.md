@@ -39,7 +39,7 @@ Admins manage accounts and scopes for the whole company: they create and disable
 - The first admin is created when the Lanvoy machine is set up.
 - A new person sets their own password and second factor from a setup code an admin gives them. The code works once, for 72 hours, and never enters the history; the account cannot sign in until it is set up.
 - Every access change enters the history.
-- Disabling a person locks their accounts on every machine Lanvoy manages, at once.
+- Disabling a person locks their accounts at once on every machine Lanvoy reaches, and on any other as soon as Lanvoy reaches it; until then, the lock shows as owed. The company revokes the person's network access, such as their VPN, along with their Lanvoy account, so a machine Lanvoy cannot reach is closed to them from outside.
 
 ## Sign-in
 
