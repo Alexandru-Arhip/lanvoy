@@ -6,7 +6,7 @@ Writes the infrastructure's documentation from the live model, so it can be read
 
 **First version:** pages generated from the live model, diagrams, engineers' notes, export.
 
-**Later:** free-form pages written from scratch.
+**Later:** free-form pages written from scratch; the daily export to Windows shares over SMB, whose Go clients are unmaintained, and which mounting would need privileges the Lanvoy machine does not hold.
 
 ## Purpose
 
@@ -43,9 +43,17 @@ A layout engine drawing nodes and arrows was rejected: it brings a dependency, a
 
 ## Export
 
-- **Formats:** a self-contained HTML bundle that opens in any browser with nothing installed, diagrams included, and prints to PDF; and Markdown, for a wiki or a repository.
-- **When:** on request, and optionally every day to a location the company chooses, such as a file share, so the documentation is there during an outage.
-- Exports never contain secrets. They do describe the network and the machines, so where they are kept is the company's choice, and the export settings say so.
+- **Formats:** an export is two ZIP archives, named with their day, such as `lanvoy-documentation-2026-12-13.zip`:
+  - **an HTML bundle** that opens in any browser with nothing installed, from the folder it unzips to: every page as Lanvoy shows it, with relative links, its stylesheet and its diagrams inline; `index.html` the overview; and `print.html` every page in one document, so the whole documentation prints as one PDF;
+  - **Markdown,** for a wiki or a repository: every page with GitHub-flavored tables and notes as written, its diagrams as SVG files beside it, linked as images, and `README.md` the overview.
+- **On request:** any engineer downloads both archives from the documentation, and each page alone, as its HTML file or as an archive of its Markdown with its diagrams.
+- **Every day,** optionally, at a time an admin sets, 02:30 by default, in the Lanvoy machine's time zone, so the documentation is there during an outage. It goes to one of two places:
+  - **a file server over SFTP,** such as a Linux server, a NAS or Windows Server with its OpenSSH, signed in to with a key Lanvoy makes, whose public half the admin installs there, its host key read, confirmed by the admin and pinned;
+  - **S3-compatible storage,** set as Lanvoy's own backups' destination is.
+- **Writing:** each archive is written under a temporary name, then renamed, so no reader finds half of one. Lanvoy keeps the last 14 days' exports there, and removes nothing else.
+- **Setting it up** is an access change, previewed and approved as access is, since it sends a description of the network out of Lanvoy; only admins make it, and "Export now" writes one at once. Turned off, the export keeps its place.
+- **Exports never contain a secret Lanvoy keeps.** Pages are built without them, and every export, on request or daily, is checked against each one, opened for the check alone: the keys Lanvoy signs in with, tokens, passwords, backup and encryption keys, its certificates' keys, and the export's own key. An export holding any value of 12 characters or more, as it is or as a page shows it, is refused, naming the page and the kind of secret, never the secret. A password typed into a note is not a secret Lanvoy keeps; the note warned about it when saved.
+- Exports do describe the network and the machines, so where they are kept is the company's choice, and the export settings say so.
 
 ## Actions
 
@@ -61,4 +69,4 @@ For the daily export, a location the Lanvoy machine can write to.
 
 ## Failures
 
-A daily export that cannot be written is flagged for attention, so documentation does not silently go stale.
+A daily export that cannot be written is flagged for attention, so documentation does not silently go stale: the flag names the place, the reason and the last export written. Lanvoy tries again every hour, and the flag clears once an export is written, or once the daily export is turned off. It stays at attention, since the documentation is only missing during an outage, not causing one.

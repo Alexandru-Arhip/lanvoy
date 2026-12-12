@@ -44,6 +44,7 @@ const stale: Record<Schemas["Event"]["kind"], string[]> = {
     "/history",
   ],
   note: ["/note", "/notes", "/layers/{layer}", "/trace", "/history"],
+  export: ["/documentation-export", "/flags"],
   change: [
     "/catalog",
     "/changes/{change}",

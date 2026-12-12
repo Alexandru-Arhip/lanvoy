@@ -23,6 +23,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
+	"github.com/Alexandru-Arhip/lanvoy/internal/export"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
@@ -139,6 +140,9 @@ func newFixture(t *testing.T) *fixture {
 	maps.Copy(kinds, term.Kinds())
 	maps.Copy(kinds, addresses.Kinds())
 	maps.Copy(kinds, images.Kinds())
+	world := model.New(db.Core, mach, addresses, assets, fl, nts)
+	exporter := export.New(db.Core, box, world, fl, mach, backup, mailer, term, acc, certs)
+	maps.Copy(kinds, exporter.Kinds())
 	kinds[slowKind] = slowAction(release)
 	engine := changes.New(db.Core, acc, kinds)
 	upd.UseEngine(engine)
@@ -148,7 +152,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{clock: c, release: release, stop: stop, db: db, secret: secret, box: box}
 	f.server = New(Options{
 		DB: db.Core, Access: acc, Machines: mach, Certificates: certs, Backups: backup, Flags: fl, Mail: mailer, Updates: upd, Terminal: term, Plan: addresses,
-		Catalog: images, Inventory: assets, Model: model.New(db.Core, mach, addresses, assets, fl, nts), Notes: nts, Engine: engine, Events: broker,
+		Catalog: images, Inventory: assets, Model: world, Notes: nts, Export: exporter, Engine: engine, Events: broker,
 		Background: background,
 	})
 	f.https = httptest.NewTLSServer(f.server.Handler())

@@ -528,6 +528,7 @@ const (
 	EventKindCatalog    EventKind = "catalog"
 	EventKindChange     EventKind = "change"
 	EventKindCluster    EventKind = "cluster"
+	EventKindExport     EventKind = "export"
 	EventKindFlag       EventKind = "flag"
 	EventKindInventory  EventKind = "inventory"
 	EventKindKubernetes EventKind = "kubernetes"
@@ -548,6 +549,8 @@ func (e EventKind) Valid() bool {
 		return true
 	case EventKindCluster:
 		return true
+	case EventKindExport:
+		return true
 	case EventKindFlag:
 		return true
 	case EventKindInventory:
@@ -561,6 +564,24 @@ func (e EventKind) Valid() bool {
 	case EventKindPlan:
 		return true
 	case EventKindUpdate:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExportSettingsKind.
+const (
+	ExportSettingsKindS3   ExportSettingsKind = "s3"
+	ExportSettingsKindSftp ExportSettingsKind = "sftp"
+)
+
+// Valid indicates whether the value is a known member of the ExportSettingsKind enum.
+func (e ExportSettingsKind) Valid() bool {
+	switch e {
+	case ExportSettingsKindS3:
+		return true
+	case ExportSettingsKindSftp:
 		return true
 	default:
 		return false
@@ -587,14 +608,15 @@ func (e FlagLevel) Valid() bool {
 
 // Defines values for FlagThingKind.
 const (
-	FlagThingKindAsset             FlagThingKind = "asset"
-	FlagThingKindBackups           FlagThingKind = "backups"
-	FlagThingKindCluster           FlagThingKind = "cluster"
-	FlagThingKindEmail             FlagThingKind = "email"
-	FlagThingKindKubernetesCluster FlagThingKind = "kubernetes cluster"
-	FlagThingKindMachine           FlagThingKind = "machine"
-	FlagThingKindSubnet            FlagThingKind = "subnet"
-	FlagThingKindUpdates           FlagThingKind = "updates"
+	FlagThingKindAsset               FlagThingKind = "asset"
+	FlagThingKindBackups             FlagThingKind = "backups"
+	FlagThingKindCluster             FlagThingKind = "cluster"
+	FlagThingKindDocumentationExport FlagThingKind = "documentation export"
+	FlagThingKindEmail               FlagThingKind = "email"
+	FlagThingKindKubernetesCluster   FlagThingKind = "kubernetes cluster"
+	FlagThingKindMachine             FlagThingKind = "machine"
+	FlagThingKindSubnet              FlagThingKind = "subnet"
+	FlagThingKindUpdates             FlagThingKind = "updates"
 )
 
 // Valid indicates whether the value is a known member of the FlagThingKind enum.
@@ -605,6 +627,8 @@ func (e FlagThingKind) Valid() bool {
 	case FlagThingKindBackups:
 		return true
 	case FlagThingKindCluster:
+		return true
+	case FlagThingKindDocumentationExport:
 		return true
 	case FlagThingKindEmail:
 		return true
@@ -870,6 +894,24 @@ func (e NewAccountRole) Valid() bool {
 	case NewAccountRoleAdmin:
 		return true
 	case NewAccountRoleEngineer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NewExportSettingsKind.
+const (
+	NewExportSettingsKindS3   NewExportSettingsKind = "s3"
+	NewExportSettingsKindSftp NewExportSettingsKind = "sftp"
+)
+
+// Valid indicates whether the value is a known member of the NewExportSettingsKind enum.
+func (e NewExportSettingsKind) Valid() bool {
+	switch e {
+	case NewExportSettingsKindS3:
+		return true
+	case NewExportSettingsKindSftp:
 		return true
 	default:
 		return false
@@ -1350,6 +1392,24 @@ func (e GetClusterRoomParamsKind) Valid() bool {
 	}
 }
 
+// Defines values for DownloadDocumentationParamsFormat.
+const (
+	DownloadDocumentationParamsFormatHtml     DownloadDocumentationParamsFormat = "html"
+	DownloadDocumentationParamsFormatMarkdown DownloadDocumentationParamsFormat = "markdown"
+)
+
+// Valid indicates whether the value is a known member of the DownloadDocumentationParamsFormat enum.
+func (e DownloadDocumentationParamsFormat) Valid() bool {
+	switch e {
+	case DownloadDocumentationParamsFormatHtml:
+		return true
+	case DownloadDocumentationParamsFormatMarkdown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetDocumentationPageParamsTheme.
 const (
 	Dark  GetDocumentationPageParamsTheme = "dark"
@@ -1362,6 +1422,24 @@ func (e GetDocumentationPageParamsTheme) Valid() bool {
 	case Dark:
 		return true
 	case Light:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DownloadDocumentationPageParamsFormat.
+const (
+	DownloadDocumentationPageParamsFormatHtml     DownloadDocumentationPageParamsFormat = "html"
+	DownloadDocumentationPageParamsFormatMarkdown DownloadDocumentationPageParamsFormat = "markdown"
+)
+
+// Valid indicates whether the value is a known member of the DownloadDocumentationPageParamsFormat enum.
+func (e DownloadDocumentationPageParamsFormat) Valid() bool {
+	switch e {
+	case DownloadDocumentationPageParamsFormatHtml:
+		return true
+	case DownloadDocumentationPageParamsFormatMarkdown:
 		return true
 	default:
 		return false
@@ -2462,6 +2540,60 @@ type Event struct {
 // EventKind defines model for Event.Kind.
 type EventKind string
 
+// ExportHostKey defines model for ExportHostKey.
+type ExportHostKey struct {
+	Fingerprint string `json:"fingerprint"`
+	HostKey     string `json:"hostKey"`
+}
+
+// ExportServer defines model for ExportServer.
+type ExportServer struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+}
+
+// ExportSettings defines model for ExportSettings.
+type ExportSettings struct {
+	AccessKey *string `json:"accessKey,omitempty"`
+
+	// At The time of day it goes, in the Lanvoy machine's time zone.
+	At                 string             `json:"at"`
+	Bucket             *string            `json:"bucket,omitempty"`
+	Enabled            bool               `json:"enabled"`
+	Endpoint           *string            `json:"endpoint,omitempty"`
+	Folder             *string            `json:"folder,omitempty"`
+	Host               *string            `json:"host,omitempty"`
+	HostKeyFingerprint *string            `json:"hostKeyFingerprint,omitempty"`
+	Kind               ExportSettingsKind `json:"kind"`
+
+	// Place Where it goes, in words.
+	Place    string  `json:"place"`
+	Port     *int    `json:"port,omitempty"`
+	Prefix   *string `json:"prefix,omitempty"`
+	Username *string `json:"username,omitempty"`
+}
+
+// ExportSettingsKind defines model for ExportSettings.Kind.
+type ExportSettingsKind string
+
+// ExportSetup defines model for ExportSetup.
+type ExportSetup struct {
+	KeepDays int `json:"keepDays"`
+
+	// PublicKey The key Lanvoy signs in to a file server with, to install there.
+	PublicKey string          `json:"publicKey"`
+	Settings  *ExportSettings `json:"settings,omitempty"`
+	State     ExportState     `json:"state"`
+}
+
+// ExportState defines model for ExportState.
+type ExportState struct {
+	AttemptedAt *time.Time `json:"attemptedAt,omitempty"`
+	Error       *string    `json:"error,omitempty"`
+	Written     *string    `json:"written,omitempty"`
+	WrittenAt   *time.Time `json:"writtenAt,omitempty"`
+}
+
 // Firmware defines model for Firmware.
 type Firmware struct {
 	Name    string `json:"name"`
@@ -3494,6 +3626,29 @@ type NewDestination struct {
 	// SecretKey The access key's secret; Lanvoy never sends it back.
 	SecretKey string `json:"secretKey"`
 }
+
+// NewExportSettings defines model for NewExportSettings.
+type NewExportSettings struct {
+	AccessKey *string `json:"accessKey,omitempty"`
+	At        string  `json:"at"`
+	Authority *string `json:"authority,omitempty"`
+	Bucket    *string `json:"bucket,omitempty"`
+	Enabled   bool    `json:"enabled"`
+	Endpoint  *string `json:"endpoint,omitempty"`
+	Folder    *string `json:"folder,omitempty"`
+	Host      *string `json:"host,omitempty"`
+
+	// HostKey The host key read from the file server, as confirmed.
+	HostKey   *string               `json:"hostKey,omitempty"`
+	Kind      NewExportSettingsKind `json:"kind"`
+	Port      *int                  `json:"port,omitempty"`
+	Prefix    *string               `json:"prefix,omitempty"`
+	SecretKey *string               `json:"secretKey,omitempty"`
+	Username  *string               `json:"username,omitempty"`
+}
+
+// NewExportSettingsKind defines model for NewExportSettings.Kind.
+type NewExportSettingsKind string
 
 // NewKey defines model for NewKey.
 type NewKey struct {
@@ -4553,6 +4708,9 @@ type GetClusterRoomParams struct {
 // GetClusterRoomParamsKind defines parameters for GetClusterRoom.
 type GetClusterRoomParamsKind string
 
+// DownloadDocumentationParamsFormat defines parameters for DownloadDocumentation.
+type DownloadDocumentationParamsFormat string
+
 // GetDocumentationPageParams defines parameters for GetDocumentationPage.
 type GetDocumentationPageParams struct {
 	// Theme Lanvoy's theme; without it, the page follows the reader's system.
@@ -4561,6 +4719,9 @@ type GetDocumentationPageParams struct {
 
 // GetDocumentationPageParamsTheme defines parameters for GetDocumentationPage.
 type GetDocumentationPageParamsTheme string
+
+// DownloadDocumentationPageParamsFormat defines parameters for DownloadDocumentationPage.
+type DownloadDocumentationPageParamsFormat string
 
 // WithdrawAcknowledgmentParams defines parameters for WithdrawAcknowledgment.
 type WithdrawAcknowledgmentParams struct {
@@ -4698,6 +4859,12 @@ type PreviewConsoleJSONRequestBody = ConsoleRequest
 
 // GiveCredentialsJSONRequestBody defines body for GiveCredentials for application/json ContentType.
 type GiveCredentialsJSONRequestBody = Credentials
+
+// PreviewDocumentationExportJSONRequestBody defines body for PreviewDocumentationExport for application/json ContentType.
+type PreviewDocumentationExportJSONRequestBody = NewExportSettings
+
+// ReadExportHostKeyJSONRequestBody defines body for ReadExportHostKey for application/json ContentType.
+type ReadExportHostKeyJSONRequestBody = ExportServer
 
 // PreviewEmergencyKeysJSONRequestBody defines body for PreviewEmergencyKeys for application/json ContentType.
 type PreviewEmergencyKeysJSONRequestBody = EmergencyKeys
@@ -5001,9 +5168,27 @@ type ServerInterface interface {
 	// GetDocumentationIndex The documentation's pages, grouped
 	// (GET /documentation)
 	GetDocumentationIndex(w http.ResponseWriter, r *http.Request)
+	// GetDocumentationExport The daily export's settings and how it went
+	// (GET /documentation-export)
+	GetDocumentationExport(w http.ResponseWriter, r *http.Request)
+	// PreviewDocumentationExport Preview setting the daily export
+	// (POST /documentation-export)
+	PreviewDocumentationExport(w http.ResponseWriter, r *http.Request)
+	// ReadExportHostKey Read a file server's host key, to confirm and pin
+	// (POST /documentation-export/host-key)
+	ReadExportHostKey(w http.ResponseWriter, r *http.Request)
+	// RunDocumentationExport Export the documentation now, to the daily export's place
+	// (POST /documentation-export/run)
+	RunDocumentationExport(w http.ResponseWriter, r *http.Request)
+	// DownloadDocumentation The whole documentation, as one archive
+	// (GET /documentation/archive/{format})
+	DownloadDocumentation(w http.ResponseWriter, r *http.Request, format DownloadDocumentationParamsFormat)
 	// GetDocumentationPage One page of the documentation, generated now
 	// (GET /documentation/{page})
 	GetDocumentationPage(w http.ResponseWriter, r *http.Request, page string, params GetDocumentationPageParams)
+	// DownloadDocumentationPage One page of the documentation, to keep
+	// (GET /documentation/{page}/download/{format})
+	DownloadDocumentationPage(w http.ResponseWriter, r *http.Request, page string, format DownloadDocumentationPageParamsFormat)
 	// ListEmergencyKeys The company's emergency keys
 	// (GET /emergency-keys)
 	ListEmergencyKeys(w http.ResponseWriter, r *http.Request)
@@ -6488,6 +6673,88 @@ func (siw *ServerInterfaceWrapper) GetDocumentationIndex(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// GetDocumentationExport operation middleware
+func (siw *ServerInterfaceWrapper) GetDocumentationExport(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDocumentationExport(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewDocumentationExport operation middleware
+func (siw *ServerInterfaceWrapper) PreviewDocumentationExport(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewDocumentationExport(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadExportHostKey operation middleware
+func (siw *ServerInterfaceWrapper) ReadExportHostKey(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadExportHostKey(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RunDocumentationExport operation middleware
+func (siw *ServerInterfaceWrapper) RunDocumentationExport(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RunDocumentationExport(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadDocumentation operation middleware
+func (siw *ServerInterfaceWrapper) DownloadDocumentation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "format" -------------
+	var format DownloadDocumentationParamsFormat
+
+	err = runtime.BindStyledParameterWithOptions("simple", "format", r.PathValue("format"), &format, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "format", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadDocumentation(w, r, format)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetDocumentationPage operation middleware
 func (siw *ServerInterfaceWrapper) GetDocumentationPage(w http.ResponseWriter, r *http.Request) {
 
@@ -6521,6 +6788,41 @@ func (siw *ServerInterfaceWrapper) GetDocumentationPage(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetDocumentationPage(w, r, page, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadDocumentationPage operation middleware
+func (siw *ServerInterfaceWrapper) DownloadDocumentationPage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "page" -------------
+	var page string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "page", r.PathValue("page"), &page, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "format" -------------
+	var format DownloadDocumentationPageParamsFormat
+
+	err = runtime.BindStyledParameterWithOptions("simple", "format", r.PathValue("format"), &format, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "format", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadDocumentationPage(w, r, page, format)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9750,6 +10052,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/note-versions/{version}", wrapper.GetNoteVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/documentation", wrapper.GetDocumentationIndex)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/documentation/{page}", wrapper.GetDocumentationPage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/documentation/archive/{format}", wrapper.DownloadDocumentation)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/documentation/{page}/download/{format}", wrapper.DownloadDocumentationPage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/documentation-export", wrapper.GetDocumentationExport)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/documentation-export", wrapper.PreviewDocumentationExport)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/documentation-export/host-key", wrapper.ReadExportHostKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/documentation-export/run", wrapper.RunDocumentationExport)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/search", wrapper.Search)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/capacity", wrapper.GetCapacity)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/flags/acknowledgments", wrapper.WithdrawAcknowledgment)
@@ -12452,6 +12760,324 @@ func (response GetDocumentationIndex401JSONResponse) VisitGetDocumentationIndexR
 	return err
 }
 
+type GetDocumentationExportRequestObject struct {
+}
+
+type GetDocumentationExportResponseObject interface {
+	VisitGetDocumentationExportResponse(w http.ResponseWriter) error
+}
+
+type GetDocumentationExport200JSONResponse ExportSetup
+
+func (response GetDocumentationExport200JSONResponse) VisitGetDocumentationExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDocumentationExport401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetDocumentationExport401JSONResponse) VisitGetDocumentationExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDocumentationExportRequestObject struct {
+	Body *PreviewDocumentationExportJSONRequestBody
+}
+
+type PreviewDocumentationExportResponseObject interface {
+	VisitPreviewDocumentationExportResponse(w http.ResponseWriter) error
+}
+
+type PreviewDocumentationExport201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewDocumentationExport201JSONResponse) VisitPreviewDocumentationExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDocumentationExport400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewDocumentationExport400JSONResponse) VisitPreviewDocumentationExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDocumentationExport401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewDocumentationExport401JSONResponse) VisitPreviewDocumentationExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDocumentationExport403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewDocumentationExport403JSONResponse) VisitPreviewDocumentationExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewDocumentationExport422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewDocumentationExport422JSONResponse) VisitPreviewDocumentationExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadExportHostKeyRequestObject struct {
+	Body *ReadExportHostKeyJSONRequestBody
+}
+
+type ReadExportHostKeyResponseObject interface {
+	VisitReadExportHostKeyResponse(w http.ResponseWriter) error
+}
+
+type ReadExportHostKey200JSONResponse ExportHostKey
+
+func (response ReadExportHostKey200JSONResponse) VisitReadExportHostKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadExportHostKey401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ReadExportHostKey401JSONResponse) VisitReadExportHostKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadExportHostKey403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ReadExportHostKey403JSONResponse) VisitReadExportHostKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadExportHostKey422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response ReadExportHostKey422JSONResponse) VisitReadExportHostKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunDocumentationExportRequestObject struct {
+}
+
+type RunDocumentationExportResponseObject interface {
+	VisitRunDocumentationExportResponse(w http.ResponseWriter) error
+}
+
+type RunDocumentationExport204Response struct {
+}
+
+func (response RunDocumentationExport204Response) VisitRunDocumentationExportResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RunDocumentationExport401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RunDocumentationExport401JSONResponse) VisitRunDocumentationExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunDocumentationExport403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RunDocumentationExport403JSONResponse) VisitRunDocumentationExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunDocumentationExport409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RunDocumentationExport409JSONResponse) VisitRunDocumentationExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunDocumentationExport422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response RunDocumentationExport422JSONResponse) VisitRunDocumentationExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadDocumentationRequestObject struct {
+	Format DownloadDocumentationParamsFormat `json:"format"`
+}
+
+type DownloadDocumentationResponseObject interface {
+	VisitDownloadDocumentationResponse(w http.ResponseWriter) error
+}
+
+type DownloadDocumentation200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type DownloadDocumentation200ApplicationzipResponse struct {
+	Body          io.Reader
+	Headers       DownloadDocumentation200ResponseHeaders
+	ContentLength int64
+}
+
+func (response DownloadDocumentation200ApplicationzipResponse) VisitDownloadDocumentationResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/zip")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type DownloadDocumentation401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DownloadDocumentation401JSONResponse) VisitDownloadDocumentationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadDocumentation422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response DownloadDocumentation422JSONResponse) VisitDownloadDocumentationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetDocumentationPageRequestObject struct {
 	Page   string `json:"page"`
 	Params GetDocumentationPageParams
@@ -12519,6 +13145,121 @@ func (response GetDocumentationPage404JSONResponse) VisitGetDocumentationPageRes
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadDocumentationPageRequestObject struct {
+	Page   string                                `json:"page"`
+	Format DownloadDocumentationPageParamsFormat `json:"format"`
+}
+
+type DownloadDocumentationPageResponseObject interface {
+	VisitDownloadDocumentationPageResponse(w http.ResponseWriter) error
+}
+
+type DownloadDocumentationPage200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type DownloadDocumentationPage200ApplicationzipResponse struct {
+	Body          io.Reader
+	Headers       DownloadDocumentationPage200ResponseHeaders
+	ContentLength int64
+}
+
+func (response DownloadDocumentationPage200ApplicationzipResponse) VisitDownloadDocumentationPageResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/zip")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type DownloadDocumentationPage200TexthtmlResponse struct {
+	Body          io.Reader
+	Headers       DownloadDocumentationPage200ResponseHeaders
+	ContentLength int64
+}
+
+func (response DownloadDocumentationPage200TexthtmlResponse) VisitDownloadDocumentationPageResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/html")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type DownloadDocumentationPage401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DownloadDocumentationPage401JSONResponse) VisitDownloadDocumentationPageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadDocumentationPage404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DownloadDocumentationPage404JSONResponse) VisitDownloadDocumentationPageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadDocumentationPage422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response DownloadDocumentationPage422JSONResponse) VisitDownloadDocumentationPageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -20626,9 +21367,27 @@ type StrictServerInterface interface {
 	// GetDocumentationIndex The documentation's pages, grouped
 	// (GET /documentation)
 	GetDocumentationIndex(ctx context.Context, request GetDocumentationIndexRequestObject) (GetDocumentationIndexResponseObject, error)
+	// GetDocumentationExport The daily export's settings and how it went
+	// (GET /documentation-export)
+	GetDocumentationExport(ctx context.Context, request GetDocumentationExportRequestObject) (GetDocumentationExportResponseObject, error)
+	// PreviewDocumentationExport Preview setting the daily export
+	// (POST /documentation-export)
+	PreviewDocumentationExport(ctx context.Context, request PreviewDocumentationExportRequestObject) (PreviewDocumentationExportResponseObject, error)
+	// ReadExportHostKey Read a file server's host key, to confirm and pin
+	// (POST /documentation-export/host-key)
+	ReadExportHostKey(ctx context.Context, request ReadExportHostKeyRequestObject) (ReadExportHostKeyResponseObject, error)
+	// RunDocumentationExport Export the documentation now, to the daily export's place
+	// (POST /documentation-export/run)
+	RunDocumentationExport(ctx context.Context, request RunDocumentationExportRequestObject) (RunDocumentationExportResponseObject, error)
+	// DownloadDocumentation The whole documentation, as one archive
+	// (GET /documentation/archive/{format})
+	DownloadDocumentation(ctx context.Context, request DownloadDocumentationRequestObject) (DownloadDocumentationResponseObject, error)
 	// GetDocumentationPage One page of the documentation, generated now
 	// (GET /documentation/{page})
 	GetDocumentationPage(ctx context.Context, request GetDocumentationPageRequestObject) (GetDocumentationPageResponseObject, error)
+	// DownloadDocumentationPage One page of the documentation, to keep
+	// (GET /documentation/{page}/download/{format})
+	DownloadDocumentationPage(ctx context.Context, request DownloadDocumentationPageRequestObject) (DownloadDocumentationPageResponseObject, error)
 	// ListEmergencyKeys The company's emergency keys
 	// (GET /emergency-keys)
 	ListEmergencyKeys(ctx context.Context, request ListEmergencyKeysRequestObject) (ListEmergencyKeysResponseObject, error)
@@ -22232,6 +22991,142 @@ func (sh *strictHandler) GetDocumentationIndex(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// GetDocumentationExport operation middleware
+func (sh *strictHandler) GetDocumentationExport(w http.ResponseWriter, r *http.Request) {
+	var request GetDocumentationExportRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetDocumentationExport(ctx, request.(GetDocumentationExportRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetDocumentationExport")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetDocumentationExportResponseObject); ok {
+		if err := validResponse.VisitGetDocumentationExportResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewDocumentationExport operation middleware
+func (sh *strictHandler) PreviewDocumentationExport(w http.ResponseWriter, r *http.Request) {
+	var request PreviewDocumentationExportRequestObject
+
+	var body PreviewDocumentationExportJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewDocumentationExport(ctx, request.(PreviewDocumentationExportRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewDocumentationExport")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewDocumentationExportResponseObject); ok {
+		if err := validResponse.VisitPreviewDocumentationExportResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReadExportHostKey operation middleware
+func (sh *strictHandler) ReadExportHostKey(w http.ResponseWriter, r *http.Request) {
+	var request ReadExportHostKeyRequestObject
+
+	var body ReadExportHostKeyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ReadExportHostKey(ctx, request.(ReadExportHostKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReadExportHostKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReadExportHostKeyResponseObject); ok {
+		if err := validResponse.VisitReadExportHostKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RunDocumentationExport operation middleware
+func (sh *strictHandler) RunDocumentationExport(w http.ResponseWriter, r *http.Request) {
+	var request RunDocumentationExportRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RunDocumentationExport(ctx, request.(RunDocumentationExportRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RunDocumentationExport")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RunDocumentationExportResponseObject); ok {
+		if err := validResponse.VisitRunDocumentationExportResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadDocumentation operation middleware
+func (sh *strictHandler) DownloadDocumentation(w http.ResponseWriter, r *http.Request, format DownloadDocumentationParamsFormat) {
+	var request DownloadDocumentationRequestObject
+
+	request.Format = format
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DownloadDocumentation(ctx, request.(DownloadDocumentationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadDocumentation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadDocumentationResponseObject); ok {
+		if err := validResponse.VisitDownloadDocumentationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetDocumentationPage operation middleware
 func (sh *strictHandler) GetDocumentationPage(w http.ResponseWriter, r *http.Request, page string, params GetDocumentationPageParams) {
 	var request GetDocumentationPageRequestObject
@@ -22252,6 +23147,33 @@ func (sh *strictHandler) GetDocumentationPage(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetDocumentationPageResponseObject); ok {
 		if err := validResponse.VisitGetDocumentationPageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadDocumentationPage operation middleware
+func (sh *strictHandler) DownloadDocumentationPage(w http.ResponseWriter, r *http.Request, page string, format DownloadDocumentationPageParamsFormat) {
+	var request DownloadDocumentationPageRequestObject
+
+	request.Page = page
+	request.Format = format
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DownloadDocumentationPage(ctx, request.(DownloadDocumentationPageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadDocumentationPage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadDocumentationPageResponseObject); ok {
+		if err := validResponse.VisitDownloadDocumentationPageResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

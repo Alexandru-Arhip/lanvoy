@@ -2798,6 +2798,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documentation/archive/{format}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The whole documentation, as one archive
+         * @description Every page, generated now: as HTML, a bundle that opens from a folder
+         *     in any browser, with index.html the overview and print.html every page
+         *     in one document; or as Markdown, every page with its diagrams beside
+         *     it and README.md the overview. An export holding a secret Lanvoy keeps
+         *     is refused.
+         */
+        get: operations["downloadDocumentation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documentation/{page}/download/{format}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One page of the documentation, to keep
+         * @description The page, generated now, as its HTML file, or as an archive of its Markdown with its diagrams.
+         */
+        get: operations["downloadDocumentationPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documentation-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The daily export's settings and how it went */
+        get: operations["getDocumentationExport"];
+        put?: never;
+        /**
+         * Preview setting the daily export
+         * @description Checks that Lanvoy can write to the place, then previews the access
+         *     change that sets the export there; admins only.
+         */
+        post: operations["previewDocumentationExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documentation-export/host-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read a file server's host key, to confirm and pin */
+        post: operations["readExportHostKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documentation-export/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Export the documentation now, to the daily export's place */
+        post: operations["runDocumentationExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;
@@ -3786,6 +3886,65 @@ export interface components {
             title: string;
             kind?: string;
         };
+        ExportSettings: {
+            enabled: boolean;
+            /** @description The time of day it goes, in the Lanvoy machine's time zone. */
+            at: string;
+            /** @enum {string} */
+            kind: "sftp" | "s3";
+            /** @description Where it goes, in words. */
+            place: string;
+            host?: string;
+            port?: number;
+            username?: string;
+            folder?: string;
+            hostKeyFingerprint?: string;
+            endpoint?: string;
+            bucket?: string;
+            prefix?: string;
+            accessKey?: string;
+        };
+        NewExportSettings: {
+            enabled: boolean;
+            at: string;
+            /** @enum {string} */
+            kind: "sftp" | "s3";
+            host?: string;
+            port?: number;
+            username?: string;
+            folder?: string;
+            /** @description The host key read from the file server, as confirmed. */
+            hostKey?: string;
+            endpoint?: string;
+            bucket?: string;
+            prefix?: string;
+            accessKey?: string;
+            secretKey?: string;
+            authority?: string;
+        };
+        ExportState: {
+            /** Format: date-time */
+            attemptedAt?: string;
+            error?: string;
+            /** Format: date-time */
+            writtenAt?: string;
+            written?: string;
+        };
+        ExportSetup: {
+            settings?: components["schemas"]["ExportSettings"];
+            state: components["schemas"]["ExportState"];
+            /** @description The key Lanvoy signs in to a file server with, to install there. */
+            publicKey: string;
+            keepDays: number;
+        };
+        ExportServer: {
+            host: string;
+            port: number;
+        };
+        ExportHostKey: {
+            hostKey: string;
+            fingerprint: string;
+        };
         SearchResult: {
             thing: string;
             name: string;
@@ -3905,7 +4064,7 @@ export interface components {
         /** @description What a flag is on. */
         FlagThing: {
             /** @enum {string} */
-            kind: "machine" | "cluster" | "kubernetes cluster" | "asset" | "subnet" | "backups" | "updates" | "email";
+            kind: "machine" | "cluster" | "kubernetes cluster" | "asset" | "subnet" | "backups" | "updates" | "email" | "documentation export";
             /**
              * Format: int64
              * @description The thing's in the model; absent for Lanvoy's own parts.
@@ -6036,7 +6195,7 @@ export interface components {
         /** @description Something changed; fetch it again. */
         Event: {
             /** @enum {string} */
-            kind: "machine" | "cluster" | "kubernetes" | "change" | "backup" | "flag" | "update" | "plan" | "catalog" | "inventory" | "note";
+            kind: "machine" | "cluster" | "kubernetes" | "change" | "backup" | "flag" | "update" | "plan" | "catalog" | "inventory" | "note" | "export";
             /** Format: int64 */
             id: number;
         };
@@ -9255,6 +9414,149 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    downloadDocumentation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                format: "html" | "markdown";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The archive. */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    downloadDocumentationPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                page: string;
+                format: "html" | "markdown";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page. */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                    "application/zip": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getDocumentationExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export's setup. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportSetup"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    previewDocumentationExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewExportSettings"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    readExportHostKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportServer"];
+            };
+        };
+        responses: {
+            /** @description The host key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportHostKey"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    runDocumentationExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Written. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     search: {

@@ -5,7 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 
 import type { Schemas } from "../api/client";
 import { renderApp, session } from "../test-app";
@@ -386,5 +386,164 @@ describe("the documentation", () => {
       "allow-top-navigation-by-user-activation",
     );
     window.localStorage.removeItem("lanvoy-theme");
+  });
+});
+
+describe("the documentation's export", () => {
+  const index = {
+    method: "GET",
+    path: "/documentation",
+    status: 200,
+    body: [
+      { name: "Company", pages: [{ page: "overview", title: "Overview" }] },
+    ],
+  };
+
+  test("downloads the whole documentation, or says why an export is refused", async () => {
+    const saved: string[] = [];
+    const real = {
+      create: Object.getOwnPropertyDescriptor(URL, "createObjectURL"),
+      revoke: Object.getOwnPropertyDescriptor(URL, "revokeObjectURL"),
+    };
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        saved.push(this.download);
+      });
+    onTestFinished(() => {
+      click.mockRestore();
+      for (const [name, descriptor] of Object.entries({
+        createObjectURL: real.create,
+        revokeObjectURL: real.revoke,
+      })) {
+        if (descriptor) {
+          Object.defineProperty(URL, name, descriptor);
+        } else {
+          Reflect.deleteProperty(URL, name);
+        }
+      }
+    });
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: () => "blob:lanvoy",
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: () => undefined,
+    });
+    const requests = renderApp("/documentation/overview", [
+      session,
+      index,
+      {
+        method: "GET",
+        path: "/documentation/archive/html",
+        status: 200,
+        body: "zip",
+        headers: {
+          "Content-Disposition":
+            'attachment; filename="lanvoy-documentation-2026-12-13.zip"',
+        },
+      },
+      {
+        method: "GET",
+        path: "/documentation/overview/download/markdown",
+        status: 422,
+        body: {
+          message:
+            "the export is refused: overview.md holds a mail server's password Lanvoy keeps",
+        },
+      },
+    ]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Download as HTML" }),
+    );
+    await waitFor(() => {
+      expect(saved).toEqual(["lanvoy-documentation-2026-12-13.zip"]);
+    });
+    expect(
+      requests.some((r) => r.path === "/api/v1/documentation/archive/html"),
+    ).toBe(true);
+    fireEvent.click(
+      screen.getByRole("button", { name: "This page as Markdown" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "the export is refused: overview.md holds a mail server's password Lanvoy keeps",
+    );
+  });
+
+  test("is set up by an admin, the file server's host key confirmed before the preview", async () => {
+    const requests = renderApp("/documentation-export", [
+      session,
+      {
+        method: "GET",
+        path: "/documentation-export",
+        status: 200,
+        body: {
+          publicKey: "ssh-ed25519 AAAAexport lanvoy-documentation-export",
+          keepDays: 14,
+          state: {},
+        },
+      },
+      {
+        method: "POST",
+        path: "/documentation-export/host-key",
+        status: 200,
+        body: { hostKey: "ssh-ed25519 AAAAhost", fingerprint: "SHA256:host" },
+      },
+      {
+        method: "POST",
+        path: "/documentation-export",
+        status: 201,
+        body: { change: 9 },
+      },
+    ]);
+    expect(
+      await screen.findByText("The daily export is not set up."),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("navigation", { name: "Lanvoy" })
+        .querySelector('a[href="/documentation-export"]')?.textContent,
+    ).toBe("Documentation export");
+    expect(screen.getByTestId("export-key").textContent).toBe(
+      "ssh-ed25519 AAAAexport lanvoy-documentation-export",
+    );
+    fireEvent.change(
+      screen.getByLabelText("File server, such as files.example.com"),
+      {
+        target: { value: "lab-1" },
+      },
+    );
+    fireEvent.change(screen.getByLabelText("User"), {
+      target: { value: "docs" },
+    });
+    const previewButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Preview",
+    });
+    expect(previewButton.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Read the host key" }));
+    expect((await screen.findByTestId("export-host-key")).textContent).toBe(
+      "SHA256:host",
+    );
+    fireEvent.click(screen.getByLabelText(/lab-1's host key is/));
+    expect(previewButton.disabled).toBe(false);
+    fireEvent.click(previewButton);
+    await waitFor(() => {
+      expect(
+        requests.find(
+          (r) =>
+            r.method === "POST" && r.path === "/api/v1/documentation-export",
+        )?.body,
+      ).toEqual({
+        enabled: true,
+        at: "02:30",
+        kind: "sftp",
+        host: "lab-1",
+        port: 22,
+        username: "docs",
+        folder: "",
+        hostKey: "ssh-ed25519 AAAAhost",
+      });
+    });
   });
 });

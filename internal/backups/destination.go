@@ -129,3 +129,9 @@ func Check(ctx context.Context, d Destination, now time.Time) error {
 	}
 	return nil
 }
+
+// Client returns an S3 client for the destination, for others that write
+// to storage of this kind, such as the documentation's export.
+func (d Destination) Client() (*minio.Client, error) {
+	return d.client()
+}

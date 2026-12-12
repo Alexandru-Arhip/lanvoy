@@ -22,6 +22,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
+	"github.com/Alexandru-Arhip/lanvoy/internal/export"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/inventory"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
@@ -78,7 +79,9 @@ type Options struct {
 	// Model shows the layers, traces things and searches the model.
 	Model *model.Service
 	// Notes keeps engineers' notes on things.
-	Notes  *notes.Service
+	Notes *notes.Service
+	// Export writes the documentation out of Lanvoy.
+	Export *export.Service
 	Events *events.Broker
 
 	// Background bounds the changes the API starts: they run past the

@@ -26,20 +26,30 @@ const (
 	// InBundle links to the pages' files beside it, as an export holds
 	// them.
 	InBundle
+	// InMarkdown links to the pages' Markdown files beside it.
+	InMarkdown
+	// InPrint links to the pages within one document, for printing.
+	InPrint
 )
 
 func (l Links) href(page string) string {
-	if l == InBundle {
+	switch l {
+	case InBundle:
 		return page + ".html"
+	case InMarkdown:
+		return page + ".md"
+	case InPrint:
+		return "#" + page
+	case InLanvoy:
 	}
 	return "/documentation/" + page
 }
 
 func (l Links) target() string {
-	if l == InBundle {
-		return ""
+	if l == InLanvoy {
+		return ` target="_top"`
 	}
-	return ` target="_top"`
+	return ""
 }
 
 // Options are how a page is written.

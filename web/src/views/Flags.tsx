@@ -47,6 +47,8 @@ function ThingLink({ thing }: { thing: Schemas["FlagThing"] }) {
       return <Link to="/updates">{thing.name}</Link>;
     case "email":
       return <Link to="/email">{thing.name}</Link>;
+    case "documentation export":
+      return <Link to="/documentation-export">{thing.name}</Link>;
   }
 }
 
