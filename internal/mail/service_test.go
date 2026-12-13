@@ -204,13 +204,13 @@ func TestATestEmailUsesTheCurrentSettingsAndClearsTheFlag(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	ctx := t.Context()
-	if err := f.mail.Test(ctx, "Grace Example"); !errors.Is(err, ErrNoSettings) {
+	if err := f.mail.Test(ctx); !errors.Is(err, ErrNoSettings) {
 		t.Errorf("a test without settings: %v, want ErrNoSettings", err)
 	}
 	m := mailtest.New(t, mailtest.Options{Username: "lanvoy", Password: "correct horse"})
 	f.set(t, settingsFor(m))
 	_ = f.flags.Raise(ctx, FlagSubject, flags.Attention, "Lanvoy could not email act-now flags.")
-	if err := f.mail.Test(ctx, "Grace Example"); err != nil {
+	if err := f.mail.Test(ctx); err != nil {
 		t.Fatalf("test: %v", err)
 	}
 	sent := m.Messages()
@@ -218,7 +218,7 @@ func TestATestEmailUsesTheCurrentSettingsAndClearsTheFlag(t *testing.T) {
 		t.Fatalf("%d emails, want 1", len(sent))
 	}
 	parsed, body := read(t, sent[0])
-	if parsed.Header.Get("Subject") != "Lanvoy: a test email" || !strings.Contains(body, "Grace Example sent this test from Lanvoy at https://192.168.150.1:8443/.") ||
+	if parsed.Header.Get("Subject") != "Lanvoy: a test email" || !strings.Contains(body, "An admin sent this test from Lanvoy at https://192.168.150.1:8443/.") ||
 		!strings.Contains(body, "reach ops@example.com.") {
 		t.Errorf("the test email reads %v\n%s", parsed.Header, body)
 	}
@@ -226,7 +226,7 @@ func TestATestEmailUsesTheCurrentSettingsAndClearsTheFlag(t *testing.T) {
 		t.Error("the flag stays after a test email went through")
 	}
 	m.Refuse("554 5.7.1 Rejected")
-	if err := f.mail.Test(ctx, "Grace Example"); err == nil || !strings.Contains(err.Error(), "554 5.7.1 Rejected") {
+	if err := f.mail.Test(ctx); err == nil || !strings.Contains(err.Error(), "554 5.7.1 Rejected") {
 		t.Errorf("a refused test: %v, want the server's answer", err)
 	}
 }

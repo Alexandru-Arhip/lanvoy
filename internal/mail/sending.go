@@ -105,15 +105,16 @@ func flagsEmail(set Settings, list []flags.Flag, every string) Message {
 	return Message{From: set.Sender, To: set.Recipients, Subject: subject, Body: b.String()}
 }
 
-// Test sends a test email with the current settings, on behalf of the person
-// named; one that goes through clears the flag.
-func (s *Service) Test(ctx context.Context, by string) error {
+// Test sends a test email with the current settings; one that goes through
+// clears the flag.
+func (s *Service) Test(ctx context.Context) error {
 	set, err := s.currentSettings(ctx)
 	if err != nil {
 		return err
 	}
-	body := fmt.Sprintf("%s sent this test from Lanvoy at %s.\n\nLanvoy's act-now flags reach %s.\n",
-		by, set.Link, strings.Join(set.Recipients, ", "))
+	// It names no one, so no person's name reaches the mail server.
+	body := fmt.Sprintf("An admin sent this test from Lanvoy at %s.\n\nLanvoy's act-now flags reach %s.\n",
+		set.Link, strings.Join(set.Recipients, ", "))
 	if err := Send(ctx, set.Server, Message{From: set.Sender, To: set.Recipients, Subject: "Lanvoy: a test email", Body: body}, s.now()); err != nil {
 		return err
 	}

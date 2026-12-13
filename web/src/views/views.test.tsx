@@ -1170,6 +1170,7 @@ const peopleList = [
     username: "grace",
     role: "admin",
     state: "active",
+    replaced: false,
     createdAt: "2026-11-20T10:00:00Z",
     scopes: [{ machine: 3, hostName: "lab-1", level: "whole" }],
     keys: [
@@ -1186,6 +1187,7 @@ const peopleList = [
     username: "ada",
     role: "engineer",
     state: "pending",
+    replaced: false,
     createdAt: "2026-11-26T10:00:00Z",
     scopes: [],
     keys: [],
@@ -1220,6 +1222,68 @@ describe("people", () => {
     expect((await screen.findByTestId("setup-code")).textContent).toContain(
       `${window.location.origin}/setup#abcdefgh`,
     );
+  });
+
+  test("a disabled person's name gives way to the label offered, or another", async () => {
+    const list = [
+      peopleList[0],
+      {
+        ...peopleList[1],
+        state: "disabled",
+        suggestedLabel: "former engineer 2",
+      },
+      {
+        person: 3,
+        name: "former engineer 3",
+        username: "former3",
+        role: "engineer",
+        state: "disabled",
+        replaced: true,
+        createdAt: "2026-11-21T10:00:00Z",
+        scopes: [],
+        keys: [],
+      },
+    ];
+    const requests = renderApp("/people", [
+      session,
+      { method: "GET", path: "/people", status: 200, body: list },
+      {
+        method: "POST",
+        path: "/people/2/replace-name",
+        status: 201,
+        body: { ...report, change: 12 },
+      },
+      { method: "GET", path: "/changes/12", status: 200, body: report },
+    ]);
+    const replaced = await screen.findByTestId("person-former3");
+    expect(replaced.textContent).toContain(
+      "disabled for good, its name replaced",
+    );
+    expect(within(replaced).queryAllByRole("button")).toHaveLength(0);
+    expect(screen.getByTestId("person-grace").textContent).not.toContain(
+      "Replace the name",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Replace the name" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByTestId("replace-name")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Replace the name" }));
+    expect(screen.getByTestId("replace-name").textContent).toContain(
+      "It cannot be undone",
+    );
+    const label = screen.getByRole("textbox", { name: "Label" });
+    expect((label as HTMLInputElement).value).toBe("former engineer 2");
+    fireEvent.change(label, { target: { value: "former engineer A" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview the replacement" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.find((r) => r.path === "/api/v1/people/2/replace-name")?.body,
+      ).toEqual({ label: "former engineer A" });
+    });
+    expect(
+      await screen.findByText("Register the company's emergency keys"),
+    ).toBeDefined();
   });
 
   test("a new account is previewed as a change", async () => {

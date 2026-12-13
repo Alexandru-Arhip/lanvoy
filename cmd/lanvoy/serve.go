@@ -26,6 +26,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/catalog"
 	"github.com/Alexandru-Arhip/lanvoy/internal/certificate"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/copies"
 	"github.com/Alexandru-Arhip/lanvoy/internal/events"
 	"github.com/Alexandru-Arhip/lanvoy/internal/export"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
@@ -143,6 +144,9 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	exporter := export.New(pool, box, world, fl, mach, backup, mailer, term, acc, certs)
 	exporter.OnChange(func() { broker.Publish(events.Event{Kind: events.Export}) })
 	maps.Copy(kinds, exporter.Kinds())
+	// Replacing a name reaches the copies Lanvoy wrote beyond the record's
+	// rows.
+	acc.UseCopies(copies.New(pool, upd, backup, exporter))
 	engine := changes.New(pool, acc, kinds)
 	upd.UseEngine(engine)
 	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })

@@ -79,6 +79,13 @@ func updateHelperCommand(ctx context.Context, getenv func(string) string, t *ter
 		}
 		reply(updates.Reply{Done: true})
 		return nil
+	case "delete-snapshots":
+		if err := deleteSnapshots(ctx, req.Before); err != nil {
+			reply(updates.Reply{Error: err.Error()})
+			return err
+		}
+		reply(updates.Reply{Done: true})
+		return nil
 	}
 	return fmt.Errorf("no such action: %q", req.Action)
 }
@@ -381,6 +388,57 @@ func pruneSnapshots(ctx context.Context, top string) {
 			_ = os.RemoveAll(filepath.Join(top, ".lanvoy-boot", name))
 		}
 	}
+}
+
+// deleteSnapshots deletes the snapshots taken before a time, except the one
+// the machine runs from, each with its copy of the EFI system partition. A
+// machine without Btrfs has none.
+func deleteSnapshots(ctx context.Context, before time.Time) error {
+	if before.IsZero() {
+		return errors.New("no time to delete the snapshots before")
+	}
+	if fsType(ctx) != "btrfs" {
+		return nil
+	}
+	top, err := mountTopLevel(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = runQuiet(ctx, "umount", top) }()
+	entries, err := os.ReadDir(filepath.Join(top, ".lanvoy-snapshots"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	out, _ := exec.CommandContext(ctx, "btrfs", "subvolume", "get-default", top).Output() //nolint:gosec // The helper's own mount.
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	for _, name := range takenBefore(names, before, strings.TrimSpace(string(out))) {
+		if err := runQuiet(ctx, "btrfs", "subvolume", "delete", filepath.Join(top, ".lanvoy-snapshots", name)); err != nil {
+			return fmt.Errorf("delete the snapshot %s: %w", name, err)
+		}
+		_ = os.RemoveAll(filepath.Join(top, ".lanvoy-boot", name))
+	}
+	return nil
+}
+
+// takenBefore picks the snapshots taken before a time, by their names, but
+// never current, the subvolume the machine runs from.
+func takenBefore(names []string, before time.Time, current string) []string {
+	var picked []string
+	for _, name := range names {
+		stamp, _, _ := strings.Cut(name, "-before-")
+		taken, err := time.Parse("20060102T150405Z", stamp)
+		if err != nil || !taken.Before(before) || strings.HasSuffix(current, "/"+name) {
+			continue
+		}
+		picked = append(picked, name)
+	}
+	return picked
 }
 
 // espPath returns where the EFI system partition is mounted, or nothing on

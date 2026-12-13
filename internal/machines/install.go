@@ -27,6 +27,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/install"
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 )
 
@@ -195,10 +196,7 @@ func (a *installation) Steps(ctx context.Context) ([]changes.Step, error) {
 		return nil, err
 	}
 	if unclaimed && a.p.RequestedBy != 0 {
-		var person string
-		if err := a.s.db.QueryRow(ctx, "SELECT name FROM accounts.people WHERE id = $1", a.p.RequestedBy).Scan(&person); err != nil {
-			return nil, fmt.Errorf("find who asks: %w", err)
-		}
+		person := names.Person(a.p.RequestedBy)
 		steps = append(steps, &scopeStep{s: a.s, person: a.p.RequestedBy, name: person, machine: a.p.Name,
 			find: func(context.Context) (int64, error) { return p.m.ID, nil }})
 	}
@@ -223,7 +221,7 @@ func (a *installation) Steps(ctx context.Context) ([]changes.Step, error) {
 			continue
 		}
 		steps = append(steps, &builtStep{s: a.s, id: p.m.ID,
-			name: fmt.Sprintf("Create %s's account, %s, with their keys, on %s", account.Name, account.Username, a.p.Name),
+			name: fmt.Sprintf("Create %s's account, %s, with their keys, on %s", names.Person(account.Person), names.User(account.Person), a.p.Name),
 			build: func(ctx context.Context, m Machine) (changes.Step, error) {
 				return a.s.accountStep(ctx, account, m)
 			}})

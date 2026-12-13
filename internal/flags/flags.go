@@ -156,7 +156,7 @@ func (s *Service) Clear(ctx context.Context, subject string) error {
 	return err
 }
 
-const flagColumns = `f.subject, f.level, f.message, f.raised_at, f.act_now_since,
+const flagColumns = `f.subject, f.level, history.named(f.message), f.raised_at, f.act_now_since,
 	a.id IS NOT NULL, coalesce(a.person_id, 0), coalesce(p.name, ''), a.recorded_at,
 	coalesce(a.note, ''), coalesce(a.level, '')`
 

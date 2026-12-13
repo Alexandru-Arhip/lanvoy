@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 )
 
 // State is where a change stands.
@@ -80,7 +82,16 @@ func (e *Engine) Report(ctx context.Context, changeID int64) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	return stored.report, nil
+	r := stored.report
+	var texts []*string
+	for i := range r.Steps {
+		texts = append(texts, stepTexts(&r.Steps[i].PlannedStep)...)
+		texts = append(texts, &r.Steps[i].Reason, &r.Steps[i].Progress)
+	}
+	for i := range r.ApprovalReasons {
+		texts = append(texts, &r.ApprovalReasons[i])
+	}
+	return r, names.Fill(ctx, e.db, texts...)
 }
 
 // storedChange is a change as the record holds it.

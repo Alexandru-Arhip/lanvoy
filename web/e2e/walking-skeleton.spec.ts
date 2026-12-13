@@ -1214,7 +1214,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
       ",,Spare disk,disk,,,WD-E2E-1,spare,,,,,,,,,,,,",
       ",,Desk switch,switch,,,,,Bucharest/Room 2,,,,,,,,,,,",
       ",,Printer,other,,,,retired,,,,,,,,,,,,",
-      `${laptopID},,Old laptop,laptop,,,,retired,,,,Ada Example,,,,,,,,`,
+      `${laptopID},,Old laptop,laptop,,,,retired,,,,Lin Example,,,,,,,,`,
       `,,Copy,server,,,${metalSerial.toLowerCase()},,,,,,,,,,,,,`,
     ].join("\r\n");
   await importSheet(filled, "3 new, 1 updated, 0 unchanged, 1 in conflict.");
@@ -1222,7 +1222,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     "place: Bucharest / Room 2",
   );
   await expect(ada.getByTestId("import-line-5")).toContainText(
-    "owner: none → Ada Example",
+    "owner: none → Lin Example",
   );
   await expect(ada.getByTestId("import-line-6")).toContainText(
     `the serial number ${metalSerial.toLowerCase()} is ${metalSerial}'s already`,
@@ -1245,7 +1245,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(ada.getByRole("link", { name: "Desk switch" })).toHaveCount(0);
   const retired = await downloaded("Export these");
   expect(retired).toContain(
-    `${laptopID},,Old laptop,laptop,,,,retired,,,,Ada Example,`,
+    `${laptopID},,Old laptop,laptop,,,,retired,,,,Lin Example,`,
   );
   expect(retired).toContain(",Printer,other,");
   expect(retired.trimEnd().split("\r\n")).toHaveLength(3);
@@ -1264,7 +1264,7 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
     "asset Typo: other, in use → none",
     `asset ${metalSerial}: machine: none → ${metalSerial}`,
     "asset Printer: none → other, retired",
-    "asset Old laptop: owner: none → Ada Example",
+    "asset Old laptop: owner: none → Lin Example",
   ]) {
     await expect(
       page
@@ -1327,9 +1327,9 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await companyNote.getByRole("button", { name: "Write a note" }).click();
   await companyNote
     .getByLabel("Note on the company")
-    .fill("Escalate to Grace, then Ada.");
+    .fill("Escalate to Grace, then Lin.");
   await companyNote.getByRole("button", { name: "Save the note" }).click();
-  await expect(companyNote).toContainText("Escalate to Grace, then Ada.");
+  await expect(companyNote).toContainText("Escalate to Grace, then Lin.");
   await expect(
     page.getByRole("article", { name: "The note on lab-1" }),
   ).toContainText("in the vault");
@@ -1918,6 +1918,111 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await expect(page.getByText("Written.")).toBeVisible({ timeout: 120_000 });
   await goTo(page, "Flags");
   await expect(exportFlag).toHaveCount(0);
+
+  // Replacing a name: Ada, disabled, gives way to the label offered. The
+  // preview names her as she was; once it ran, every page names the label,
+  // lab-1's account has the user name of her number, the fresh export
+  // replaced the earlier ones, the documentation holds the label, and no file
+  // of the walk's database holds her name. What people typed stays theirs,
+  // so the walk types no one's name where Lanvoy does not name people.
+  onLab1With(
+    "sudo -u docs touch /home/docs/lanvoy/lanvoy-documentation-2026-01-01.zip /home/docs/lanvoy/lanvoy-documentation-2026-01-01-markdown.zip",
+  );
+  await goTo(page, "Lanvoy", "People");
+  await page
+    .getByTestId("person-ada")
+    .getByRole("button", { name: "Replace the name" })
+    .click();
+  const labelBox = page.getByRole("textbox", { name: "Label" });
+  await expect(labelBox).toHaveValue(/^former engineer \d+$/);
+  const label = await labelBox.inputValue();
+  const former = `former${label.split(" ").pop() ?? ""}`;
+  await page.getByRole("button", { name: "Preview the replacement" }).click();
+  await expect(
+    page.getByText(
+      `Replace the name of Ada Example with the label "${label}", and the user name ada with ${former}, removing their SSH keys`,
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      new RegExp(`^Rename the account of Ada Example on lab-1 to ${former},`),
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/^Rewrite the tables that held the name/),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      /^Write a fresh export of the documentation to sftp:\/\/docs@/,
+    ),
+  ).toBeVisible();
+  await approveOwn(page);
+  await startAndSucceed(page, 120_000);
+  await expect(
+    page.getByText(
+      `Replace the name of ${label} with the label "${label}", and the user name ${former} with ${former}, removing their SSH keys`,
+    ),
+  ).toBeVisible();
+  await goTo(page, "Lanvoy", "People");
+  await expect(page.getByTestId(`person-${former}`)).toContainText(
+    "disabled for good, its name replaced",
+  );
+  await expect(page.getByTestId("person-ada")).toHaveCount(0);
+  await goTo(page, "History");
+  await expect(
+    page
+      .getByRole("row")
+      .filter({ hasText: `Replace the name of ${label} with the label` }),
+  ).toHaveCount(1);
+  await expect(page.getByRole("main")).not.toContainText(/Ada Example|\bada\b/);
+  expect(
+    onLab1With(
+      `getent passwd ${former} | cut -d: -f5,6; getent passwd ada || echo no ada; test -e /home/ada || echo no home of ada`,
+    ),
+  ).toBe(`${former} (Lanvoy):/home/${former}\nno ada\nno home of ada\n`);
+  expect(onLab1With("sudo ls /home/docs/lanvoy")).not.toContain("2026-01-01");
+  await goTo(page, "Records", "Documentation");
+  const afterDir = mkdtempSync(join(tmpdir(), "lanvoy-replaced-"));
+  const [afterFile] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download as HTML", exact: true }).click(),
+  ]);
+  const afterZip = join(afterDir, afterFile.suggestedFilename());
+  await afterFile.saveAs(afterZip);
+  execFileSync("python3", ["-m", "zipfile", "-e", afterZip, afterDir]);
+  expect(
+    execFileSync(
+      "sh",
+      ["-c", `grep -rlE "Ada Example|\\bada\\b" "${afterDir}" || true`],
+      {
+        encoding: "utf8",
+      },
+    ).trim(),
+  ).toBe("");
+  expect(
+    execFileSync("sh", ["-c", `grep -rlF "${label}" "${afterDir}" || true`], {
+      encoding: "utf8",
+    }).trim(),
+  ).not.toBe("");
+  rmSync(afterDir, { recursive: true });
+  expect(
+    execFileSync(
+      "docker",
+      [
+        "compose",
+        "-f",
+        "../compose.yaml",
+        "exec",
+        "-T",
+        "postgres",
+        "sh",
+        "-c",
+        "base=$PGDATA/base/$(psql -U postgres -tAc \"SELECT oid FROM pg_database WHERE datname = 'lanvoy_e2e'\"); " +
+          "grep -rlaF 'Ada Example' \"$base\" || true",
+      ],
+      { encoding: "utf8" },
+    ).trim(),
+  ).toBe("");
   // Lanvoy holds no session open on lab-1 once an export is written; then
   // docs's login ends, and docs goes.
   onLab1With(
@@ -2069,5 +2174,10 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   ).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "change" })).toHaveCount(
     0,
+  );
+  // The renamed account goes, so a walk on the same lab finds no user of
+  // that name.
+  onLab1With(
+    `sudo userdel --remove ${former}; sudo rm -f /etc/sudoers.d/lanvoy-user-${former} /etc/ssh/lanvoy-principals/${former}`,
   );
 });

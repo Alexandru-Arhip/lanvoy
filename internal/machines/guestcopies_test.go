@@ -284,9 +284,6 @@ func TestASnapshotIsTakenRolledBackWithItsAccountsInLineAndDeleted(t *testing.T)
 	g.keepSnapshots()
 	app := g.createGuest(t, proxmox.VirtualMachine, "app", "lab-2")
 	ada, _ := g.adaAccount(t, true)
-	if _, err := g.db.Superuser.Exec(t.Context(), "INSERT INTO accounts.accounts (person_id, username, role, created_at) VALUES ($1, 'ada', 'engineer', now())", ada.Person); err != nil {
-		t.Fatal(err)
-	}
 	steps, err := g.machines.AccountSteps(t.Context(), ada, []int64{app.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -373,7 +370,7 @@ func TestASnapshotIsTakenRolledBackWithItsAccountsInLineAndDeleted(t *testing.T)
 	if err != nil || after.BootID == before.BootID {
 		t.Errorf("app did not start again: %v", err)
 	}
-	if n := g.count(t, "SELECT count(*) FROM history.account_catch_ups WHERE machine_id = $1 AND username = 'ada' AND NOT active", app.ID); n != 1 {
+	if n := g.count(t, "SELECT count(*) FROM history.account_catch_ups WHERE machine_id = $1 AND person_id = $2 AND NOT active", app.ID, ada.Person); n != 1 {
 		t.Errorf("Ada's lock was put back %d times", n)
 	}
 	g.observeOnce(t)
@@ -643,7 +640,6 @@ func TestAGuestsAccountsArePutInPlaceAfterTheRequestThatStartedItEnds(t *testing
 	g := newGuestFixture(t)
 	ada, _ := g.adaAccount(t, true)
 	for _, statement := range []string{
-		"INSERT INTO accounts.accounts (person_id, username, role, created_at) VALUES ($1, 'ada', 'engineer', now())",
 		"INSERT INTO accounts.scopes (person_id, cluster_id, level, given_at) VALUES ($1, $2, 'whole', now())",
 	} {
 		args := []any{ada.Person}

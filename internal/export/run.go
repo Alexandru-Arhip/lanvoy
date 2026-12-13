@@ -131,6 +131,26 @@ func (s *Service) Tick(ctx context.Context) error {
 // KeepDays days of exports there, and records how it went: a failure raises
 // the flag, a success clears it.
 func (s *Service) ExportNow(ctx context.Context) error {
+	return s.export(ctx, KeepDays)
+}
+
+// ExportFresh is ExportNow that removes every earlier export Lanvoy wrote
+// at the place, as replacing a name does: they hold the name.
+func (s *Service) ExportFresh(ctx context.Context) error {
+	return s.export(ctx, 1)
+}
+
+// Enabled reports whether the daily export is set, and to where.
+func (s *Service) Enabled(ctx context.Context) (string, bool, error) {
+	info, err := s.Current(ctx)
+	if errors.Is(err, ErrNoSettings) || err == nil && !info.Enabled {
+		return "", false, nil
+	}
+	return info.Place(), err == nil, err
+}
+
+// export writes today's export, keeping days days of exports at the place.
+func (s *Service) export(ctx context.Context, days int) error {
 	set, info, err := s.current(ctx)
 	if err != nil {
 		return err
@@ -141,7 +161,7 @@ func (s *Service) ExportNow(ctx context.Context) error {
 		ON CONFLICT (only_one) DO UPDATE SET attempted_at = EXCLUDED.attempted_at`, now); err != nil {
 		return err
 	}
-	written, err := s.write(ctx, set, now)
+	written, err := s.write(ctx, set, now, days)
 	if err != nil {
 		return s.failed(ctx, info, now, err)
 	}
@@ -162,8 +182,8 @@ func (s *Service) current(ctx context.Context) (Settings, Info, error) {
 }
 
 // write writes both archives, then removes Lanvoy's archives older than
-// KeepDays days, and nothing else.
-func (s *Service) write(ctx context.Context, set Settings, now time.Time) (string, error) {
+// days days, and nothing else.
+func (s *Service) write(ctx context.Context, set Settings, now time.Time, days int) (string, error) {
 	bundle, markdown, err := s.Archives(ctx, now)
 	if err != nil {
 		return "", err
@@ -182,7 +202,7 @@ func (s *Service) write(ctx context.Context, set Settings, now time.Time) (strin
 	if err != nil {
 		return "", fmt.Errorf("listing the old exports failed: %w", err)
 	}
-	oldest := now.AddDate(0, 0, -KeepDays+1).Format(time.DateOnly)
+	oldest := now.AddDate(0, 0, -days+1).Format(time.DateOnly)
 	for _, name := range names {
 		m := ours.FindStringSubmatch(name)
 		if m == nil || m[1] >= oldest && m[3] == "" {

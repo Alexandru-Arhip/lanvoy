@@ -38,6 +38,11 @@ export function People() {
   const enable = $api.useMutation("post", "/people/{person}/enable", {
     onSuccess: toChange,
   });
+  const replaceName = $api.useMutation(
+    "post",
+    "/people/{person}/replace-name",
+    { onSuccess: toChange },
+  );
   const setupCode = $api.useMutation("post", "/people/{person}/setup-code");
   const giveScope = $api.useMutation("post", "/people/{person}/scopes", {
     onSuccess: toChange,
@@ -69,6 +74,9 @@ export function People() {
     level: Level;
   }>({ person: 0, target: "", level: "whole" });
   const [codeFor, setCodeFor] = useState<Schemas["Account"] | undefined>();
+  const [replaceFor, setReplaceFor] = useState<
+    { person: number; name: string; label: string } | undefined
+  >();
   const [form, setForm] = useState<{
     name: string;
     username: string;
@@ -84,6 +92,7 @@ export function People() {
     setRole,
     disable,
     enable,
+    replaceName,
     setupCode,
     giveScope,
     removeScope,
@@ -131,6 +140,54 @@ export function People() {
           </p>
         </section>
       )}
+      {replaceFor && (
+        <section data-testid="replace-name">
+          <h2>Replace the name of {replaceFor.name}</h2>
+          <p>
+            The label takes the place of the name wherever Lanvoy shows it, the
+            history included, and the user name gives way to one made of the
+            person&apos;s number, on the machines too. Lanvoy rewrites what it
+            stored, deletes its update snapshots taken before, and writes a
+            fresh backup and export. It cannot be undone, and the account stays
+            disabled for good. Backups taken before keep the name until the
+            company&apos;s retention removes them; the preview names the oldest.
+          </p>
+          <form
+            onSubmit={(event: SubmitEvent) => {
+              event.preventDefault();
+              replaceName.mutate({
+                params: { path: { person: replaceFor.person } },
+                body: { label: replaceFor.label },
+              });
+            }}
+          >
+            <label>
+              Label
+              <input
+                name="label"
+                value={replaceFor.label}
+                onChange={(e) => {
+                  setReplaceFor({ ...replaceFor, label: e.target.value });
+                }}
+                required
+              />
+            </label>
+            <div>
+              <button type="submit" disabled={replaceName.isPending}>
+                Preview the replacement
+              </button>{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setReplaceFor(undefined);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
       {people.data && (
         <table>
           <thead>
@@ -152,7 +209,11 @@ export function People() {
                   <td>{p.name}</td>
                   <td>{p.username}</td>
                   <td>{p.role}</td>
-                  <td>{states[p.state]}</td>
+                  <td>
+                    {p.replaced
+                      ? "disabled for good, its name replaced"
+                      : states[p.state]}
+                  </td>
                   <td data-testid={`scopes-${p.username}`}>
                     {p.scopes.length === 0
                       ? "none"
@@ -222,48 +283,68 @@ export function People() {
                         ))}
                   </td>
                   <td>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRole.mutate({
-                          ...path,
-                          body: {
-                            role: p.role === "admin" ? "engineer" : "admin",
-                          },
-                        });
-                      }}
-                    >
-                      {p.role === "admin" ? "Make engineer" : "Make admin"}
-                    </button>{" "}
-                    {p.state === "disabled" ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          enable.mutate(path);
-                        }}
-                      >
-                        Enable again
-                      </button>
+                    {p.replaced ? (
+                      "none: the account stays disabled"
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          disable.mutate(path);
-                        }}
-                      >
-                        Disable
-                      </button>
-                    )}{" "}
-                    {p.state === "pending" && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCodeFor(p);
-                          setupCode.mutate(path);
-                        }}
-                      >
-                        Make a setup code
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRole.mutate({
+                              ...path,
+                              body: {
+                                role: p.role === "admin" ? "engineer" : "admin",
+                              },
+                            });
+                          }}
+                        >
+                          {p.role === "admin" ? "Make engineer" : "Make admin"}
+                        </button>{" "}
+                        {p.state === "disabled" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              enable.mutate(path);
+                            }}
+                          >
+                            Enable again
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              disable.mutate(path);
+                            }}
+                          >
+                            Disable
+                          </button>
+                        )}{" "}
+                        {p.suggestedLabel !== undefined && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReplaceFor({
+                                person: p.person,
+                                name: p.name,
+                                label: p.suggestedLabel ?? "",
+                              });
+                            }}
+                          >
+                            Replace the name
+                          </button>
+                        )}{" "}
+                        {p.state === "pending" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCodeFor(p);
+                              setupCode.mutate(path);
+                            }}
+                          >
+                            Make a setup code
+                          </button>
+                        )}
+                      </>
                     )}
                   </td>
                 </tr>

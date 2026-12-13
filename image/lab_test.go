@@ -135,12 +135,14 @@ func TestLabImage(t *testing.T) {
 	if status, body := grace.Do(t, http.MethodPost, "/backups", nil); status != http.StatusAccepted {
 		t.Fatalf("back up: %d %s", status, body)
 	}
-	checkBackup(t, storage, waitForBackup(t, grace), recoveryKey)
+	first := waitForBackup(t, grace)
+	checkBackup(t, storage, first, recoveryKey)
 	if list := grace.Flags(t); len(list) != 0 {
 		t.Errorf("the flags after a backup are %+v, want none", list)
 	}
 
 	testUpdates(t, repo, grace, console, staticAddress)
+	testReplacement(t, grace, first)
 
 	// Only HTTPS listens.
 	if open := openPorts(t, staticAddress); !slices.Equal(open, []int{443}) {
@@ -164,6 +166,11 @@ func TestLabImage(t *testing.T) {
 	found := readDisk(t, d)
 	if found.partition < 7<<30 || found.fileSystem < 7<<30 {
 		t.Errorf("the root partition holds %d bytes and its file system %d, want both nearly all of the 8 GB disk", found.partition, found.fileSystem)
+	}
+	// Replacing Ada's name deleted the update snapshots taken before it, but
+	// the one the machine runs from, after the update undone.
+	if len(found.snapshots) > 1 {
+		t.Errorf("the root file system keeps the snapshots %v, want the one in use at most", found.snapshots)
 	}
 	// The updates that succeeded kept what they wrote to the EFI system
 	// partition, as a kernel would; undoing the broken one removed it.
@@ -462,6 +469,8 @@ type disk struct {
 	partition, fileSystem int64
 	// bootFiles names what the top of the EFI system partition holds.
 	bootFiles []string
+	// snapshots names the update snapshots the root file system holds.
+	snapshots []string
 }
 
 // readDisk reads the root partition and the EFI system partition from a copy
@@ -513,6 +522,24 @@ func readDisk(t *testing.T, d *labtest.Domain) disk {
 			}
 			found.partition = p.Size * sector
 			found.fileSystem = int64(binary.LittleEndian.Uint64(super[0x70:0x78])) //nolint:gosec // A file system's size fits.
+			// The root tree names each subvolume, the snapshots among them;
+			// btrfs reads it from a copy of the partition, unmounted.
+			out, err := exec.CommandContext(t.Context(), "docker", "run", "--rm", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+				"--volume", dir+":/work", "lanvoy-image-tools", "sh", "-c", fmt.Sprintf(
+					"dd if=/work/disk.raw of=/work/root.img bs=4M iflag=skip_bytes,count_bytes skip=%d count=%d conv=sparse status=none && "+
+						"btrfs inspect-internal dump-tree -t root /work/root.img; status=$?; rm -f /work/root.img; exit $status",
+					p.Start*sector, p.Size*sector)).CombinedOutput()
+			if err != nil {
+				t.Fatalf("read the root file system's subvolumes: %v %s", err, out)
+			}
+			for line := range strings.Lines(string(out)) {
+				if _, name, ok := strings.Cut(line, "root ref key "); ok && strings.Contains(name, "-before-") {
+					_, name, _ = strings.Cut(name, " name ")
+					if name = strings.TrimSpace(name); !slices.Contains(found.snapshots, name) {
+						found.snapshots = append(found.snapshots, name)
+					}
+				}
+			}
 		case strings.EqualFold(p.Type, espPartition):
 			out, err := exec.CommandContext(t.Context(), "docker", "run", "--rm", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 				"--volume", dir+":/work:ro", "lanvoy-image-tools", "mdir", "-b", "-i", fmt.Sprintf("/work/disk.raw@@%d", p.Start*sector), "::/").CombinedOutput()

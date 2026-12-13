@@ -1478,16 +1478,24 @@ func (e GetLayerParamsLayer) Valid() bool {
 
 // Account A person with an account.
 type Account struct {
-	CreatedAt time.Time   `json:"createdAt"`
-	Keys      []SSHKey    `json:"keys"`
-	Name      string      `json:"name"`
-	Person    int64       `json:"person"`
-	Role      AccountRole `json:"role"`
-	Scopes    []Scope     `json:"scopes"`
+	CreatedAt time.Time `json:"createdAt"`
+	Keys      []SSHKey  `json:"keys"`
+
+	// Name The person's name, or the label that replaced it.
+	Name   string `json:"name"`
+	Person int64  `json:"person"`
+
+	// Replaced The name was replaced with a label; the account stays disabled for good.
+	Replaced bool        `json:"replaced"`
+	Role     AccountRole `json:"role"`
+	Scopes   []Scope     `json:"scopes"`
 
 	// State Pending until its person sets it up from a setup code.
-	State    AccountState `json:"state"`
-	Username string       `json:"username"`
+	State AccountState `json:"state"`
+
+	// SuggestedLabel The label offered in place of the name, while it can be replaced.
+	SuggestedLabel *string `json:"suggestedLabel,omitempty"`
+	Username       string  `json:"username"`
 }
 
 // AccountRole defines model for Account.Role.
@@ -3507,6 +3515,12 @@ type MigrateGuestRequest struct {
 	Member *string `json:"member,omitempty"`
 }
 
+// NameLabel defines model for NameLabel.
+type NameLabel struct {
+	// Label What the person is called from now on, such as "former engineer 7".
+	Label string `json:"label"`
+}
+
 // NetworkCard defines model for NetworkCard.
 type NetworkCard struct {
 	Health    string `json:"health"`
@@ -4974,6 +4988,9 @@ type PreviewCreateAccountJSONRequestBody = NewAccount
 // PreviewRemovePersonKeyJSONRequestBody defines body for PreviewRemovePersonKey for application/json ContentType.
 type PreviewRemovePersonKeyJSONRequestBody = KeyChoice
 
+// PreviewReplaceNameJSONRequestBody defines body for PreviewReplaceName for application/json ContentType.
+type PreviewReplaceNameJSONRequestBody = NameLabel
+
 // PreviewSetRoleJSONRequestBody defines body for PreviewSetRole for application/json ContentType.
 type PreviewSetRoleJSONRequestBody = RoleChoice
 
@@ -5438,6 +5455,9 @@ type ServerInterface interface {
 	// PreviewRemoveKubernetesScope Preview removing a person's scope on a Kubernetes cluster
 	// (POST /people/{person}/kubernetes-scopes/{kubernetesCluster}/remove)
 	PreviewRemoveKubernetesScope(w http.ResponseWriter, r *http.Request, person PersonID, kubernetesCluster KubernetesClusterID)
+	// PreviewReplaceName Preview replacing a disabled person's name with a label
+	// (POST /people/{person}/replace-name)
+	PreviewReplaceName(w http.ResponseWriter, r *http.Request, person PersonID)
 	// PreviewSetRole Preview changing a person's role
 	// (POST /people/{person}/role)
 	PreviewSetRole(w http.ResponseWriter, r *http.Request, person PersonID)
@@ -9002,6 +9022,32 @@ func (siw *ServerInterfaceWrapper) PreviewRemoveKubernetesScope(w http.ResponseW
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewReplaceName operation middleware
+func (siw *ServerInterfaceWrapper) PreviewReplaceName(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "person" -------------
+	var person PersonID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewReplaceName(w, r, person)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewSetRole operation middleware
 func (siw *ServerInterfaceWrapper) PreviewSetRole(w http.ResponseWriter, r *http.Request) {
 
@@ -10084,6 +10130,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/profile/keys/remove", wrapper.PreviewRemoveOwnKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/disable", wrapper.PreviewDisableAccount)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/enable", wrapper.PreviewEnableAccount)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/replace-name", wrapper.PreviewReplaceName)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/people/{person}/setup-code", wrapper.IssueSetupCode)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/setup/start", wrapper.StartSetup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/setup/finish", wrapper.FinishSetup)
@@ -18579,6 +18626,113 @@ func (response PreviewRemoveKubernetesScope422JSONResponse) VisitPreviewRemoveKu
 	return err
 }
 
+type PreviewReplaceNameRequestObject struct {
+	Person PersonID `json:"person"`
+	Body   *PreviewReplaceNameJSONRequestBody
+}
+
+type PreviewReplaceNameResponseObject interface {
+	VisitPreviewReplaceNameResponse(w http.ResponseWriter) error
+}
+
+type PreviewReplaceName201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewReplaceName201JSONResponse) VisitPreviewReplaceNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewReplaceName400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewReplaceName400JSONResponse) VisitPreviewReplaceNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewReplaceName401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewReplaceName401JSONResponse) VisitPreviewReplaceNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewReplaceName403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewReplaceName403JSONResponse) VisitPreviewReplaceNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewReplaceName404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewReplaceName404JSONResponse) VisitPreviewReplaceNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewReplaceName409JSONResponse struct{ ConflictJSONResponse }
+
+func (response PreviewReplaceName409JSONResponse) VisitPreviewReplaceNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewReplaceName422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewReplaceName422JSONResponse) VisitPreviewReplaceNameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewSetRoleRequestObject struct {
 	Person PersonID `json:"person"`
 	Body   *PreviewSetRoleJSONRequestBody
@@ -21637,6 +21791,9 @@ type StrictServerInterface interface {
 	// PreviewRemoveKubernetesScope Preview removing a person's scope on a Kubernetes cluster
 	// (POST /people/{person}/kubernetes-scopes/{kubernetesCluster}/remove)
 	PreviewRemoveKubernetesScope(ctx context.Context, request PreviewRemoveKubernetesScopeRequestObject) (PreviewRemoveKubernetesScopeResponseObject, error)
+	// PreviewReplaceName Preview replacing a disabled person's name with a label
+	// (POST /people/{person}/replace-name)
+	PreviewReplaceName(ctx context.Context, request PreviewReplaceNameRequestObject) (PreviewReplaceNameResponseObject, error)
 	// PreviewSetRole Preview changing a person's role
 	// (POST /people/{person}/role)
 	PreviewSetRole(ctx context.Context, request PreviewSetRoleRequestObject) (PreviewSetRoleResponseObject, error)
@@ -25546,6 +25703,39 @@ func (sh *strictHandler) PreviewRemoveKubernetesScope(w http.ResponseWriter, r *
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewRemoveKubernetesScopeResponseObject); ok {
 		if err := validResponse.VisitPreviewRemoveKubernetesScopeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewReplaceName operation middleware
+func (sh *strictHandler) PreviewReplaceName(w http.ResponseWriter, r *http.Request, person PersonID) {
+	var request PreviewReplaceNameRequestObject
+
+	request.Person = person
+
+	var body PreviewReplaceNameJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewReplaceName(ctx, request.(PreviewReplaceNameRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewReplaceName")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewReplaceNameResponseObject); ok {
+		if err := validResponse.VisitPreviewReplaceNameResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

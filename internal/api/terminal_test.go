@@ -69,7 +69,7 @@ func TestATerminalSaysWhyItCannotOpenBeforeTheUpgrade(t *testing.T) {
 	// for every change: a grant first.
 	for _, sql := range []string{
 		"INSERT INTO accounts.scopes (person_id, machine_id, level, given_at) VALUES ($1, $2, 'whole', now())",
-		"INSERT INTO live.machine_accounts (person_id, machine_id, username, name, active, keys) VALUES ($1, $2, 'grace', 'Grace Example', true, '{}')",
+		"INSERT INTO live.machine_accounts (person_id, machine_id, username, active, keys) VALUES ($1, $2, 'grace', true, '{}')",
 		"UPDATE live.machines SET approval_for_every_change = true WHERE id = $2 AND $1::bigint IS NOT NULL",
 	} {
 		if _, err := f.db.Superuser.Exec(t.Context(), sql, f.grace, lab1); err != nil {

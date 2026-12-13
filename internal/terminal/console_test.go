@@ -115,7 +115,7 @@ func TestAMarkedMachineOpensOneConsolePerGrantOfItsKind(t *testing.T) {
 	}
 	// A terminal's grant opens no console.
 	if _, err := f.db.Superuser.Exec(t.Context(),
-		"INSERT INTO live.machine_accounts (person_id, machine_id, username, name, active, keys) VALUES ($1, $2, 'ada', 'Ada', true, '{}')",
+		"INSERT INTO live.machine_accounts (person_id, machine_id, username, active, keys) VALUES ($1, $2, 'ada', true, '{}')",
 		f.ada, f.machine); err != nil {
 		t.Fatal(err)
 	}

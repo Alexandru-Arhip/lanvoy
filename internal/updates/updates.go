@@ -167,6 +167,28 @@ func (s *Service) ask(ctx context.Context, req Request, each func(Reply) error) 
 	return replies.Err()
 }
 
+// Snapshots reports whether the update helper is there to take snapshots of
+// the machine: not on a development machine.
+func (s *Service) Snapshots() bool {
+	_, err := os.Stat(s.opts.Helper)
+	return err == nil
+}
+
+// DeleteSnapshots has the helper delete the snapshots of the machine taken
+// before a time, except the one the machine runs from, as replacing a name
+// does: they hold the record as it was.
+func (s *Service) DeleteSnapshots(ctx context.Context, before time.Time) error {
+	done := false
+	err := s.ask(ctx, Request{Action: "delete-snapshots", Before: before.UTC()}, func(r Reply) error {
+		done = done || r.Done
+		return nil
+	})
+	if err == nil && !done {
+		err = errors.New("the update helper stopped before it deleted the snapshots")
+	}
+	return err
+}
+
 // Check asks the repository for updates, raises or clears the flag, and
 // starts a fix when the window is open, in the background.
 func (s *Service) Check(ctx context.Context, background context.Context) (State, error) {

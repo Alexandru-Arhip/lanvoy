@@ -455,6 +455,18 @@ func TestTheDailyExportGoesOverSFTPAndIsFlaggedWhenItFails(t *testing.T) {
 	if got := flagged(t, w); got != "" {
 		t.Errorf("the flag stays once an export is written: %q", got)
 	}
+	// Replacing a name writes a fresh export and removes every earlier one
+	// of Lanvoy's, leaving the rest.
+	if place, enabled, err := w.s.Enabled(ctx); err != nil || !enabled || !strings.HasPrefix(place, "sftp://lanvoy@"+host) {
+		t.Errorf("the export is set to %q, %v, %v", place, enabled, err)
+	}
+	if err := w.s.ExportFresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"lanvoy-documentation-2026-12-14-markdown.zip", "lanvoy-documentation-2026-12-14.zip", "someone-elses.zip"}
+	if got := fs.names(t, w); !slices.Equal(got, want) {
+		t.Errorf("after a fresh export the folder holds %q, want %q", got, want)
+	}
 	// Turned off, nothing goes, and no flag stays.
 	off := set
 	off.Enabled = false
@@ -463,6 +475,9 @@ func TestTheDailyExportGoesOverSFTPAndIsFlaggedWhenItFails(t *testing.T) {
 	w.clock = time.Date(2026, 12, 15, 3, 0, 0, 0, time.Local)
 	if err := w.s.Tick(ctx); err != nil || flagged(t, w) != "" {
 		t.Errorf("an export turned off: %v, %q", err, flagged(t, w))
+	}
+	if _, enabled, err := w.s.Enabled(ctx); enabled || err != nil {
+		t.Errorf("an export turned off counts as set: %v", err)
 	}
 }
 

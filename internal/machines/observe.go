@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 )
 
@@ -197,7 +198,16 @@ func (s *Service) observe(ctx context.Context, id int64) error {
 				stale = !changing && s.pendingStale(heldUpdates, facts.updates)
 			}
 			if !changing {
+				kept, err := keptUsers(ctx, tx, id)
+				if err != nil {
+					return err
+				}
 				for _, d := range differences(held, facts) {
+					// A person's account is named by number, so the history
+					// keeps no user name a replaced name could be traced by.
+					if person, ok := kept[strings.TrimPrefix(d.fact, "user ")]; ok && strings.HasPrefix(d.fact, "user ") {
+						d.fact = "user " + names.User(person)
+					}
 					if _, err := tx.Exec(ctx, `
 						INSERT INTO history.outside_changes (machine_id, fact, before, after, during_session)
 						VALUES ($1, $2, $3, $4, $5)`, id, d.fact, d.before, d.after, during); err != nil {
@@ -358,4 +368,24 @@ func differences(held, read Facts) []difference {
 			"started " + held.StartedAt.UTC().Format(time.RFC3339), "started " + read.StartedAt.UTC().Format(time.RFC3339)})
 	}
 	return found
+}
+
+// keptUsers returns the people whose accounts Lanvoy keeps on machine, by
+// the user name each has there.
+func keptUsers(ctx context.Context, tx pgx.Tx, machine int64) (map[string]int64, error) {
+	rows, err := tx.Query(ctx, "SELECT coalesce(held_as, username), person_id FROM live.machine_accounts WHERE machine_id = $1", machine)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var username string
+		var person int64
+		if err := rows.Scan(&username, &person); err != nil {
+			return nil, err
+		}
+		out[username] = person
+	}
+	return out, rows.Err()
 }

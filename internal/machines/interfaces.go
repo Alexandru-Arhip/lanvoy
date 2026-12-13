@@ -16,6 +16,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/ipmi"
 	"github.com/Alexandru-Arhip/lanvoy/internal/management"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish"
 )
 
@@ -373,10 +374,7 @@ func (c *connectInterface) Steps(ctx context.Context) ([]changes.Step, error) {
 		&interfaceAccountStep{c: c, seen: seen},
 	}
 	if c.p.RequestedBy != 0 {
-		var name string
-		if err := c.s.db.QueryRow(ctx, "SELECT name FROM accounts.people WHERE id = $1", c.p.RequestedBy).Scan(&name); err != nil {
-			return nil, fmt.Errorf("find who asks: %w", err)
-		}
+		name := names.Person(c.p.RequestedBy)
 		steps = append(steps, &scopeStep{s: c.s, person: c.p.RequestedBy, name: name, machine: seen.machineName(),
 			find: func(ctx context.Context) (int64, error) {
 				i, err := c.s.interfaceAt(ctx, c.p.Address, c.p.Protocol)

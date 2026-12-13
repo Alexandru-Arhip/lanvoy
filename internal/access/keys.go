@@ -13,6 +13,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshkey"
 )
 
@@ -24,6 +25,7 @@ const SetKeysKind = "set-ssh-keys"
 // provides it.
 type MachineAccounts interface {
 	AccountSteps(ctx context.Context, account machines.MachineAccount, machineIDs []int64) ([]changes.Step, error)
+	RenameSteps(ctx context.Context, person int64, username string, machineIDs []int64) ([]changes.Step, error)
 }
 
 // UseMachines has the access changes keep people's accounts on machines.
@@ -68,7 +70,8 @@ func (s *Service) keyLines(ctx context.Context, person int64) ([]string, error) 
 
 // SetKeysParameters set a person's keys, and name the ones they had, which
 // undoing gives back, and who asks: anyone but the person makes it an access
-// change.
+// change. Keys are named by fingerprint: their lines, whose comments often
+// carry the person's name, stay in the key lines a replacement clears.
 type SetKeysParameters struct {
 	Person      int64    `json:"person"`
 	Keys        []string `json:"keys"`
@@ -91,11 +94,46 @@ func (s *Service) AddKeyParameters(ctx context.Context, person, requester int64,
 		if k.Fingerprint == fingerprint {
 			return SetKeysParameters{}, errors.New("the profile holds that key already")
 		}
-		p.Keys = append(p.Keys, k.Line)
-		p.Previous = append(p.Previous, k.Line)
+		p.Keys = append(p.Keys, k.Fingerprint)
+		p.Previous = append(p.Previous, k.Fingerprint)
 	}
-	p.Keys = append(p.Keys, line)
+	if _, err := s.db.Exec(ctx, `
+		INSERT INTO accounts.key_lines (person_id, fingerprint, line) VALUES ($1, $2, $3)
+		ON CONFLICT (person_id, fingerprint) DO UPDATE SET line = EXCLUDED.line`, person, fingerprint, line); err != nil {
+		return SetKeysParameters{}, err
+	}
+	p.Keys = append(p.Keys, fingerprint)
 	return p, nil
+}
+
+// lines returns the lines of person's keys, by fingerprint, in order.
+func (s *Service) lines(ctx context.Context, person int64, fingerprints []string) ([]string, error) {
+	rows, err := s.db.Query(ctx, "SELECT fingerprint, line FROM accounts.key_lines WHERE person_id = $1 AND fingerprint = ANY($2)", person, fingerprints)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]string{}
+	for rows.Next() {
+		var fingerprint, line string
+		if err := rows.Scan(&fingerprint, &line); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		known[fingerprint] = line
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	lines := make([]string, 0, len(fingerprints))
+	for _, fingerprint := range fingerprints {
+		line, ok := known[fingerprint]
+		if !ok {
+			return nil, fmt.Errorf("the key %s is no longer held", fingerprint)
+		}
+		lines = append(lines, line)
+	}
+	return lines, nil
 }
 
 // RemoveKeyParameters removes a key from person's profile, at requester's
@@ -108,12 +146,12 @@ func (s *Service) RemoveKeyParameters(ctx context.Context, person, requester int
 	p := SetKeysParameters{Person: person, Keys: []string{}, Previous: []string{}, RequestedBy: requester}
 	found := false
 	for _, k := range keys {
-		p.Previous = append(p.Previous, k.Line)
+		p.Previous = append(p.Previous, k.Fingerprint)
 		if k.Fingerprint == fingerprint {
 			found = true
 			continue
 		}
-		p.Keys = append(p.Keys, k.Line)
+		p.Keys = append(p.Keys, k.Fingerprint)
 	}
 	if !found {
 		return SetKeysParameters{}, errors.New("the profile holds no such key")
@@ -163,7 +201,7 @@ func (s *Service) accountSteps(ctx context.Context, person Person, active bool, 
 		}
 	}
 	return s.machines.AccountSteps(ctx, machines.MachineAccount{
-		Person: person.ID, Username: person.Username, Name: person.Name,
+		Person: person.ID, Username: person.Username,
 		Active: active && person.State != Disabled, Keys: keys,
 	}, machineIDs)
 }
@@ -193,18 +231,22 @@ type setKeys struct {
 
 // Targets: the account, and the machines it holds the keys on.
 func (a *setKeys) Targets() []string {
-	return append([]string{accountTarget(a.person.Username)}, machineTargets(a.covered)...)
+	return append([]string{accountTarget(a.person.ID)}, machineTargets(a.covered)...)
 }
 
 // ScopeTargets: a person's keys are judged by role, as account management.
-func (a *setKeys) ScopeTargets() []string { return []string{accountTarget(a.person.Username)} }
+func (a *setKeys) ScopeTargets() []string { return []string{accountTarget(a.person.ID)} }
 
 // Access: anyone but the person changing their keys changes access.
 func (a *setKeys) Access() bool { return a.p.RequestedBy != a.p.Person }
 
 func (a *setKeys) Steps(ctx context.Context) ([]changes.Step, error) {
+	lines, err := a.s.lines(ctx, a.p.Person, nonNil(a.p.Keys))
+	if err != nil {
+		return nil, err
+	}
 	steps := []changes.Step{&keysStep{a: a}}
-	more, err := a.s.accountSteps(ctx, a.person, true, nonNil(a.p.Keys), a.covered)
+	more, err := a.s.accountSteps(ctx, a.person, true, lines, a.covered)
 	return append(steps, more...), err
 }
 
@@ -223,16 +265,11 @@ func nonNil(list []string) []string {
 type keysStep struct{ a *setKeys }
 
 func (s *keysStep) Name() string {
-	fingerprints := make([]string, 0, len(s.a.p.Keys))
-	for _, line := range s.a.p.Keys {
-		if _, fp, err := sshkey.Parse(line); err == nil {
-			fingerprints = append(fingerprints, fp)
-		}
-	}
+	fingerprints := s.a.p.Keys
 	if len(fingerprints) == 0 {
-		return fmt.Sprintf("Remove every SSH key from the profile of %s (%s)", s.a.person.Name, s.a.person.Username)
+		return fmt.Sprintf("Remove every SSH key from the profile of %s (%s)", names.Person(s.a.person.ID), names.User(s.a.person.ID))
 	}
-	return fmt.Sprintf("Keep %s in the profile of %s (%s): %s", keyCount(len(fingerprints)), s.a.person.Name, s.a.person.Username, strings.Join(fingerprints, ", "))
+	return fmt.Sprintf("Keep %s in the profile of %s (%s): %s", keyCount(len(fingerprints)), names.Person(s.a.person.ID), names.User(s.a.person.ID), strings.Join(fingerprints, ", "))
 }
 
 func keyCount(n int) string {
@@ -246,28 +283,30 @@ func keyCount(n int) string {
 func (s *keysStep) Effects() changes.Effects { return changes.Effects{Undoable: true} }
 
 func (s *keysStep) Done(ctx context.Context) (bool, error) {
-	lines, err := s.a.s.keyLines(ctx, s.a.p.Person)
+	keys, err := s.a.s.Keys(ctx, s.a.p.Person)
 	if err != nil {
 		return false, err
 	}
+	held := make([]string, len(keys))
+	for i, k := range keys {
+		held[i] = k.Fingerprint
+	}
 	want := slices.Clone(nonNil(s.a.p.Keys))
-	slices.Sort(lines)
+	slices.Sort(held)
 	slices.Sort(want)
-	return slices.Equal(lines, want), nil
+	return slices.Equal(held, want), nil
 }
 
+// Do puts the keys asked for in the profile, from the lines Lanvoy holds,
+// and removes the others.
 func (s *keysStep) Do(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.a.s.db, func(tx pgx.Tx) error {
-		keep := []string{}
-		for _, line := range s.a.p.Keys {
-			parsed, fingerprint, err := sshkey.Parse(line)
-			if err != nil {
-				return err
-			}
-			keep = append(keep, fingerprint)
+		keep := nonNil(s.a.p.Keys)
+		for _, fingerprint := range keep {
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO accounts.ssh_keys (person_id, fingerprint, line, added_at) VALUES ($1, $2, $3, $4)
-				ON CONFLICT (person_id, fingerprint) DO NOTHING`, s.a.p.Person, fingerprint, parsed, s.a.s.now()); err != nil {
+				INSERT INTO accounts.ssh_keys (person_id, fingerprint, line, added_at)
+				SELECT person_id, fingerprint, line, $3 FROM accounts.key_lines WHERE person_id = $1 AND fingerprint = $2
+				ON CONFLICT (person_id, fingerprint) DO NOTHING`, s.a.p.Person, fingerprint, s.a.s.now()); err != nil {
 				return err
 			}
 		}
@@ -279,7 +318,7 @@ func (s *keysStep) Do(ctx context.Context) error {
 func (s *keysStep) Check(ctx context.Context) error {
 	done, err := s.Done(ctx)
 	if err == nil && !done {
-		err = fmt.Errorf("the profile of %s does not hold the keys asked for", s.a.person.Name)
+		err = fmt.Errorf("the profile of %s does not hold the keys asked for", names.Person(s.a.person.ID))
 	}
 	return err
 }

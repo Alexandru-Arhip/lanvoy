@@ -15,6 +15,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 )
 
 // Action is what an engineer asks for. Lanvoy expands it into steps.
@@ -223,7 +225,32 @@ func (e *Engine) preview(ctx context.Context, requestedBy int64, kind string, pa
 		return Preview{}, fmt.Errorf("record the change: %w", err)
 	}
 	e.notify(preview.ChangeID)
-	return preview, nil
+	// The record keeps people named by number; who reads the preview sees
+	// them named.
+	return preview, fillPreview(ctx, e.db, &preview)
+}
+
+// fillPreview fills in the people a preview names by number.
+func fillPreview(ctx context.Context, q names.Querier, p *Preview) error {
+	var texts []*string
+	for i := range p.Steps {
+		texts = append(texts, stepTexts(&p.Steps[i])...)
+	}
+	for i := range p.ApprovalReasons {
+		texts = append(texts, &p.ApprovalReasons[i])
+	}
+	return names.Fill(ctx, q, texts...)
+}
+
+func stepTexts(s *PlannedStep) []*string {
+	texts := []*string{&s.Name}
+	for i := range s.Effects.Stops {
+		texts = append(texts, &s.Effects.Stops[i])
+	}
+	for i := range s.Effects.Destroys {
+		texts = append(texts, &s.Effects.Destroys[i])
+	}
+	return texts
 }
 
 // scopeReasons asks the approvers why a change on targets needs approval

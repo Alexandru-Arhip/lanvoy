@@ -15,6 +15,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 	"github.com/Alexandru-Arhip/lanvoy/internal/pbs"
 )
 
@@ -606,9 +607,9 @@ func (s *Service) flagBackupAttachments(ctx context.Context, where string, args 
 
 // keyWaitingText says whose printable copy of a key waits to be opened.
 func keyWaitingText(server string, a BackupAttachment) string {
-	who := a.KeyForName
-	if who == "" {
-		who = "The person who attached it"
+	who := "The person who attached it"
+	if a.KeyFor != 0 {
+		who = names.Person(a.KeyFor)
 	}
 	return fmt.Sprintf("The printable copy of the key that encrypts the backups of the cluster %s on %s has not been opened. "+
 		"%s can open it once, from %s's page, and keep it offline.", a.ClusterName, server, who, server)

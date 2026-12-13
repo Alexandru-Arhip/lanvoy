@@ -211,7 +211,7 @@ func (f *fixture) cover(t *testing.T) {
 	t.Helper()
 	for _, sql := range []string{
 		"INSERT INTO accounts.scopes (person_id, machine_id, level, given_at) VALUES ($1, $2, 'whole', now())",
-		"INSERT INTO live.machine_accounts (person_id, machine_id, username, name, active, keys) VALUES ($1, $2, 'ada', 'Ada Example', true, '{}')",
+		"INSERT INTO live.machine_accounts (person_id, machine_id, username, active, keys) VALUES ($1, $2, 'ada', true, '{}')",
 	} {
 		if _, err := f.db.Superuser.Exec(t.Context(), sql, f.ada, f.machine); err != nil {
 			t.Fatalf("cover Ada: %v", err)
@@ -239,7 +239,9 @@ func TestATerminalSignsInWithAOneMinuteCertificateForItsSession(t *testing.T) {
 	if err := checker.CheckCert("root", cert); err == nil {
 		t.Error("the certificate passes for root")
 	}
-	if !strings.Contains(cert.KeyId, "session") || !strings.Contains(cert.KeyId, "Ada Example (ada)") || cert.Serial != uint64(session.ID) { //nolint:gosec // A test's session.
+	// The ID sshd logs names the person by number, never by name.
+	if !strings.Contains(cert.KeyId, "session") || !strings.HasSuffix(cert.KeyId, fmt.Sprintf(" for person %d", f.ada)) || strings.Contains(cert.KeyId, "Ada") ||
+		cert.Serial != uint64(session.ID) { //nolint:gosec // A test's session.
 		t.Errorf("the certificate names %q, serial %d", cert.KeyId, cert.Serial)
 	}
 	if life := time.Duration(cert.ValidBefore-cert.ValidAfter) * time.Second; life != certificateBefore+certificateAfter { //nolint:gosec // Seconds.
@@ -265,7 +267,7 @@ func TestATerminalOpensOnlyWhereAllowed(t *testing.T) {
 	if _, _, err := f.s.Allowed(t.Context(), f.ada, f.machine); !errors.Is(err, ErrNotAllowed) || !strings.Contains(err.Error(), "not in place") {
 		t.Errorf("without her account in place: %v", err)
 	}
-	if _, err := f.db.Superuser.Exec(t.Context(), "INSERT INTO live.machine_accounts (person_id, machine_id, username, name, active, keys) VALUES ($1, $2, 'ada', 'Ada', true, '{}')", f.ada, f.machine); err != nil {
+	if _, err := f.db.Superuser.Exec(t.Context(), "INSERT INTO live.machine_accounts (person_id, machine_id, username, active, keys) VALUES ($1, $2, 'ada', true, '{}')", f.ada, f.machine); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := f.s.Allowed(t.Context(), f.ada, f.machine); err != nil {

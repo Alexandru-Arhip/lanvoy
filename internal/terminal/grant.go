@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 )
 
 // The changes on terminals and consoles: a grant to open one on a machine
@@ -78,7 +79,7 @@ func (a *grant) Steps(ctx context.Context) ([]changes.Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []changes.Step{&grantStep{a: a, name: p.Name, hostName: m.HostName}}, nil
+	return []changes.Step{&grantStep{a: a, name: names.Person(p.ID), hostName: m.HostName}}, nil
 }
 
 // Undo withdraws the grant, if it is unused.

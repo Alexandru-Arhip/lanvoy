@@ -79,6 +79,8 @@ The terminal and a machine's text console, in the browser, are the ways to chang
 The history names the person behind every change. Where the law requires a company to erase a person:
 
 - an admin can replace that person's name throughout the history with a neutral label, such as "former engineer 7"; every entry stays, and only the name goes;
+- their user name gives way to one made of their number;
+- only a disabled account's name is replaced, and it is never enabled again;
 - no link from the label back to the name is kept;
 - the replacement is approved like an access change, and enters the history without the old name.
 
@@ -87,6 +89,7 @@ Lanvoy never does this on its own; whether a request must be honored is the comp
 So that a replacement reaches every place Lanvoy wrote the name:
 
 - Lanvoy never writes a person's name into text it keeps. A change's steps and every other stored text name the person by number, and the name, or the label, is filled in when shown. Engineers' accounts on the machines carry only their user name in their comment. Free text people typed, such as a reason, a note or an acknowledgment, is theirs, and Lanvoy does not rewrite it.
+- A change to someone's SSH keys names them by fingerprint, since a key's comment often carries the name. Replacing a name removes the person's keys from their profile and their accounts on the machines, then renames those accounts with their home folders: at once on every machine Lanvoy reaches, on any other as soon as it answers.
 - Replacing a name also rewrites the table that holds it, so the old version leaves the database's files, and forces a checkpoint and a switch of the write-ahead log, so the old name leaves the log once it is recycled. It deletes the machine's update snapshots taken before it, takes a fresh backup, and, when the daily export is set, writes a fresh export and removes the earlier archives Lanvoy wrote there.
 - What still holds the name is said plainly. Backups taken before the replacement keep it until the company's own retention removes them, since Lanvoy never deletes a backup; the replacement's preview and its history entry say so, naming the oldest backup Lanvoy wrote. Documentation people downloaded, emails already sent, and blocks the file system freed earlier are out of Lanvoy's reach.
 
