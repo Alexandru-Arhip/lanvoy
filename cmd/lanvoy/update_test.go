@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestAnUpdateUndoneIsNotTriedAgain(t *testing.T) {
@@ -19,6 +20,17 @@ func TestAnUpdateUndoneIsNotTriedAgain(t *testing.T) {
 		if got := triedBefore(top, version); got != want {
 			t.Errorf("tried before %s: %t, want %t", version, got, want)
 		}
+	}
+}
+
+func TestReplacingANameDeletesTheSnapshotsTakenBeforeItButTheOneInUse(t *testing.T) {
+	t.Parallel()
+	names := []string{"20261101T020000Z-before-0.1.1", "20261126T100000Z-before-0.1.2", "20261213T093000Z-before-0.1.3",
+		"20261213T100000Z-before-0.1.4", "something-else"}
+	before := time.Date(2026, 12, 13, 9, 45, 0, 0, time.UTC)
+	got := takenBefore(names, before, "ID 260 gen 900 top level 5 path .lanvoy-snapshots/20261126T100000Z-before-0.1.2")
+	if want := []string{"20261101T020000Z-before-0.1.1", "20261213T093000Z-before-0.1.3"}; !slices.Equal(got, want) {
+		t.Errorf("the snapshots deleted are %q, want %q", got, want)
 	}
 }
 

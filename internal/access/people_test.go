@@ -55,10 +55,20 @@ func (p *people) finish(t *testing.T, preview changes.Preview, person int64, sec
 	return report
 }
 
+// request asks for an account, as an admin does before its change.
+func (p *people) request(t *testing.T, name, username string, role Role) int64 {
+	t.Helper()
+	id, err := p.svc.RequestAccount(t.Context(), name, username, role, p.grace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // create creates an account and returns its person.
 func (p *people) create(t *testing.T, name, username string, role Role) Person {
 	t.Helper()
-	p.run(t, CreateAccountKind, CreateAccountParameters{Name: name, Username: username, Role: role, CreatedBy: p.grace})
+	p.run(t, CreateAccountKind, CreateAccountParameters{Request: p.request(t, name, username, role), CreatedBy: p.grace})
 	var id int64
 	if err := p.db.Core.QueryRow(t.Context(), "SELECT person_id FROM accounts.accounts WHERE username = $1", username).Scan(&id); err != nil {
 		t.Fatalf("find %s: %v", username, err)
@@ -92,7 +102,7 @@ func TestAnAdminCreatesAnEngineerWhoSetsUpFromACode(t *testing.T) {
 	p := newPeople(t)
 	ctx := t.Context()
 
-	preview, err := p.engine.Preview(ctx, p.grace, CreateAccountKind, CreateAccountParameters{Name: "Ada Example", Username: "ada", Role: Engineer, CreatedBy: p.grace})
+	preview, err := p.engine.Preview(ctx, p.grace, CreateAccountKind, CreateAccountParameters{Request: p.request(t, "Ada Example", "ada", Engineer), CreatedBy: p.grace})
 	if err != nil || len(preview.ApprovalReasons) == 0 || preview.ApprovalReasons[0] != "it changes access" {
 		t.Fatalf("the preview is %+v, %v; want an access change", preview, err)
 	}
@@ -103,7 +113,7 @@ func TestAnAdminCreatesAnEngineerWhoSetsUpFromACode(t *testing.T) {
 	if _, err := p.svc.SignIn(ctx, "ada", "", "000000"); !errors.Is(err, ErrRefused) {
 		t.Errorf("signing in before the setup: %v, want a refusal", err)
 	}
-	if _, err := p.engine.Preview(ctx, p.grace, CreateAccountKind, CreateAccountParameters{Name: "Ada Again", Username: "ada", Role: Engineer}); !errors.Is(err, ErrUsernameTaken) {
+	if _, err := p.engine.Preview(ctx, p.grace, CreateAccountKind, CreateAccountParameters{Request: p.request(t, "Ada Again", "ada", Engineer)}); !errors.Is(err, ErrUsernameTaken) {
 		t.Errorf("a taken user name: %v, want ErrUsernameTaken", err)
 	}
 	// A local user Lanvoy created holds its name too.
@@ -111,7 +121,7 @@ func TestAnAdminCreatesAnEngineerWhoSetsUpFromACode(t *testing.T) {
 	if _, err := p.db.Superuser.Exec(ctx, "INSERT INTO live.local_users (machine_id, username, comment, keys, created_at) VALUES ($1, 'svc', '', '{}', now())", lab1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.engine.Preview(ctx, p.grace, CreateAccountKind, CreateAccountParameters{Name: "A Service", Username: "svc", Role: Engineer}); !errors.Is(err, ErrUsernameTaken) {
+	if _, err := p.engine.Preview(ctx, p.grace, CreateAccountKind, CreateAccountParameters{Request: p.request(t, "A Service", "svc", Engineer)}); !errors.Is(err, ErrUsernameTaken) {
 		t.Errorf("a local user's name: %v, want ErrUsernameTaken", err)
 	}
 

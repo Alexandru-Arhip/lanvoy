@@ -85,7 +85,7 @@ func (s *Server) TestMail(ctx context.Context, _ TestMailRequestObject) (TestMai
 	if who.Role != access.Admin {
 		return nil, fail(http.StatusForbidden, errors.New("only admins send a test email"))
 	}
-	switch err := s.Mail.Test(ctx, who.Name); {
+	switch err := s.Mail.Test(ctx); {
 	case errors.Is(err, mail.ErrNoSettings):
 		return nil, fail(http.StatusConflict, errors.New("set up email first"))
 	case err != nil:

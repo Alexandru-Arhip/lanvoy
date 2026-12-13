@@ -18,6 +18,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/catalog"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 )
 
@@ -253,10 +254,7 @@ func (a *formCluster) Steps(ctx context.Context) ([]changes.Step, error) {
 	}
 	steps = append(steps, &formedRecordStep{s: a.s, name: a.p.Name, first: first, clusterSubnet: a.p.ClusterSubnet})
 	if a.p.RequestedBy != 0 {
-		var name string
-		if err := a.s.db.QueryRow(ctx, "SELECT name FROM accounts.people WHERE id = $1", a.p.RequestedBy).Scan(&name); err != nil {
-			return nil, fmt.Errorf("find who asks: %w", err)
-		}
+		name := names.Person(a.p.RequestedBy)
 		steps = append(steps, &formedScopeStep{s: a.s, person: a.p.RequestedBy, name: name, cluster: a.p.Name, first: first.Machine})
 	}
 	return steps, nil

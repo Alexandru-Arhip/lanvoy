@@ -469,13 +469,13 @@ func (s *Service) lostAccess(ctx context.Context, cluster, original int64) ([]Ma
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, "SELECT person_id, username, name FROM live.machine_accounts WHERE machine_id = $1 ORDER BY username", original)
+	rows, err := s.db.Query(ctx, "SELECT person_id, username FROM live.machine_accounts WHERE machine_id = $1 ORDER BY username", original)
 	if err != nil {
 		return nil, err
 	}
 	held, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (MachineAccount, error) {
 		var a MachineAccount
-		err := row.Scan(&a.Person, &a.Username, &a.Name)
+		err := row.Scan(&a.Person, &a.Username)
 		return a, err
 	})
 	if err != nil {
@@ -628,9 +628,9 @@ func (st *lockRestoredStep) Do(ctx context.Context) error {
 	}
 	for _, a := range st.accounts {
 		if _, err := s.db.Exec(ctx, `
-			INSERT INTO live.machine_accounts (machine_id, person_id, username, name, active, keys, owed_since) VALUES ($1, $2, $3, $4, false, '{}', $5)
+			INSERT INTO live.machine_accounts (machine_id, person_id, username, active, keys, owed_since) VALUES ($1, $2, $3, false, '{}', $4)
 			ON CONFLICT (machine_id, person_id) DO UPDATE SET active = false, keys = '{}', owed_since = EXCLUDED.owed_since`,
-			m.ID, a.Person, a.Username, a.Name, s.now()); err != nil {
+			m.ID, a.Person, a.Username, s.now()); err != nil {
 			return err
 		}
 	}

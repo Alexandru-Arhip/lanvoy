@@ -42,14 +42,16 @@ func majorMinor(version string) ([2]int, bool) {
 	return [2]int{major, minor}, err1 == nil && err2 == nil
 }
 
-// Request is what the core asks the update helper: to check for updates, or
-// to install one.
+// Request is what the core asks the update helper: to check for updates, to
+// install one, or to delete the snapshots taken before a time.
 type Request struct {
-	Action    string `json:"action"` // "check" or "update".
+	Action    string `json:"action"` // "check", "update" or "delete-snapshots".
 	From      string `json:"from,omitempty"`
 	To        string `json:"to,omitempty"`
 	Kind      string `json:"kind,omitempty"`
 	StartedBy int64  `json:"startedBy,omitempty"` // Zero within the window.
+	// Before is when the snapshots to delete were taken before.
+	Before time.Time `json:"before,omitzero"`
 }
 
 // Reply is one line the helper sends back.

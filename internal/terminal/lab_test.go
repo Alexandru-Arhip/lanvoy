@@ -199,7 +199,11 @@ func TestLabTheTerminalSignsInAsTheEngineer(t *testing.T) {
 
 	// Ada, an engineer, with the whole of each machine; her account comes
 	// with each scope.
-	l.run(t, l.grace, access.CreateAccountKind, access.CreateAccountParameters{Name: "Ada Example", Username: "ada", Role: access.Engineer, CreatedBy: l.grace})
+	request, err := l.acc.RequestAccount(ctx, "Ada Example", "ada", access.Engineer, l.grace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.run(t, l.grace, access.CreateAccountKind, access.CreateAccountParameters{Request: request, CreatedBy: l.grace})
 	people, _ := l.acc.People(ctx)
 	var ada int64
 	for _, p := range people {
@@ -246,7 +250,7 @@ func TestLabTheTerminalSignsInAsTheEngineer(t *testing.T) {
 		logged, err := debian.Run(ctx, "sudo journalctl --no-pager --since '-10min' _COMM=sshd _COMM=sshd-session", nil)
 		_ = debian.Close()
 		want := "Accepted publickey for ada from 192.168.150.1 port"
-		id := fmt.Sprintf("ID lanvoy terminal session %d for Ada Example (ada)", session.ID)
+		id := fmt.Sprintf("ID lanvoy terminal session %d for person %d", session.ID, ada)
 		if err != nil || !strings.Contains(string(logged), want) || !strings.Contains(string(logged), id) {
 			t.Errorf("the log of %s lacks %q with %q: %v\n%s", m.name, want, id, err, lastLines(string(logged), 8))
 		}

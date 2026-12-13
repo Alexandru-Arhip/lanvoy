@@ -118,4 +118,38 @@ func TestAnAdminCreatesAPersonWhoSetsUpAndIsDisabled(t *testing.T) {
 	if !strings.Contains(body, `"kind":"setup code"`) || !strings.Contains(body, `"kind":"account set up"`) || strings.Contains(body, code) {
 		t.Errorf("Ada's history is %s, want the setup code issued and the setup, without the code", body)
 	}
+
+	// Disabled, Ada's name can give way to a label, offered by her role and
+	// number; an active account's cannot.
+	_, body = f.do(t, http.MethodGet, "/people", "")
+	people = decode[[]Account](t, body)
+	i = slices.IndexFunc(people, func(a Account) bool { return a.Person == ada.Person })
+	label := fmt.Sprintf("former engineer %d", ada.Person)
+	if people[i].Replaced || people[i].SuggestedLabel == nil || *people[i].SuggestedLabel != label {
+		t.Fatalf("Ada disabled is %+v, want %q offered", people[i], label)
+	}
+	if resp, body := f.do(t, http.MethodPost, fmt.Sprintf("/people/%d/replace-name", f.grace), `{"label": "former admin"}`); resp.StatusCode != http.StatusConflict {
+		t.Errorf("replacing an active admin's name: %d %s, want 409", resp.StatusCode, body)
+	}
+	if resp, body := f.do(t, http.MethodPost, fmt.Sprintf("/people/%d/replace-name", ada.Person), `{"label": " "}`); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("an empty label: %d %s, want 422", resp.StatusCode, body)
+	}
+	f.runChange(t, fmt.Sprintf("/people/%d/replace-name", ada.Person), fmt.Sprintf(`{"label": %q}`, label))
+	_, body = f.do(t, http.MethodGet, "/people", "")
+	people = decode[[]Account](t, body)
+	i = slices.IndexFunc(people, func(a Account) bool { return a.Person == ada.Person })
+	former := fmt.Sprintf("former%d", ada.Person)
+	if p := people[i]; p.Name != label || p.Username != former || !p.Replaced || p.SuggestedLabel != nil || p.State != Disabled {
+		t.Errorf("Ada replaced is %+v, want %q, %s, disabled for good", p, label, former)
+	}
+	_, body = f.do(t, http.MethodGet, fmt.Sprintf("/history?person=%d", ada.Person), "")
+	if strings.Contains(body, "Ada") || strings.Contains(body, `ada `) || !strings.Contains(body, label) {
+		t.Errorf("the history after the replacement is %s, want the label alone", body)
+	}
+	if resp, body := f.do(t, http.MethodPost, fmt.Sprintf("/people/%d/enable", ada.Person), ""); resp.StatusCode != http.StatusConflict {
+		t.Errorf("enabling a replaced account: %d %s, want 409", resp.StatusCode, body)
+	}
+	if resp, body := f.do(t, http.MethodPost, fmt.Sprintf("/people/%d/replace-name", ada.Person), `{"label": "someone"}`); resp.StatusCode != http.StatusConflict {
+		t.Errorf("replacing the name again: %d %s, want 409", resp.StatusCode, body)
+	}
 }

@@ -29,7 +29,12 @@ func (s *Server) ListPeople(ctx context.Context, _ ListPeopleRequestObject) (Lis
 				Cluster: optionalID(sc.Cluster), ClusterName: optionalText(sc.ClusterName),
 				Kubernetes: optionalID(sc.Kubernetes), KubernetesName: optionalText(sc.KubernetesName), Level: ScopeLevel(sc.Level)}
 		}
-		out[i] = Account{Person: p.ID, Name: p.Name, Username: p.Username, Role: AccountRole(p.Role), State: AccountState(p.State), CreatedAt: p.CreatedAt, Scopes: scopes, Keys: sshKeys(keys)}
+		out[i] = Account{Person: p.ID, Name: p.Name, Username: p.Username, Role: AccountRole(p.Role), State: AccountState(p.State), Replaced: p.Replaced,
+			CreatedAt: p.CreatedAt, Scopes: scopes, Keys: sshKeys(keys)}
+		if p.State == access.Disabled && !p.Replaced {
+			label := access.SuggestedLabel(p)
+			out[i].SuggestedLabel = &label
+		}
 	}
 	return out, nil
 }
@@ -124,7 +129,7 @@ func personError(err error) error {
 	if errors.Is(err, access.ErrNoPerson) {
 		return fail(http.StatusNotFound, err)
 	}
-	if errors.Is(err, access.ErrLastAdmin) {
+	if errors.Is(err, access.ErrLastAdmin) || errors.Is(err, access.ErrReplaced) {
 		return fail(http.StatusConflict, err)
 	}
 	return previewError(err)
@@ -138,8 +143,12 @@ func (s *Server) PreviewCreateAccount(ctx context.Context, req PreviewCreateAcco
 	if req.Body == nil {
 		return nil, fail(http.StatusBadRequest, errors.New("send the name, user name and role"))
 	}
+	request, err := s.Access.RequestAccount(ctx, req.Body.Name, req.Body.Username, access.Role(req.Body.Role), session(ctx).PersonID)
+	if err != nil {
+		return nil, previewError(err)
+	}
 	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, access.CreateAccountKind, access.CreateAccountParameters{
-		Name: req.Body.Name, Username: req.Body.Username, Role: access.Role(req.Body.Role), CreatedBy: session(ctx).PersonID,
+		Request: request, CreatedBy: session(ctx).PersonID,
 	})
 	if errors.Is(err, access.ErrUsernameTaken) {
 		return nil, fail(http.StatusConflict, err)
@@ -192,6 +201,29 @@ func (s *Server) PreviewEnableAccount(ctx context.Context, req PreviewEnableAcco
 		return nil, personError(err)
 	}
 	return PreviewEnableAccount201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
+}
+
+// PreviewReplaceName previews the access change that replaces a disabled
+// person's name with a label.
+func (s *Server) PreviewReplaceName(ctx context.Context, req PreviewReplaceNameRequestObject) (PreviewReplaceNameResponseObject, error) {
+	if err := onlyAdmins(ctx, "replace names"); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, fail(http.StatusBadRequest, errors.New("send the label"))
+	}
+	params, err := s.Access.ReplaceNameParametersFor(ctx, req.Person, req.Body.Label, session(ctx).PersonID)
+	switch {
+	case errors.Is(err, access.ErrReplaced), errors.Is(err, access.ErrNotDisabled), errors.Is(err, access.ErrUsernameTaken):
+		return nil, fail(http.StatusConflict, err)
+	case err != nil:
+		return nil, personError(err)
+	}
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, access.ReplaceNameKind, params)
+	if err != nil {
+		return nil, personError(err)
+	}
+	return PreviewReplaceName201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
 }
 
 // IssueSetupCode makes a setup code for an account not yet set up, shown

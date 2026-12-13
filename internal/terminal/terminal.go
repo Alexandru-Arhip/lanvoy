@@ -168,10 +168,11 @@ func (s *Service) certificate(ctx context.Context, session int64, p access.Perso
 	}
 	now := s.now()
 	cert := &ssh.Certificate{
-		Key:             key,
-		Serial:          uint64(session), //nolint:gosec // Session numbers are positive.
-		CertType:        ssh.UserCert,
-		KeyId:           fmt.Sprintf("lanvoy terminal session %d for %s (%s)", session, p.Name, p.Username),
+		Key:      key,
+		Serial:   uint64(session), //nolint:gosec // Session numbers are positive.
+		CertType: ssh.UserCert,
+		// The ID sshd logs names the person by number alone.
+		KeyId:           fmt.Sprintf("lanvoy terminal session %d for person %d", session, p.ID),
 		ValidPrincipals: []string{p.Username},
 		ValidAfter:      uint64(now.Add(-certificateBefore).Unix()), //nolint:gosec // After 1970.
 		ValidBefore:     uint64(now.Add(certificateAfter).Unix()),   //nolint:gosec // After 1970.

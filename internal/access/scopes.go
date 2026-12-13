@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 )
 
 // The access changes on scopes, and on the machines that ask approval for
@@ -462,12 +463,12 @@ func (s *Service) newScopeChange(person int64, on scopeOn, level, previous Scope
 
 func (a *scopeChange) Targets() []string {
 	if a.on.kubernetes != 0 {
-		return []string{accountTarget(a.person.Username), kubernetesTarget(a.on.kubernetes)}
+		return []string{accountTarget(a.person.ID), kubernetesTarget(a.on.kubernetes)}
 	}
 	if a.on.cluster != 0 {
-		return []string{accountTarget(a.person.Username), clusterTarget(a.on.cluster)}
+		return []string{accountTarget(a.person.ID), clusterTarget(a.on.cluster)}
 	}
-	return []string{accountTarget(a.person.Username), machineTarget(a.on.machine)}
+	return []string{accountTarget(a.person.ID), machineTarget(a.on.machine)}
 }
 
 // Access: a change to scopes.
@@ -579,11 +580,11 @@ func (s *scopeStep) Name() string {
 	a := s.a
 	switch {
 	case a.level == "":
-		return fmt.Sprintf("Remove the %s scope of %s (%s) on %s", a.previous, a.person.Name, a.person.Username, a.hostName)
+		return fmt.Sprintf("Remove the %s scope of %s (%s) on %s", a.previous, names.Person(a.person.ID), names.User(a.person.ID), a.hostName)
 	case a.previous == "":
-		return fmt.Sprintf("Give %s (%s) the %s scope on %s", a.person.Name, a.person.Username, a.level, a.hostName)
+		return fmt.Sprintf("Give %s (%s) the %s scope on %s", names.Person(a.person.ID), names.User(a.person.ID), a.level, a.hostName)
 	}
-	return fmt.Sprintf("Give %s (%s) the %s scope on %s, in place of the %s scope", a.person.Name, a.person.Username, a.level, a.hostName, a.previous)
+	return fmt.Sprintf("Give %s (%s) the %s scope on %s, in place of the %s scope", names.Person(a.person.ID), names.User(a.person.ID), a.level, a.hostName, a.previous)
 }
 
 // Effects: the scope as it was is kept to give back.
@@ -619,7 +620,7 @@ func (s *scopeStep) Do(ctx context.Context) error {
 func (s *scopeStep) Check(ctx context.Context) error {
 	done, err := s.Done(ctx)
 	if err == nil && !done {
-		err = fmt.Errorf("the scope of %s on %s did not change", s.a.person.Name, s.a.hostName)
+		err = fmt.Errorf("the scope of %s on %s did not change", names.Person(s.a.person.ID), s.a.hostName)
 	}
 	return err
 }

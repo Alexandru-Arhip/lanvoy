@@ -58,6 +58,9 @@ type Service struct {
 	setups setupEnrollments
 	// machines keeps people's accounts on machines; nil keeps none.
 	machines MachineAccounts
+	// copies reach the copies of a replaced name beyond the record's rows;
+	// nil reaches none.
+	copies Copies
 	// accessLost hears when a person loses a machine, or every machine when
 	// it is zero, so their open terminals close.
 	accessLost func(person, machine int64)

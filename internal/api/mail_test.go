@@ -70,7 +70,7 @@ func TestAnAdminSetsUpEmailAndSendsATest(t *testing.T) {
 	if resp, body := f.do(t, http.MethodPost, "/mail/test", ""); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("test: %d %s", resp.StatusCode, body)
 	}
-	if sent := m.Messages(); len(sent) != 1 || !strings.Contains(sent[0].Data, "Grace Example sent this test") {
+	if sent := m.Messages(); len(sent) != 1 || !strings.Contains(sent[0].Data, "An admin sent this test") {
 		t.Errorf("the server took %+v", sent)
 	}
 	m.Refuse("554 5.7.1 Rejected")

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 	"github.com/Alexandru-Arhip/lanvoy/internal/totp"
 )
 
@@ -67,16 +68,19 @@ type Person struct {
 	Role      Role
 	State     PersonState
 	CreatedAt time.Time
+	// Replaced: the name is a label now, and the account stays disabled.
+	Replaced bool
 	// Scopes are filled by People.
 	Scopes []Scope
 }
 
 const personColumns = `p.id, p.name, a.username, a.role, a.created_at,
-	CASE WHEN a.disabled_at IS NOT NULL THEN 'disabled' WHEN a.password_hash IS NULL THEN 'pending' ELSE 'active' END`
+	CASE WHEN a.disabled_at IS NOT NULL THEN 'disabled' WHEN a.password_hash IS NULL THEN 'pending' ELSE 'active' END,
+	p.replaced_at IS NOT NULL`
 
 func scanPerson(row pgx.Row) (Person, error) {
 	var p Person
-	err := row.Scan(&p.ID, &p.Name, &p.Username, &p.Role, &p.CreatedAt, &p.State)
+	err := row.Scan(&p.ID, &p.Name, &p.Username, &p.Role, &p.CreatedAt, &p.State, &p.Replaced)
 	return p, err
 }
 
@@ -139,21 +143,51 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		RemoveScopeKind:    s.removeScopeAction,
 		SetEveryChangeKind: s.setEveryChangeAction,
 		SetKeysKind:        s.setKeysAction,
+		ReplaceNameKind:    s.replaceNameAction,
 	}
 }
 
-// accountTarget names a person's account for the engine's locks.
-func accountTarget(username string) string {
-	return "account:" + username
+// accountTarget names a person's account for the engine's locks, by the
+// person's number, so no name enters the change's record.
+func accountTarget(person int64) string {
+	return fmt.Sprintf("person:%d", person)
 }
 
-// CreateAccountParameters describe a new account, and the admin who asks
+// requestTarget names an account asked for, for the engine's locks.
+func requestTarget(request int64) string {
+	return fmt.Sprintf("account request:%d", request)
+}
+
+// RequestAccount keeps an account asked for, by an admin, until the change
+// that creates it runs, and returns its number, which the change names. The
+// change's record then holds no name.
+func (s *Service) RequestAccount(ctx context.Context, name, username string, role Role, createdBy int64) (int64, error) {
+	name = strings.TrimSpace(name)
+	if err := checkName(name); err != nil {
+		return 0, err
+	}
+	if err := checkUsername(username); err != nil {
+		return 0, err
+	}
+	if role != Engineer && role != Admin {
+		return 0, fmt.Errorf("the role is %s or %s", Engineer, Admin)
+	}
+	var by *int64
+	if createdBy != 0 {
+		by = &createdBy
+	}
+	var id int64
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO accounts.account_requests (name, username, role, created_by, added_at) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		name, username, role, by, s.now()).Scan(&id)
+	return id, err
+}
+
+// CreateAccountParameters name an account asked for, and the admin who asks
 // for it.
 type CreateAccountParameters struct {
-	Name      string `json:"name"`
-	Username  string `json:"username"`
-	Role      Role   `json:"role"`
-	CreatedBy int64  `json:"createdBy"`
+	Request   int64 `json:"request"`
+	CreatedBy int64 `json:"createdBy"`
 }
 
 func (s *Service) createAccountAction(raw json.RawMessage) (changes.Action, error) {
@@ -161,34 +195,31 @@ func (s *Service) createAccountAction(raw json.RawMessage) (changes.Action, erro
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
-	p.Name = strings.TrimSpace(p.Name)
-	if err := checkName(p.Name); err != nil {
-		return nil, err
-	}
-	if err := checkUsername(p.Username); err != nil {
-		return nil, err
-	}
-	if p.Role != Engineer && p.Role != Admin {
-		return nil, fmt.Errorf("the role is %s or %s", Engineer, Admin)
-	}
 	return &createAccount{s: s, p: p}, nil
 }
 
 type createAccount struct {
 	s *Service
 	p CreateAccountParameters
+	// What was asked for, read by Steps.
+	username string
+	role     Role
 }
 
-func (a *createAccount) Targets() []string { return []string{accountTarget(a.p.Username)} }
+func (a *createAccount) Targets() []string { return []string{requestTarget(a.p.Request)} }
 
 // Access: a change to accounts.
 func (a *createAccount) Access() bool { return true }
 
 func (a *createAccount) Steps(ctx context.Context) ([]changes.Step, error) {
+	if err := a.s.db.QueryRow(ctx, "SELECT username, role FROM accounts.account_requests WHERE id = $1", a.p.Request).Scan(
+		&a.username, &a.role); err != nil {
+		return nil, fmt.Errorf("the account asked for: %w", err)
+	}
 	var taken, local bool
 	if err := a.s.db.QueryRow(ctx, `
 		SELECT EXISTS (SELECT FROM accounts.accounts WHERE username = $1),
-		       EXISTS (SELECT FROM live.local_users WHERE username = $1)`, a.p.Username).Scan(&taken, &local); err != nil {
+		       EXISTS (SELECT FROM live.local_users WHERE username = $1)`, a.username).Scan(&taken, &local); err != nil {
 		return nil, err
 	}
 	switch {
@@ -204,7 +235,7 @@ func (a *createAccount) Steps(ctx context.Context) ([]changes.Step, error) {
 func (a *createAccount) Undo() (string, any) {
 	var id int64
 	_ = a.s.db.QueryRow(context.Background(),
-		"SELECT person_id FROM accounts.accounts WHERE username = $1", a.p.Username).Scan(&id)
+		"SELECT coalesce(person_id, 0) FROM accounts.account_requests WHERE id = $1", a.p.Request).Scan(&id)
 	return DisableAccountKind, PersonParameters{Person: id}
 }
 
@@ -212,7 +243,7 @@ type createAccountStep struct{ a *createAccount }
 
 func (s *createAccountStep) Name() string {
 	return fmt.Sprintf("Create the account %s for %s, as %s; it signs in once %s sets it up from a setup code",
-		s.a.p.Username, s.a.p.Name, article(s.a.p.Role), s.a.p.Name)
+		names.RequestedUser(s.a.p.Request), names.Requested(s.a.p.Request), article(s.a.role), names.Requested(s.a.p.Request))
 }
 
 // Effects: undoing it disables the account.
@@ -221,9 +252,8 @@ func (s *createAccountStep) Effects() changes.Effects { return changes.Effects{U
 func (s *createAccountStep) Done(ctx context.Context) (bool, error) {
 	var exists bool
 	err := s.a.s.db.QueryRow(ctx, `
-		SELECT EXISTS (SELECT FROM accounts.accounts a JOIN accounts.people p ON p.id = a.person_id
-		               WHERE a.username = $1 AND p.name = $2 AND a.role = $3)`,
-		s.a.p.Username, s.a.p.Name, s.a.p.Role).Scan(&exists)
+		SELECT EXISTS (SELECT FROM accounts.account_requests r JOIN accounts.accounts a ON a.person_id = r.person_id
+		               WHERE r.id = $1 AND a.role = r.role)`, s.a.p.Request).Scan(&exists)
 	return exists, err
 }
 
@@ -231,12 +261,18 @@ func (s *createAccountStep) Do(ctx context.Context) error {
 	now := s.a.s.now()
 	err := pgx.BeginFunc(ctx, s.a.s.db, func(tx pgx.Tx) error {
 		var personID int64
-		if err := tx.QueryRow(ctx, "INSERT INTO accounts.people (name) VALUES ($1) RETURNING id", s.a.p.Name).Scan(&personID); err != nil {
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO accounts.people (name) SELECT name FROM accounts.account_requests WHERE id = $1 RETURNING id`,
+			s.a.p.Request).Scan(&personID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO accounts.accounts (person_id, username, role, created_at) VALUES ($1, $2, $3, $4)`,
-			personID, s.a.p.Username, s.a.p.Role, now); err != nil {
+			INSERT INTO accounts.accounts (person_id, username, role, created_at)
+			SELECT $2, username, role, $3 FROM accounts.account_requests WHERE id = $1`,
+			s.a.p.Request, personID, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE accounts.account_requests SET person_id = $2 WHERE id = $1", s.a.p.Request, personID); err != nil {
 			return err
 		}
 		var createdBy *int64
@@ -244,7 +280,7 @@ func (s *createAccountStep) Do(ctx context.Context) error {
 			createdBy = &s.a.p.CreatedBy
 		}
 		_, err := tx.Exec(ctx, "INSERT INTO history.account_creations (person_id, role, created_by) VALUES ($1, $2, $3)",
-			personID, s.a.p.Role, createdBy)
+			personID, s.a.role, createdBy)
 		return err
 	})
 	return usernameTaken(err)
@@ -253,7 +289,7 @@ func (s *createAccountStep) Do(ctx context.Context) error {
 func (s *createAccountStep) Check(ctx context.Context) error {
 	done, err := s.Done(ctx)
 	if err == nil && !done {
-		err = fmt.Errorf("no account %s for %s", s.a.p.Username, s.a.p.Name)
+		err = fmt.Errorf("no account %s for %s", names.RequestedUser(s.a.p.Request), names.Requested(s.a.p.Request))
 	}
 	return err
 }
@@ -303,7 +339,7 @@ type setRole struct {
 	person Person
 }
 
-func (a *setRole) Targets() []string { return []string{accountTarget(a.person.Username)} }
+func (a *setRole) Targets() []string { return []string{accountTarget(a.person.ID)} }
 
 // Access: a change to accounts.
 func (a *setRole) Access() bool { return true }
@@ -330,7 +366,7 @@ func (a *setRole) Undo() (string, any) {
 type setRoleStep struct{ a *setRole }
 
 func (s *setRoleStep) Name() string {
-	return fmt.Sprintf("Make %s (%s) %s, in place of %s", s.a.person.Name, s.a.person.Username, article(s.a.p.Role), article(s.a.p.Previous))
+	return fmt.Sprintf("Make %s (%s) %s, in place of %s", names.Person(s.a.person.ID), names.User(s.a.person.ID), article(s.a.p.Role), article(s.a.p.Previous))
 }
 
 // Effects: the previous role is kept to give back.
@@ -364,7 +400,7 @@ func (s *setRoleStep) Do(ctx context.Context) error {
 func (s *setRoleStep) Check(ctx context.Context) error {
 	done, err := s.Done(ctx)
 	if err == nil && !done {
-		err = fmt.Errorf("%s is not %s", s.a.person.Name, article(s.a.p.Role))
+		err = fmt.Errorf("%s is not %s", names.Person(s.a.person.ID), article(s.a.p.Role))
 	}
 	return err
 }
@@ -423,18 +459,20 @@ type setEnabled struct {
 
 // Targets: the account, and the machines where it is locked or unlocked.
 func (a *setEnabled) Targets() []string {
-	return append([]string{accountTarget(a.person.Username)}, machineTargets(a.machines)...)
+	return append([]string{accountTarget(a.person.ID)}, machineTargets(a.machines)...)
 }
 
 // ScopeTargets: disabling and enabling are account management, judged by
 // role, whichever machines the person reaches.
-func (a *setEnabled) ScopeTargets() []string { return []string{accountTarget(a.person.Username)} }
+func (a *setEnabled) ScopeTargets() []string { return []string{accountTarget(a.person.ID)} }
 
 // Access: a change to accounts.
 func (a *setEnabled) Access() bool { return true }
 
 func (a *setEnabled) Steps(ctx context.Context) ([]changes.Step, error) {
 	switch {
+	case a.enable && a.person.Replaced:
+		return nil, ErrReplaced
 	case a.enable && a.person.State != Disabled:
 		return nil, fmt.Errorf("%s's account is not disabled", a.person.Name)
 	case !a.enable && a.person.State == Disabled:
@@ -466,16 +504,16 @@ type setEnabledStep struct{ a *setEnabled }
 
 func (s *setEnabledStep) Name() string {
 	if s.a.enable {
-		return fmt.Sprintf("Enable the account %s of %s again", s.a.person.Username, s.a.person.Name)
+		return fmt.Sprintf("Enable the account %s of %s again", names.User(s.a.person.ID), names.Person(s.a.person.ID))
 	}
-	return fmt.Sprintf("Disable the account %s of %s, and end their sessions", s.a.person.Username, s.a.person.Name)
+	return fmt.Sprintf("Disable the account %s of %s, and end their sessions", names.User(s.a.person.ID), names.Person(s.a.person.ID))
 }
 
 // Effects: disabling stops the person's sessions; either way can be undone.
 func (s *setEnabledStep) Effects() changes.Effects {
 	e := changes.Effects{Undoable: true}
 	if !s.a.enable {
-		e.Stops = []string{s.a.person.Name + "'s sessions"}
+		e.Stops = []string{names.Person(s.a.person.ID) + "'s sessions"}
 	}
 	return e
 }
@@ -519,7 +557,7 @@ func (s *setEnabledStep) Do(ctx context.Context) error {
 func (s *setEnabledStep) Check(ctx context.Context) error {
 	done, err := s.Done(ctx)
 	if err == nil && !done {
-		err = fmt.Errorf("the account of %s did not change", s.a.person.Name)
+		err = fmt.Errorf("the account of %s did not change", names.Person(s.a.person.ID))
 	}
 	return err
 }

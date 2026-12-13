@@ -3816,6 +3816,38 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /people/{person}/replace-name:
+    parameters:
+      - $ref: "#/components/parameters/PersonID"
+    post:
+      operationId: previewReplaceName
+      summary: Preview replacing a disabled person's name with a label
+      description: |
+        Only admins may. An access change that cannot be undone: the name and
+        user name give way to a label and a user name of the person's number
+        throughout Lanvoy, the accounts on machines are renamed, and the
+        copies Lanvoy wrote are reached. The account stays disabled for good.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NameLabel"
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /people/{person}/setup-code:
     parameters:
       - $ref: "#/components/parameters/PersonID"
@@ -7800,12 +7832,13 @@ components:
     Account:
       description: A person with an account.
       type: object
-      required: [person, name, username, role, state, createdAt, scopes, keys]
+      required: [person, name, username, role, state, replaced, createdAt, scopes, keys]
       properties:
         person:
           type: integer
           format: int64
         name:
+          description: The person's name, or the label that replaced it.
           type: string
         username:
           type: string
@@ -7816,6 +7849,12 @@ components:
           description: Pending until its person sets it up from a setup code.
           type: string
           enum: [pending, active, disabled]
+        replaced:
+          description: The name was replaced with a label; the account stays disabled for good.
+          type: boolean
+        suggestedLabel:
+          description: The label offered in place of the name, while it can be replaced.
+          type: string
         createdAt:
           type: string
           format: date-time
@@ -8032,6 +8071,13 @@ components:
         role:
           type: string
           enum: [engineer, admin]
+    NameLabel:
+      type: object
+      required: [label]
+      properties:
+        label:
+          description: What the person is called from now on, such as "former engineer 7".
+          type: string
     RoleChoice:
       type: object
       required: [role]

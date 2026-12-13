@@ -641,7 +641,7 @@ func labCopies(t *testing.T, svc *Service, engine *changes.Engine, grace int64, 
 		}
 		return session.Close()
 	}
-	bobAccount := MachineAccount{Person: bob, Username: "bob", Name: "Bob Example", Active: true, Keys: []string{bobLine}}
+	bobAccount := MachineAccount{Person: bob, Username: "bob", Active: true, Keys: []string{bobLine}}
 	steps, err := svc.AccountSteps(ctx, bobAccount, []int64{guest("lab-vm").ID, guest("lab-ct").ID})
 	if err != nil {
 		t.Fatal(err)

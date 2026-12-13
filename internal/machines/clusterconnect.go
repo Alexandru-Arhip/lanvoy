@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 )
@@ -113,10 +114,7 @@ func (c *connectCluster) Steps(ctx context.Context) ([]changes.Step, error) {
 	}
 	steps = append(steps, &clusterRecordStep{c: c, seen: seen}, &apiAccountStep{c: c, seen: seen})
 	if c.p.RequestedBy != 0 {
-		var name string
-		if err := c.s.db.QueryRow(ctx, "SELECT name FROM accounts.people WHERE id = $1", c.p.RequestedBy).Scan(&name); err != nil {
-			return nil, fmt.Errorf("find who asks: %w", err)
-		}
+		name := names.Person(c.p.RequestedBy)
 		steps = append(steps, &clusterScopeStep{s: c.s, person: c.p.RequestedBy, name: name, cluster: clusterLabel(seen.status), platformID: seen.status.ID})
 		// The whole scope puts the person's account on the members Lanvoy
 		// adopted or built already; adopting the others puts it there.
@@ -530,10 +528,10 @@ func (s *clusterScopeStep) Check(ctx context.Context) error {
 func (s *Service) personAccount(ctx context.Context, person int64) (MachineAccount, bool, error) {
 	a := MachineAccount{Person: person, Active: true}
 	err := s.db.QueryRow(ctx, `
-		SELECT a.username, p.name,
+		SELECT a.username,
 		       coalesce((SELECT array_agg(k.line ORDER BY k.added_at, k.fingerprint) FROM accounts.ssh_keys k WHERE k.person_id = a.person_id), '{}')
-		FROM accounts.accounts a JOIN accounts.people p ON p.id = a.person_id
-		WHERE a.person_id = $1 AND a.disabled_at IS NULL`, person).Scan(&a.Username, &a.Name, &a.Keys)
+		FROM accounts.accounts a
+		WHERE a.person_id = $1 AND a.disabled_at IS NULL`, person).Scan(&a.Username, &a.Keys)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MachineAccount{}, false, nil
 	}

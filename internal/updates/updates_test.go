@@ -102,7 +102,7 @@ func (h *helper) serve(t *testing.T, socket string) {
 			_ = json.Unmarshal(line, &req)
 			h.mu.Lock()
 			reply := h.check
-			if req.Action == "update" {
+			if req.Action == "update" || req.Action == "delete-snapshots" {
 				h.updates = append(h.updates, req)
 				reply = Reply{Done: true}
 			}
@@ -462,5 +462,26 @@ func TestAnUpdateIsAppliedOnlyWhenItCanBe(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if asked := f.helper.asked(); len(asked) != 0 {
 		t.Errorf("the helper was asked %+v", asked)
+	}
+}
+
+func TestReplacingANameHasTheHelperDeleteTheSnapshotsTakenBefore(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	if !f.s.Snapshots() {
+		t.Fatal("the helper is there, yet the service sees no snapshots")
+	}
+	before := time.Date(2026, 12, 13, 9, 30, 0, 0, time.FixedZone("EET", 2*3600))
+	if err := f.s.DeleteSnapshots(t.Context(), before); err != nil {
+		t.Fatal(err)
+	}
+	asked := f.helper.asked()
+	if len(asked) != 1 || asked[0].Action != "delete-snapshots" || !asked[0].Before.Equal(before) || asked[0].Before.Location() != time.UTC {
+		t.Errorf("the helper was asked %+v, want the snapshots before %v, in UTC", asked, before)
+	}
+	// A development machine has no helper, so no snapshots.
+	none := New(f.db.Core, f.backup, f.flags, Options{Helper: filepath.Join(f.dir, "none.sock")})
+	if none.Snapshots() {
+		t.Error("without its socket the helper counts as there")
 	}
 }

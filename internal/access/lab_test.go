@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -225,5 +226,44 @@ func TestLabEngineersAccountsOnMachines(t *testing.T) {
 	_ = db.Superuser.QueryRow(ctx, "SELECT count(*) FROM history.account_catch_ups WHERE machine_id = $1 AND NOT active", ids["lab-1"]).Scan(&caughtUp)
 	if caughtUp != 1 {
 		t.Errorf("the history holds %d catch-ups on lab-1, want the lock", caughtUp)
+	}
+
+	// Her name replaced, her account on each machine takes the user name of
+	// her number, with its group, home folder and comment, locked and
+	// without keys; no user ada stays.
+	replace, err := acc.ReplaceNameParametersFor(ctx, ada.ID, SuggestedLabel(ada), p.grace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.run(t, ReplaceNameKind, replace)
+	former := FormerUsername(ada.ID)
+	for _, lab := range labMachines {
+		debian, err := (sshconn.Client{}).Dial(ctx, lab.address, "debian", sshconn.Auth{PrivateKey: labKey}, nil)
+		if err != nil {
+			t.Fatalf("sign in as debian to %s: %v", lab.name, err)
+		}
+		out, err := debian.Run(ctx, fmt.Sprintf("getent passwd %[1]s | cut -d: -f5,6; getent passwd ada || echo no ada; "+
+			"getent group %[1]s >/dev/null && echo its group; sudo test -e /home/%[1]s/.ssh/authorized_keys && echo keys || echo no keys", former), nil)
+		_ = debian.Close()
+		if want := former + " (Lanvoy):/home/" + former + "\nno ada\nits group\nno keys\n"; err != nil || string(out) != want {
+			t.Errorf("on %s the account reads %q, %v; want %q", lab.name, out, err, want)
+		}
+		if signsIn(t, lab.address, former, secondPrivate) {
+			t.Errorf("the renamed account signs in to %s", lab.name)
+		}
+	}
+	// The renamed accounts go, so the walk, which numbers its people from
+	// the start too, finds no user of the same name on the machines.
+	for _, lab := range labMachines {
+		debian, err := (sshconn.Client{}).Dial(ctx, lab.address, "debian", sshconn.Auth{PrivateKey: labKey}, nil)
+		if err != nil {
+			t.Fatalf("sign in as debian to %s: %v", lab.name, err)
+		}
+		out, err := debian.Run(ctx, fmt.Sprintf("sudo userdel --remove %[1]s 2>&1; sudo rm -f /etc/sudoers.d/lanvoy-user-%[1]s /etc/ssh/lanvoy-principals/%[1]s; "+
+			"! getent passwd %[1]s", former), nil)
+		_ = debian.Close()
+		if err != nil {
+			t.Errorf("remove %s from %s: %v %s", former, lab.name, err, out)
+		}
 	}
 }

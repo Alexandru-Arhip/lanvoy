@@ -126,6 +126,21 @@ func (s *Service) Recent(ctx context.Context, limit int) ([]Entry, error) {
 	})
 }
 
+// Oldest returns the oldest backup that succeeded before a time, which
+// still holds what the record held then; false when there is none.
+func (s *Service) Oldest(ctx context.Context, before time.Time) (Entry, bool, error) {
+	var e Entry
+	err := s.db.QueryRow(ctx, `
+		SELECT b.id, b.recorded_at, b.endpoint, b.bucket, b.object
+		FROM history.backups b WHERE b.outcome = 'succeeded' AND b.recorded_at < $1
+		ORDER BY b.recorded_at, b.id LIMIT 1`, before).Scan(&e.ID, &e.At, &e.Endpoint, &e.Bucket, &e.Object)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Entry{}, false, nil
+	}
+	e.Succeeded = err == nil
+	return e, err == nil, err
+}
+
 // recipient is the recovery key's public half, which setup saved.
 func (s *Service) recipient(ctx context.Context) (age.Recipient, error) {
 	var text string

@@ -767,10 +767,20 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 			return nil, errors.New("exit status 1: sudo: a password is required")
 		}
 		lines := strings.Split(string(stdin), "\n")
-		for len(lines) < 3 {
+		for len(lines) < 4 {
 			lines = append(lines, "")
 		}
-		user, comment, state := lines[0], lines[1], lines[2]
+		user, previous, comment, state := lines[0], lines[1], lines[2], lines[3]
+		if old, ok := p.users[previous]; ok && previous != "" && previous != user {
+			if !strings.HasSuffix(old.comment, LanvoyMark) {
+				return nil, fmt.Errorf("exit status 3: a user %s exists on this machine, and Lanvoy does not keep it", previous)
+			}
+			if _, taken := p.users[user]; taken {
+				return nil, fmt.Errorf("exit status 3: a user %s exists on this machine already", user)
+			}
+			p.users[user] = old
+			delete(p.users, previous)
+		}
 		u, exists := p.users[user]
 		if exists && !strings.HasSuffix(u.comment, LanvoyMark) {
 			return nil, fmt.Errorf("exit status 3: a user %s exists on this machine, and Lanvoy does not keep it", user)
@@ -784,11 +794,11 @@ func (s *pretendSession) Run(ctx context.Context, script string, stdin []byte) (
 		}
 		u.comment = comment
 		if state != "active" {
-			u.expired, u.sudo = true, false
+			u.expired, u.sudo, u.keys = true, false, nil
 			return nil, nil
 		}
 		u.expired, u.sudo, u.keys = false, true, nil
-		for _, line := range lines[3:] {
+		for _, line := range lines[4:] {
 			if strings.TrimSpace(line) == "" {
 				continue
 			}

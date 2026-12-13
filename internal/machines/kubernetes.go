@@ -13,6 +13,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/kube"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 )
 
 // ConnectKubernetesKind is the action that connects a Kubernetes cluster:
@@ -292,10 +293,7 @@ func (c *connectKubernetes) Access() bool { return true }
 func (c *connectKubernetes) Steps(ctx context.Context) ([]changes.Step, error) {
 	steps := []changes.Step{&kubeRecordStep{c: c}, &kubeAccountStep{c: c}}
 	if c.p.RequestedBy != 0 {
-		var name string
-		if err := c.s.db.QueryRow(ctx, "SELECT name FROM accounts.people WHERE id = $1", c.p.RequestedBy).Scan(&name); err != nil {
-			return nil, fmt.Errorf("find who asks: %w", err)
-		}
+		name := names.Person(c.p.RequestedBy)
 		steps = append(steps, &kubeScopeStep{c: c, name: name})
 	}
 	return append(steps, &forgetStep{s: c.s, handle: c.p.Credentials, what: "the Kubernetes cluster " + c.p.Name}), nil

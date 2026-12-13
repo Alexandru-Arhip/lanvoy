@@ -24,6 +24,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/catalog"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 )
@@ -336,7 +337,7 @@ func (g *guestPlan) buildSteps(ctx context.Context) ([]changes.Step, error) {
 	}
 	for _, account := range accounts {
 		steps = append(steps, &builtStep{s: s, find: find,
-			name: fmt.Sprintf("%s %s's account, %s, with their keys, on %s", verb, account.Name, account.Username, p.Name),
+			name: fmt.Sprintf("%s %s's account, %s, with their keys, on %s", verb, names.Person(account.Person), names.User(account.Person), p.Name),
 			build: func(ctx context.Context, m Machine) (changes.Step, error) {
 				return s.accountStep(ctx, account, m)
 			}})
@@ -370,10 +371,9 @@ func (s *Service) guestNamed(ctx context.Context, cluster int64, name string) (i
 // guest's, as adopting a machine puts them in place.
 func (s *Service) clusterAccounts(ctx context.Context, cluster int64) ([]MachineAccount, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT a.person_id, a.username, p.name,
+		SELECT a.person_id, a.username,
 		       coalesce((SELECT array_agg(k.line ORDER BY k.added_at, k.fingerprint) FROM accounts.ssh_keys k WHERE k.person_id = a.person_id), '{}')
 		FROM accounts.accounts a
-		JOIN accounts.people p ON p.id = a.person_id
 		WHERE EXISTS (SELECT FROM accounts.scopes sc WHERE sc.person_id = a.person_id AND sc.cluster_id = $1 AND sc.level IN ('whole', 'guests'))
 		  AND a.disabled_at IS NULL
 		ORDER BY a.username`, cluster)
@@ -382,7 +382,7 @@ func (s *Service) clusterAccounts(ctx context.Context, cluster int64) ([]Machine
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (MachineAccount, error) {
 		a := MachineAccount{Active: true}
-		err := row.Scan(&a.Person, &a.Username, &a.Name, &a.Keys)
+		err := row.Scan(&a.Person, &a.Username, &a.Keys)
 		return a, err
 	})
 }

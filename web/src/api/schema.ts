@@ -3361,6 +3361,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/people/{person}/replace-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview replacing a disabled person's name with a label
+         * @description Only admins may. An access change that cannot be undone: the name and
+         *     user name give way to a label and a user name of the person's number
+         *     throughout Lanvoy, the accounts on machines are renamed, and the
+         *     copies Lanvoy wrote are reached. The account stays disabled for good.
+         */
+        post: operations["previewReplaceName"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/people/{person}/setup-code": {
         parameters: {
             query?: never;
@@ -5697,6 +5722,7 @@ export interface components {
         Account: {
             /** Format: int64 */
             person: number;
+            /** @description The person's name, or the label that replaced it. */
             name: string;
             username: string;
             /** @enum {string} */
@@ -5706,6 +5732,10 @@ export interface components {
              * @enum {string}
              */
             state: "pending" | "active" | "disabled";
+            /** @description The name was replaced with a label; the account stays disabled for good. */
+            replaced: boolean;
+            /** @description The label offered in place of the name, while it can be replaced. */
+            suggestedLabel?: string;
             /** Format: date-time */
             createdAt: string;
             scopes: components["schemas"]["Scope"][];
@@ -5817,6 +5847,10 @@ export interface components {
             username: string;
             /** @enum {string} */
             role: "engineer" | "admin";
+        };
+        NameLabel: {
+            /** @description What the person is called from now on, such as "former engineer 7". */
+            label: string;
         };
         RoleChoice: {
             /** @enum {string} */
@@ -10110,6 +10144,30 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewReplaceName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person: components["parameters"]["PersonID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NameLabel"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Previewed"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
         };
     };

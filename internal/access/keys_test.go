@@ -14,6 +14,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/machines"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 )
 
 // fakeMachines stands in for the machines package: each step it gives says
@@ -30,7 +31,15 @@ func (m *fakeMachines) AccountSteps(_ context.Context, a machines.MachineAccount
 		if a.Active {
 			state = fmt.Sprintf("keep with %d keys", len(a.Keys))
 		}
-		steps = append(steps, &fakeAccountStep{m: m, name: fmt.Sprintf("%s %s on machine %d", state, a.Username, id)})
+		steps = append(steps, &fakeAccountStep{m: m, name: fmt.Sprintf("%s %s on machine %d", state, names.User(a.Person), id)})
+	}
+	return steps, nil
+}
+
+func (m *fakeMachines) RenameSteps(_ context.Context, _ int64, username string, ids []int64) ([]changes.Step, error) {
+	var steps []changes.Step
+	for _, id := range ids {
+		steps = append(steps, &fakeAccountStep{m: m, name: fmt.Sprintf("rename to %s on machine %d", username, id)})
 	}
 	return steps, nil
 }
@@ -80,7 +89,7 @@ func TestScopesKeysAndDisablingKeepAccountsOnMachines(t *testing.T) {
 	// A whole scope brings an account; a workloads scope none.
 	params, _ := p.svc.GiveScopeParametersFor(ctx, ada.ID, lab1, Whole)
 	p.run(t, GiveScopeKind, params)
-	want := fmt.Sprintf("keep with 0 keys ada on machine %d", lab1)
+	want := fmt.Sprintf("keep with 0 keys %s on machine %d", names.User(ada.ID), lab1)
 	if got := fake.list(); !slices.Equal(got, []string{want}) {
 		t.Fatalf("giving the scope did %q, want %q", got, want)
 	}
@@ -98,7 +107,7 @@ func TestScopesKeysAndDisablingKeepAccountsOnMachines(t *testing.T) {
 	if _, err := p.engine.Start(ctx, preview.ChangeID, ada.ID); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if got := fake.list(); got[len(got)-1] != fmt.Sprintf("keep with 1 keys ada on machine %d", lab1) {
+	if got := fake.list(); got[len(got)-1] != fmt.Sprintf("keep with 1 keys %s on machine %d", names.User(ada.ID), lab1) {
 		t.Errorf("the key change did %q", got)
 	}
 	if list, _ := p.svc.Keys(ctx, ada.ID); len(list) != 1 || list[0].Comment != "ada@laptop" {
@@ -115,12 +124,12 @@ func TestScopesKeysAndDisablingKeepAccountsOnMachines(t *testing.T) {
 
 	// Disabling Ada locks the account the record keeps for her on lab-1.
 	if _, err := p.db.Superuser.Exec(ctx, `
-		INSERT INTO live.machine_accounts (machine_id, person_id, username, name, active, keys)
-		VALUES ($1, $2, 'ada', 'Ada Example', true, '{}')`, lab1, ada.ID); err != nil {
+		INSERT INTO live.machine_accounts (machine_id, person_id, username, active, keys)
+		VALUES ($1, $2, 'ada', true, '{}')`, lab1, ada.ID); err != nil {
 		t.Fatalf("record Ada's account: %v", err)
 	}
 	disabled := p.run(t, DisableAccountKind, PersonParameters{Person: ada.ID})
-	if got := fake.list(); got[len(got)-1] != fmt.Sprintf("lock ada on machine %d", lab1) {
+	if got := fake.list(); got[len(got)-1] != fmt.Sprintf("lock %s on machine %d", names.User(ada.ID), lab1) {
 		t.Errorf("disabling Ada did %q, want her account on lab-1 locked", got)
 	}
 	if len(disabled.Steps) != 2 || disabled.Steps[1].Name != fmt.Sprintf("lock ada on machine %d", lab1) {

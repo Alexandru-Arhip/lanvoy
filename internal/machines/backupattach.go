@@ -16,6 +16,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 	"github.com/Alexandru-Arhip/lanvoy/internal/pbs"
 	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 )
@@ -289,9 +290,7 @@ func (a *attachBackupServer) Steps(ctx context.Context) ([]changes.Step, error) 
 	}
 	who := "the person who asked"
 	if a.p.RequestedBy != 0 {
-		if err := a.s.db.QueryRow(ctx, "SELECT name FROM accounts.people WHERE id = $1", a.p.RequestedBy).Scan(&who); err != nil {
-			return nil, fmt.Errorf("find who asks: %w", err)
-		}
+		who = names.Person(a.p.RequestedBy)
 	}
 	steps := []changes.Step{
 		&datasetStep{s: a.s, m: m, p: a.p},

@@ -172,6 +172,12 @@ END $$;
 -- The core reads every table, so pg_dump can back the record up; it writes
 -- no more than its own grants allow.
 GRANT pg_read_all_data TO ` + CoreRole + `;
+
+-- Replacing a person's name forces a checkpoint and a switch of the
+-- write-ahead log, so the old name leaves the log once it is recycled, as
+-- design/concepts/security.md describes; neither changes any data.
+GRANT pg_checkpoint TO ` + CoreRole + `;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_switch_wal() TO ` + CoreRole + `;
 `
 
 // ensureRoles creates the record's roles if they are missing, and refuses to

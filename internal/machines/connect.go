@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 )
 
@@ -114,10 +115,7 @@ func (c *connect) Steps(ctx context.Context) ([]changes.Step, error) {
 		&accountStep{c: c, seen: seen},
 	}
 	if c.p.RequestedBy != 0 {
-		var name string
-		if err := c.s.db.QueryRow(ctx, "SELECT name FROM accounts.people WHERE id = $1", c.p.RequestedBy).Scan(&name); err != nil {
-			return nil, fmt.Errorf("find who asks: %w", err)
-		}
+		name := names.Person(c.p.RequestedBy)
 		steps = append(steps, &scopeStep{s: c.s, person: c.p.RequestedBy, name: name, machine: seen.facts.HostName,
 			find: func(ctx context.Context) (int64, error) {
 				m, err := c.s.recorded(ctx, seen)

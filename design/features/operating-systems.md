@@ -42,7 +42,8 @@ Lanvoy does not edit arbitrary files, templates or scripts. Engineers who need t
 - Lanvoy creates an account for each engineer on every adopted or built machine their scopes cover at the whole or guests level, with administrator rights, and locks it when the scope goes. A machine adopted later gets the accounts as it is adopted.
 - The account's SSH keys come from the engineer's Lanvoy profile, so engineers can also sign in directly, without Lanvoy, when they need to.
 - Each person manages the SSH keys in their own profile, confirming each change with a fresh code from their authenticator. An admin can remove anyone's key, as an access change.
-- Disabling a person in Lanvoy locks their accounts on every machine at once. Locking expires the account, which stops SSH keys too, removes its administrator rights and ends its sessions; its files stay.
+- Disabling a person in Lanvoy locks their accounts on every machine at once. Locking expires the account, which stops its SSH keys too, removes them along with its administrator rights, and ends its sessions; its files stay.
+- An account's comment holds only its user name and Lanvoy's mark. Replacing a person's name, as [security](../concepts/security.md#personal-data) describes, renames their locked accounts and home folders after the person's number.
 - A machine that does not answer when an account changes is brought in line when it answers again. Until then a flag says so, to act on now while it still lets a locked person sign in.
 - Lanvoy never takes over a user it did not create: an existing user with a person's name stops the change that would create the account.
 - Lanvoy's own account serves Lanvoy's steps only; no one's terminal uses it.
