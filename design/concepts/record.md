@@ -37,10 +37,25 @@ A difference between two observations that no Lanvoy change explains is an outsi
 ## History
 
 - History is kept for as long as Lanvoy is installed; nothing deletes it automatically.
-- No one edits or deletes it, admins included. The one exception is a person's name, which an admin can replace with a neutral label where the law requires it, as the [security concept](security.md) describes.
+- No one edits or deletes it, admins included, with two exceptions, each made by an admin through a change approved like an access change:
+  - a person's name, replaced with a neutral label where the law requires it, as the [security concept](security.md#personal-data) describes;
+  - a note's earlier version that holds a secret, redacted, as the [documentation feature](../features/documentation.md#notes) describes.
+- Each exception goes through one path in the database, which changes nothing else; every other edit of the history is refused.
 - Secrets never enter it: a changed password or key is recorded as changed, never with its value.
 - An account that leaves is disabled, never deleted, so the history keeps naming who did what.
 - Measurements, such as usage over time, are live state, not history.
+
+## Removing what Lanvoy wrote
+
+Replacing a name or redacting a note's version reaches every copy Lanvoy wrote of what it removes:
+
+- The tables that held it are rewritten, so the old version leaves the database's files. A switch of the write-ahead log and a checkpoint follow, so it leaves the log once its files are recycled.
+- The Lanvoy machine's update snapshots taken before are deleted, except the one it runs from.
+- A fresh backup is taken. When the daily export is set, Lanvoy writes a fresh one and removes the earlier archives it wrote there.
+
+What still holds it is said plainly. Backups taken before keep it until the company's own retention removes them, since Lanvoy never deletes a backup; the change's preview and its history entry say so, naming the oldest backup Lanvoy wrote. Documentation people downloaded, emails already sent, and blocks the file system freed earlier are out of Lanvoy's reach.
+
+Letting Lanvoy delete the backups taken before was rejected: its access key would then need to delete, so whoever takes over the machine could erase every backup.
 
 ## Flags
 
