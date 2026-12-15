@@ -38,6 +38,7 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/notes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/plan"
 	"github.com/Alexandru-Arhip/lanvoy/internal/probe"
+	"github.com/Alexandru-Arhip/lanvoy/internal/requirements"
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
 	terminals "github.com/Alexandru-Arhip/lanvoy/internal/terminal"
@@ -112,6 +113,11 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	mach.UseAddresses(addresses)
 	mach.UseDNS(addresses)
 	fl.OnChange(func() { broker.Publish(events.Event{Kind: events.Flag}) })
+	// Each start, which follows setup and every boot, measures the machine
+	// against the production tier of its requirements.
+	if err := requirements.Check(ctx, "/", fl); err != nil {
+		slog.Warn("measuring the Lanvoy machine against its requirements", "error", err)
+	}
 	images := catalog.New(pool, imagesDirectory(getenv))
 	images.UseFlags(fl)
 	images.OnChange(func() { broker.Publish(events.Event{Kind: events.Catalog}) })

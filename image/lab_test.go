@@ -94,6 +94,7 @@ func TestLabImage(t *testing.T) {
 
 	// The first boot prepares the machine and shows setup; nothing serves yet.
 	console.WaitForWithin("This Lanvoy machine is not set up.", 3*time.Minute)
+	console.WaitFor("- booting from the internal disk alone, every other medium turned off;")
 	if labtest.Serves(t, address) {
 		t.Error("Lanvoy answers over HTTPS before setup")
 	}
@@ -123,8 +124,19 @@ func TestLabImage(t *testing.T) {
 	// set and a backup succeeds; the backup holds a real dump of the record
 	// and the settings, encrypted to the recovery key, with the checksum the
 	// history keeps.
-	if list := grace.Flags(t); len(list) != 1 || !strings.Contains(list[0].Message, "not backed up") {
-		t.Errorf("the flags after setup are %+v, want Lanvoy not backed up", list)
+	// The lab's machine falls short of production in all it measures: one
+	// flag says so, beside the backups'.
+	machine, others := requirementsFlag(grace.Flags(t))
+	if len(others) != 1 || !strings.Contains(others[0].Message, "not backed up") {
+		t.Errorf("the flags after setup are %+v, want Lanvoy not backed up", others)
+	}
+	for _, want := range []string{
+		"2 processors; production needs 4", "2 GB of memory; production needs 8 GB",
+		"A disk of 8 GB; production needs 128 GB", "A disk that is not an SSD",
+	} {
+		if machine == nil || machine.Level != "attention" || !strings.Contains(machine.Message, want) {
+			t.Errorf("the machine's flag is %+v, want it to say %q", machine, want)
+		}
 	}
 	storage := labtest.StartStorage(t)
 	destination, _ := json.Marshal(map[string]string{
@@ -137,8 +149,8 @@ func TestLabImage(t *testing.T) {
 	}
 	first := waitForBackup(t, grace)
 	checkBackup(t, storage, first, recoveryKey)
-	if list := grace.Flags(t); len(list) != 0 {
-		t.Errorf("the flags after a backup are %+v, want none", list)
+	if _, others := requirementsFlag(grace.Flags(t)); len(others) != 0 {
+		t.Errorf("the flags after a backup are %+v, want the machine's alone", others)
 	}
 
 	testUpdates(t, repo, grace, console, staticAddress)
@@ -224,6 +236,21 @@ func TestLabImage(t *testing.T) {
 		t.Error("a console started on a machine without a TPM")
 	}
 	console.End()
+}
+
+// requirementsFlag picks the flag on the Lanvoy machine falling short of
+// production out of list, and returns the others.
+func requirementsFlag(list []labtest.Flag) (*labtest.Flag, []labtest.Flag) {
+	var machine *labtest.Flag
+	var others []labtest.Flag
+	for i := range list {
+		if list[i].Subject == "lanvoy machine" {
+			machine = &list[i]
+			continue
+		}
+		others = append(others, list[i])
+	}
+	return machine, others
 }
 
 // backup is a backup, as the API lists it.

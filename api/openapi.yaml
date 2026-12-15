@@ -5180,7 +5180,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [machine, cluster, kubernetes cluster, asset, subnet, backups, updates, email, documentation export]
+          enum: [machine, cluster, kubernetes cluster, asset, subnet, backups, updates, email, documentation export, Lanvoy machine]
         id:
           description: The thing's in the model; absent for Lanvoy's own parts.
           type: integer

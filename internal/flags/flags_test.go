@@ -282,6 +282,7 @@ func TestEachFlagIsOnTheThingItsSubjectNames(t *testing.T) {
 		fmt.Sprintf("backup job missed:%d", job):         {ClusterThing, cluster, "office"},
 		"backups":                                        {BackupsThing, 0, "Lanvoy's backups"},
 		"mail":                                           {EmailThing, 0, "Lanvoy's email"},
+		"lanvoy machine":                                 {LanvoyThing, 0, "the Lanvoy machine"},
 		"machine:999":                                    {}, // Gone from the model.
 		"something new":                                  {},
 	}
