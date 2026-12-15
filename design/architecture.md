@@ -60,4 +60,21 @@ A session ends after 30 minutes without activity, and after 12 hours in any case
 
 ## Requirements
 
-The Lanvoy machine needs a TPM 2.0, a fixed address, from a DHCP reservation or set at its console before setup, and outbound internet access to official sources. The processor, memory and disk it needs are not decided yet; they will be measured on a working build ([#9](https://github.com/Alexandru-Arhip/lanvoy/issues/9)).
+The Lanvoy machine runs outside the infrastructure it manages, with one wired network interface, a fixed address, from a DHCP reservation or set at its console before setup, and outbound internet access to official sources.
+
+| Tier       | For                                  | Processor       | Memory | Disk        |
+| ---------- | ------------------------------------ | --------------- | ------ | ----------- |
+| Evaluation | A virtual machine with a virtual TPM | 2 cores, x86-64 | 4 GB   | 32 GB       |
+| Production | Dedicated hardware                   | 4 cores, x86-64 | 8 GB   | 128 GB, SSD |
+
+- The processor is x86-64, since Lanvoy's packages are built for it alone.
+- The production disk holds, with room to spare: the system with its update snapshots, a few GB; the catalog's images, about 15 GB when it keeps every kind of every release it offers, one of them twice while a newer point release replaces it; the history, which Lanvoy never deletes. A change adds about 16 kB of history, its steps and events included, so 100 changes a day come to about 0.6 GB a year; outside changes with the other entries add about as much again.
+- Its firmware: UEFI; a TPM 2.0, turned on; Secure Boot off, until Lanvoy's releases boot through it; a firmware setup password; booting from the internal disk alone, every other medium turned off. The last two keep anyone at the console from booting another system to unseal the data key, as the [security concept](concepts/security.md) describes.
+
+What Lanvoy checks itself:
+
+- Without a TPM 2.0, it does not run.
+- At setup, then at every boot, it measures its processors, memory and disk, an SSD or not, against the production tier. What falls short raises one attention flag naming it, such as "4 GB of memory; production needs 8 GB". An evaluation leaves it raised, or acknowledges it.
+- The firmware settings it cannot read are listed at its console during setup.
+
+The tiers are fixed minimums for the first version, from what the lab showed; how they grow with the infrastructure is measured once a larger one exists.

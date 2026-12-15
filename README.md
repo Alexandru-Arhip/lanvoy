@@ -51,7 +51,7 @@ Made for on-premises infrastructure in all its layers: **bare metal, operating s
 
 **Not available yet:** Lanvoy is in design.
 
-It will need a **dedicated machine** on the company network, outside the infrastructure it manages, with a TPM 2.0, a fixed address and outbound internet access. A virtual machine with a virtual TPM is enough for evaluation.
+It will need a **dedicated machine** on the company network, outside the infrastructure it manages, with a TPM 2.0, a fixed address and outbound internet access. In production that means at least 4 cores, 8 GB of memory, a 128 GB SSD; a virtual machine with a virtual TPM is enough for evaluation, as the [requirements](design/architecture.md#requirements) describe.
 
 ## Documentation
 
