@@ -138,6 +138,7 @@ func TestTheConsoleSetsTheMachineUp(t *testing.T) {
 	s := newScreen(t, db, key, dir)
 
 	s.waitFor("This Lanvoy machine is not set up.")
+	s.waitFor("- booting from the internal disk alone, every other medium turned off;")
 	s.waitFor("Choose 1, 2 or 3: ")
 	s.typeIn("1")
 	shown := s.waitFor("Type the recovery key back, to show it was copied correctly: ")

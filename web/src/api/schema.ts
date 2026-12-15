@@ -4125,7 +4125,7 @@ export interface components {
         /** @description What a flag is on. */
         FlagThing: {
             /** @enum {string} */
-            kind: "machine" | "cluster" | "kubernetes cluster" | "asset" | "subnet" | "backups" | "updates" | "email" | "documentation export";
+            kind: "machine" | "cluster" | "kubernetes cluster" | "asset" | "subnet" | "backups" | "updates" | "email" | "documentation export" | "Lanvoy machine";
             /**
              * Format: int64
              * @description The thing's in the model; absent for Lanvoy's own parts.

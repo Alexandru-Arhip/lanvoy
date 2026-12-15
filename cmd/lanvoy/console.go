@@ -121,11 +121,20 @@ func (c *console) round(ctx context.Context) error {
 	return c.recover(ctx)
 }
 
+// firmwareSettings are the requirements Lanvoy cannot read from the machine,
+// as design/architecture.md lists them, shown before it holds anything.
+const firmwareSettings = "In this machine's firmware, which Lanvoy cannot read:\n" +
+	"- a setup password;\n" +
+	"- booting from the internal disk alone, every other medium turned off;\n" +
+	"- Secure Boot off, until Lanvoy's releases boot through it.\n" +
+	"The first two keep anyone at this console from booting another system to read\n" +
+	"Lanvoy's secrets.\n\n"
+
 // setUpOrRestore sets a fresh machine up, or restores it from a backup;
 // either may follow setting its address by hand.
 func (c *console) setUpOrRestore(ctx context.Context) error {
 	for {
-		c.t.show("This Lanvoy machine is not set up. %s\n\n"+
+		c.t.show("This Lanvoy machine is not set up. %s\n\n"+firmwareSettings+
 			"1. Set up a new Lanvoy machine\n"+
 			"2. Restore a Lanvoy machine from a backup, with its recovery key\n"+
 			"3. Set this machine's address by hand\n\n", addressesLine())

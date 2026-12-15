@@ -23,6 +23,8 @@ const (
 	UpdatesThing    ThingKind = "updates"
 	EmailThing      ThingKind = "email"
 	ExportThing     ThingKind = "documentation export"
+	// LanvoyThing is the Lanvoy machine itself, which has no page.
+	LanvoyThing ThingKind = "Lanvoy machine"
 )
 
 // Thing is what a flag is on.
@@ -97,6 +99,7 @@ var lanvoys = map[string]Thing{
 	"updates":              {Kind: UpdatesThing, Name: "Lanvoy's updates"},
 	"mail":                 {Kind: EmailThing, Name: "Lanvoy's email"},
 	"documentation export": {Kind: ExportThing, Name: "Lanvoy's documentation export"},
+	"lanvoy machine":       {Kind: LanvoyThing, Name: "the Lanvoy machine"},
 }
 
 // firstNumber returns the number after a subject's kind, or zero.

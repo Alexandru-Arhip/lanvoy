@@ -324,6 +324,33 @@ describe("the flags page", () => {
     expect(screen.queryByRole("link", { name: "Email settings" })).toBeNull();
   });
 
+  test("one on the Lanvoy machine names it, with no page to open", async () => {
+    renderApp("/flags", [
+      session,
+      flagsAnswer([
+        {
+          ...backups,
+          subject: "lanvoy machine",
+          kind: "lanvoy machine",
+          level: "attention",
+          message:
+            "The Lanvoy machine falls short of its production requirements. 4 GB of memory; production needs 8 GB. An evaluation can leave this flag.",
+          thing: { kind: "Lanvoy machine", name: "the Lanvoy machine" },
+        },
+      ]),
+    ]);
+    const item = await screen.findByText(
+      /4 GB of memory; production needs 8 GB/,
+    );
+    const flag = item.closest("li");
+    expect(flag?.textContent).toContain("the Lanvoy machine");
+    expect(
+      within(flag as HTMLElement).queryByRole("link", {
+        name: "the Lanvoy machine",
+      }),
+    ).toBeNull();
+  });
+
   test("with no flags, the page says nothing needs someone", async () => {
     renderApp("/flags", [session, flagsAnswer([])]);
     expect(

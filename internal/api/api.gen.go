@@ -614,6 +614,7 @@ const (
 	FlagThingKindDocumentationExport FlagThingKind = "documentation export"
 	FlagThingKindEmail               FlagThingKind = "email"
 	FlagThingKindKubernetesCluster   FlagThingKind = "kubernetes cluster"
+	FlagThingKindLanvoyMachine       FlagThingKind = "Lanvoy machine"
 	FlagThingKindMachine             FlagThingKind = "machine"
 	FlagThingKindSubnet              FlagThingKind = "subnet"
 	FlagThingKindUpdates             FlagThingKind = "updates"
@@ -633,6 +634,8 @@ func (e FlagThingKind) Valid() bool {
 	case FlagThingKindEmail:
 		return true
 	case FlagThingKindKubernetesCluster:
+		return true
+	case FlagThingKindLanvoyMachine:
 		return true
 	case FlagThingKindMachine:
 		return true
