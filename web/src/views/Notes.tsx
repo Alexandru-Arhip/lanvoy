@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { type ReactNode, useState } from "react";
 
 import { $api, message } from "../api/client";
 import { when } from "../format";
@@ -73,11 +74,33 @@ export function Notes() {
   );
 }
 
-/** One version of a note, as the history keeps it, with the one before. */
+/** The line a redacted version shows in place of its text. */
+function Redacted({ change }: { change: number }): ReactNode {
+  return (
+    <p className="muted" data-testid="redacted">
+      Redacted, as{" "}
+      <Link to="/changes/$change" params={{ change }}>
+        change {change}
+      </Link>{" "}
+      records.
+    </p>
+  );
+}
+
+/**
+ * One version of a note, as the history keeps it, with the one before. An
+ * admin can redact an earlier version that holds a secret.
+ */
 export function NoteVersion() {
   const { version } = noteVersionRoute.useParams();
+  const navigate = useNavigate();
   const v = $api.useQuery("get", "/note-versions/{version}", {
     params: { path: { version } },
+  });
+  const session = $api.useQuery("get", "/session");
+  const redact = $api.useMutation("post", "/note-versions/{version}/redact", {
+    onSuccess: (p) =>
+      navigate({ to: "/changes/$change", params: { change: p.change } }),
   });
   if (v.isError) {
     return <p role="alert">{message(v.error)}</p>;
@@ -100,17 +123,46 @@ export function NoteVersion() {
           Saved past a warning that it looks like it holds a secret.
         </p>
       )}
-      {d.text === "" ? (
+      {d.redactedBy !== undefined ? (
+        <Redacted change={d.redactedBy} />
+      ) : d.text === "" ? (
         <p className="muted">This version removed the note.</p>
       ) : (
         <NoteText text={d.text} />
       )}
-      {d.previous !== "" && (
+      {(d.previous !== "" || d.previousRedactedBy !== undefined) && (
         <details>
           <summary>The version before</summary>
-          <NoteText text={d.previous} />
+          {d.previousRedactedBy !== undefined ? (
+            <Redacted change={d.previousRedactedBy} />
+          ) : (
+            <NoteText text={d.previous} />
+          )}
         </details>
       )}
+      {session.data?.role === "admin" &&
+        !d.current &&
+        d.redactedBy === undefined && (
+          <section data-testid="redact">
+            <h2>Redact this version</h2>
+            <p>
+              If it holds a secret, its text can give way to a line naming the
+              change, for good, while its author and time stay. The secret must
+              still be changed wherever it is used, since everyone could read
+              it.
+            </p>
+            {redact.isError && <p role="alert">{message(redact.error)}</p>}
+            <button
+              type="button"
+              disabled={redact.isPending}
+              onClick={() => {
+                redact.mutate({ params: { path: { version } } });
+              }}
+            >
+              Preview the redaction
+            </button>
+          </section>
+        )}
     </>
   );
 }

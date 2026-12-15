@@ -1,7 +1,8 @@
-// Package copies reaches the copies of a replaced name beyond the record's
-// rows, as design/concepts/security.md describes under "Personal data": the
-// database's files and write-ahead log, the update snapshots, the backups
-// and the export. Each is a step of the replacement.
+// Package copies reaches the copies of what a replaced name or a redacted
+// note's version removes, beyond the record's rows, as
+// design/concepts/record.md describes under "Removing what Lanvoy wrote":
+// the database's files and write-ahead log, the update snapshots, the
+// backups and the export. Each is a step of the change that removes it.
 package copies
 
 import (
@@ -16,9 +17,22 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 )
 
-// Tables are the tables that hold people's names and user names, which the
-// replacement rewrites whole.
-const Tables = "accounts.people, accounts.accounts, accounts.account_requests, accounts.ssh_keys, accounts.key_lines, live.machine_accounts, live.machines"
+// NameTables are the tables that hold people's names and user names, which
+// a replacement rewrites whole.
+const NameTables = "accounts.people, accounts.accounts, accounts.account_requests, accounts.ssh_keys, accounts.key_lines, live.machine_accounts, live.machines"
+
+// NoteTables are the tables that hold notes' text, which a redaction
+// rewrites whole.
+const NoteTables = "history.note_edits, facts.notes"
+
+// removal is what a change removes, as its copies see it.
+type removal struct {
+	tables string // The tables that held it.
+	what   string // As the steps name it, such as "the name".
+	event  string // The change, such as "the replacement".
+	// at is when it was removed; zero before.
+	at func(context.Context) (time.Time, error)
+}
 
 // Snapshots are the update snapshots of the Lanvoy machine.
 type Snapshots interface {
@@ -40,7 +54,7 @@ type Export interface {
 	ExportFresh(ctx context.Context) error
 }
 
-// Service gives the replacement its steps for the copies.
+// Service gives a replacement or a redaction its steps for the copies.
 type Service struct {
 	db        *pgxpool.Pool
 	snapshots Snapshots
@@ -55,20 +69,33 @@ func New(db *pgxpool.Pool, snapshots Snapshots, b Backups, e Export) *Service {
 }
 
 // CopySteps returns the steps that reach the copies, once person's name is
-// replaced at the request of by. They are the same however far a run got,
-// so a retry finds them again.
+// replaced at the request of by.
 func (s *Service) CopySteps(ctx context.Context, person, by int64) ([]changes.Step, error) {
-	replaced, err := s.replacedAt(ctx, person)
+	return s.steps(ctx, removal{tables: NameTables, what: "the name", event: "the replacement",
+		at: func(ctx context.Context) (time.Time, error) { return s.replacedAt(ctx, person) }}, by)
+}
+
+// NoteCopySteps returns the steps that reach the copies, once the note's
+// version edit is redacted at the request of by.
+func (s *Service) NoteCopySteps(ctx context.Context, edit, by int64) ([]changes.Step, error) {
+	return s.steps(ctx, removal{tables: NoteTables, what: "the text", event: "the redaction",
+		at: func(ctx context.Context) (time.Time, error) { return s.redactedAt(ctx, edit) }}, by)
+}
+
+// steps returns the steps that reach the copies of what r removes. They are
+// the same however far a run got, so a retry finds them again.
+func (s *Service) steps(ctx context.Context, r removal, by int64) ([]changes.Step, error) {
+	removed, err := r.at(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// The backups written before the replacement keep the name; the oldest
-	// is named, which no later backup changes.
+	// The backups written before keep what was removed; the oldest is
+	// named, which no later backup changes.
 	before := time.Now()
-	if !replaced.IsZero() {
-		before = replaced
+	if !removed.IsZero() {
+		before = removed
 	}
-	rewrite := &rewriteStep{s: s}
+	rewrite := &rewriteStep{s: s, r: r}
 	if s.backups != nil {
 		oldest, ok, err := s.backups.Oldest(ctx, before)
 		if err != nil {
@@ -80,12 +107,12 @@ func (s *Service) CopySteps(ctx context.Context, person, by int64) ([]changes.St
 	}
 	steps := []changes.Step{rewrite}
 	if s.snapshots != nil && s.snapshots.Snapshots() {
-		steps = append(steps, &snapshotsStep{s: s, person: person})
+		steps = append(steps, &snapshotsStep{s: s, r: r})
 	}
 	if s.backups != nil {
 		switch d, err := s.backups.Current(ctx); {
 		case err == nil:
-			steps = append(steps, &backupStep{s: s, person: person, by: by, destination: d})
+			steps = append(steps, &backupStep{s: s, r: r, by: by, destination: d})
 		case !errors.Is(err, backups.ErrNoDestination):
 			return nil, err
 		}
@@ -104,8 +131,17 @@ func (s *Service) CopySteps(ctx context.Context, person, by int64) ([]changes.St
 
 // replacedAt is when person's name was replaced; zero before.
 func (s *Service) replacedAt(ctx context.Context, person int64) (time.Time, error) {
+	return s.when(ctx, "SELECT replaced_at FROM accounts.people WHERE id = $1", person)
+}
+
+// redactedAt is when the note's version edit was redacted; zero before.
+func (s *Service) redactedAt(ctx context.Context, edit int64) (time.Time, error) {
+	return s.when(ctx, "SELECT redacted_at FROM history.note_edits WHERE id = $1", edit)
+}
+
+func (s *Service) when(ctx context.Context, query string, id int64) (time.Time, error) {
 	var at *time.Time
-	if err := s.db.QueryRow(ctx, "SELECT replaced_at FROM accounts.people WHERE id = $1", person).Scan(&at); err != nil {
+	if err := s.db.QueryRow(ctx, query, id).Scan(&at); err != nil {
 		return time.Time{}, err
 	}
 	if at == nil {
@@ -114,20 +150,21 @@ func (s *Service) replacedAt(ctx context.Context, person int64) (time.Time, erro
 	return *at, nil
 }
 
-// rewriteStep rewrites the tables that held the name, so no old version of
-// a row stays in their files, then switches the write-ahead log and forces
-// a checkpoint, so the files that hold it are recycled.
+// rewriteStep rewrites the tables that held what was removed, so no old
+// version of a row stays in their files, then switches the write-ahead log
+// and forces a checkpoint, so the files that hold it are recycled.
 type rewriteStep struct {
 	s      *Service
+	r      removal
 	oldest *backups.Entry // The oldest backup written before, if any.
 }
 
 func (st *rewriteStep) Name() string {
-	name := "Rewrite the tables that held the name, so it leaves the database's files, then switch the write-ahead log and force a checkpoint, " +
-		"so it leaves the log once its files are recycled"
+	name := fmt.Sprintf("Rewrite the tables that held %s, so it leaves the database's files, then switch the write-ahead log and force a checkpoint, "+
+		"so it leaves the log once its files are recycled", st.r.what)
 	if st.oldest != nil {
-		name += fmt.Sprintf(". The backups written before keep the name until the company's retention removes them; the oldest is %s in %s at %s, from %s",
-			st.oldest.Object, st.oldest.Bucket, st.oldest.Endpoint, st.oldest.At.UTC().Format("2 January 2006"))
+		name += fmt.Sprintf(". The backups written before keep %s until the company's retention removes them; the oldest is %s in %s at %s, from %s",
+			st.r.what, st.oldest.Object, st.oldest.Bucket, st.oldest.Endpoint, st.oldest.At.UTC().Format("2 January 2006"))
 	}
 	return name
 }
@@ -140,7 +177,7 @@ func (st *rewriteStep) Done(context.Context) (bool, error) { return false, nil }
 
 // Do runs each statement apart: VACUUM refuses a transaction.
 func (st *rewriteStep) Do(ctx context.Context) error {
-	for _, statement := range []string{"VACUUM (FULL) " + Tables, "SELECT pg_switch_wal()", "CHECKPOINT"} {
+	for _, statement := range []string{"VACUUM (FULL) " + st.r.tables, "SELECT pg_switch_wal()", "CHECKPOINT"} {
 		if _, err := st.s.db.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("%s: %w", statement, err)
 		}
@@ -150,42 +187,42 @@ func (st *rewriteStep) Do(ctx context.Context) error {
 
 func (st *rewriteStep) Check(context.Context) error { return nil }
 
-// snapshotsStep deletes the update snapshots taken before the replacement:
+// snapshotsStep deletes the update snapshots taken before the removal:
 // each holds the record as it was.
 type snapshotsStep struct {
-	s      *Service
-	person int64
+	s *Service
+	r removal
 }
 
 func (st *snapshotsStep) Name() string {
-	return "Delete the update snapshots of the Lanvoy machine taken before the replacement, except the one it runs from"
+	return "Delete the update snapshots of the Lanvoy machine taken before " + st.r.event + ", except the one it runs from"
 }
 
-// Effects: an update taken back returns to its own snapshot, which the
-// replacement does not reach; the older ones go for good.
+// Effects: the snapshots taken before go for good.
 func (st *snapshotsStep) Effects() changes.Effects {
-	return changes.Effects{Destroys: []string{"the update snapshots taken before the replacement"}}
+	return changes.Effects{Destroys: []string{"the update snapshots taken before " + st.r.event}}
 }
 
 func (st *snapshotsStep) Done(context.Context) (bool, error) { return false, nil }
 
 func (st *snapshotsStep) Do(ctx context.Context) error {
-	at, err := st.s.replacedAt(ctx, st.person)
+	at, err := st.r.at(ctx)
 	if err != nil {
 		return err
 	}
 	if at.IsZero() {
-		return errors.New("the name is not replaced yet")
+		return fmt.Errorf("%s has not happened yet", st.r.event)
 	}
 	return st.s.snapshots.DeleteSnapshots(ctx, at)
 }
 
 func (st *snapshotsStep) Check(context.Context) error { return nil }
 
-// backupStep takes a fresh backup, which holds the label alone.
+// backupStep takes a fresh backup, which no longer holds what was removed.
 type backupStep struct {
 	s           *Service
-	person, by  int64
+	r           removal
+	by          int64
 	destination backups.DestinationInfo
 }
 
@@ -195,9 +232,9 @@ func (st *backupStep) Name() string {
 
 func (st *backupStep) Effects() changes.Effects { return changes.Effects{} }
 
-// Done: a backup written since the replacement holds the label already.
+// Done: a backup written since the removal no longer holds it.
 func (st *backupStep) Done(ctx context.Context) (bool, error) {
-	at, err := st.s.replacedAt(ctx, st.person)
+	at, err := st.r.at(ctx)
 	if err != nil || at.IsZero() {
 		return false, err
 	}
@@ -214,13 +251,13 @@ func (st *backupStep) Do(ctx context.Context) error {
 func (st *backupStep) Check(ctx context.Context) error {
 	done, err := st.Done(ctx)
 	if err == nil && !done {
-		err = errors.New("no backup since the replacement succeeded")
+		err = fmt.Errorf("no backup since %s succeeded", st.r.event)
 	}
 	return err
 }
 
 // exportStep writes a fresh export and removes the earlier ones Lanvoy
-// wrote, which hold the name.
+// wrote, which hold what was removed.
 type exportStep struct {
 	s     *Service
 	place string

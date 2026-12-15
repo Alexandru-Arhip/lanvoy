@@ -198,3 +198,62 @@ func TestTheFreshBackupLeavesTheStepsAsTheyWereWithoutAnEarlierOne(t *testing.T)
 		t.Errorf("a retry finds %q, %v; want %q", stepNames(after), err, stepNames(before))
 	}
 }
+
+func TestARedactionRewritesTheNotesTables(t *testing.T) {
+	t.Parallel()
+	db := recordtest.New(t)
+	ctx := t.Context()
+	var grace, edit, change int64
+	if err := db.Superuser.QueryRow(ctx, "INSERT INTO accounts.people (name) VALUES ('Grace Example') RETURNING id").Scan(&grace); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"first", "second"} {
+		if err := db.Superuser.QueryRow(ctx, `
+			INSERT INTO history.note_edits (recorded_at, thing, thing_name, version, body)
+			VALUES (now(), 'company', 'the company', (SELECT count(*) + 1 FROM history.note_edits), $1) RETURNING id`, body).Scan(&edit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit-- // The first version, which the note no longer stands at.
+	if _, err := db.Superuser.Exec(ctx, "INSERT INTO facts.notes (thing, body, version, edited_at) VALUES ('company', 'second', 2, now())"); err != nil {
+		t.Fatal(err)
+	}
+	snapshots := &fakeSnapshots{}
+	steps, err := New(db.Core, snapshots, nil, nil).NoteCopySteps(ctx, edit, 0)
+	if err != nil || len(steps) != 2 || !strings.HasPrefix(steps[0].Name(), "Rewrite the tables that held the text,") ||
+		steps[1].Name() != "Delete the update snapshots of the Lanvoy machine taken before the redaction, except the one it runs from" {
+		t.Fatalf("the steps are %q, %v", stepNames(steps), err)
+	}
+	// Before the redaction, no snapshot goes.
+	if err := steps[1].Do(ctx); err == nil || len(snapshots.before) != 0 {
+		t.Errorf("deleting snapshots before the redaction: %v, %v", err, snapshots.before)
+	}
+	if err := db.Superuser.QueryRow(ctx, `
+		INSERT INTO history.changes (recorded_at, requested_by, action, parameters, targets, access)
+		VALUES (now(), $1, 'redact-note-version', '{}', '{note version:1}', true) RETURNING id`, grace).Scan(&change); err != nil {
+		t.Fatal(err)
+	}
+	var redacted time.Time
+	if err := db.Core.QueryRow(ctx, "SELECT history.redact_note_edit($1, $2)", edit, change).Scan(&redacted); err != nil {
+		t.Fatal(err)
+	}
+	filenodes := func() []uint32 {
+		var versions, notes uint32
+		if err := db.Core.QueryRow(ctx, "SELECT pg_relation_filenode('history.note_edits'), pg_relation_filenode('facts.notes')").Scan(&versions, &notes); err != nil {
+			t.Fatal(err)
+		}
+		return []uint32{versions, notes}
+	}
+	before := filenodes()
+	for _, step := range steps {
+		if err := step.Do(ctx); err != nil {
+			t.Fatalf("%s: %v", step.Name(), err)
+		}
+	}
+	if after := filenodes(); after[0] == before[0] || after[1] == before[1] {
+		t.Errorf("the versions and the notes stay in their files %v, now %v: they were not both rewritten", before, after)
+	}
+	if len(snapshots.before) != 1 || !snapshots.before[0].Equal(redacted) {
+		t.Errorf("the snapshots deleted are those before %v, want before %v", snapshots.before, redacted)
+	}
+}

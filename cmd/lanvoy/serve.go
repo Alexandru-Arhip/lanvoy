@@ -144,9 +144,12 @@ func serveCommand(ctx context.Context, getenv func(string) string, t *terminal) 
 	exporter := export.New(pool, box, world, fl, mach, backup, mailer, term, acc, certs)
 	exporter.OnChange(func() { broker.Publish(events.Event{Kind: events.Export}) })
 	maps.Copy(kinds, exporter.Kinds())
-	// Replacing a name reaches the copies Lanvoy wrote beyond the record's
-	// rows.
-	acc.UseCopies(copies.New(pool, upd, backup, exporter))
+	// Replacing a name, or redacting a note's version, reaches the copies
+	// Lanvoy wrote beyond the record's rows.
+	cop := copies.New(pool, upd, backup, exporter)
+	acc.UseCopies(cop)
+	nts.UseCopies(cop)
+	maps.Copy(kinds, nts.Kinds())
 	engine := changes.New(pool, acc, kinds)
 	upd.UseEngine(engine)
 	engine.OnChange(func(id int64) { broker.Publish(events.Event{Kind: events.Change, ID: id}) })

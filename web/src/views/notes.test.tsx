@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -165,7 +166,7 @@ describe("a note", () => {
     ).toBeTruthy();
   });
 
-  test("that looks like it holds a secret says what, and that it is kept for good, before Save anyway", async () => {
+  test("that looks like it holds a secret says what, and that the history keeps it, before Save anyway", async () => {
     const requests = renderApp(
       `/trace?thing=${encodeURIComponent(web)}`,
       traceAnswers({
@@ -180,7 +181,7 @@ describe("a note", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save the note" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(
-      "can never be removed: the history keeps every version for good",
+      "the history keeps every version: only an admin can redact one later",
     );
     expect(alert.textContent).toContain("Line 2: a value given to “password”");
     fireEvent.click(within(alert).getByRole("button", { name: "Save anyway" }));
@@ -334,6 +335,164 @@ describe("the Notes page", () => {
     expect(
       screen.getByRole("link", { name: "Open lab-1" }).getAttribute("href"),
     ).toBe("/machines/3");
+  });
+});
+
+describe("a note's version", () => {
+  const version = {
+    id: 7,
+    thing: "machine:3",
+    thingName: "lab-1",
+    text: "Runs the shop.\nroot password=Summer2026",
+    previous: "Runs the shop.",
+    version: 2,
+    who: "Ada Example",
+    at: "2026-12-10T10:00:00Z",
+    warned: true,
+    current: false,
+  };
+  const change = {
+    change: 12,
+    requestedBy: { id: 1, name: "Grace Example" },
+    state: "previewed",
+    undoes: 0,
+    approvalReasons: ["it changes access"],
+    runs: [],
+    steps: [
+      {
+        position: 1,
+        name: "Redact version 2 of the note on lab-1",
+        stops: [],
+        destroys: [],
+        undoable: false,
+        result: "not run",
+        reason: "",
+      },
+    ],
+  };
+
+  test("an earlier one an admin redacts, previewed as a change", async () => {
+    const requests = renderApp("/notes/versions/7", [
+      session,
+      { method: "GET", path: "/note-versions/7", status: 200, body: version },
+      {
+        method: "POST",
+        path: "/note-versions/7/redact",
+        status: 201,
+        body: change,
+      },
+      { method: "GET", path: "/changes/12", status: 200, body: change },
+    ]);
+    expect((await screen.findByTestId("redact")).textContent).toContain(
+      "must still be changed wherever it is used",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Preview the redaction" }),
+    );
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) =>
+            r.method === "POST" && r.path === "/api/v1/note-versions/7/redact",
+        ),
+      ).toBe(true);
+    });
+    expect(
+      await screen.findByText("Redact version 2 of the note on lab-1"),
+    ).toBeTruthy();
+  });
+
+  test("redacted shows the change in place of its text, and offers nothing", async () => {
+    renderApp("/notes/versions/7", [
+      session,
+      {
+        method: "GET",
+        path: "/note-versions/7",
+        status: 200,
+        body: { ...version, text: "", redactedBy: 12 },
+      },
+    ]);
+    const line = await screen.findByTestId("redacted");
+    expect(line.textContent).toBe("Redacted, as change 12 records.");
+    expect(
+      screen.getByRole("link", { name: "change 12" }).getAttribute("href"),
+    ).toBe("/changes/12");
+    expect(document.body.textContent).not.toContain("Summer2026");
+    expect(screen.queryByTestId("redact")).toBeNull();
+  });
+
+  test("open as a redaction runs, shows it once the note's event comes", async () => {
+    const sockets: { onmessage: ((e: { data: string }) => void) | null }[] = [];
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        onopen: (() => void) | null = null;
+        onmessage: ((e: { data: string }) => void) | null = null;
+        onclose: (() => void) | null = null;
+        constructor() {
+          sockets.push(this);
+        }
+        close() {
+          // Nothing to end.
+        }
+      },
+    );
+    const answer = {
+      method: "GET",
+      path: "/note-versions/7",
+      status: 200,
+      body: version as object,
+    };
+    renderApp("/notes/versions/7", [session, answer]);
+    await screen.findByText(/root password=Summer2026/);
+    answer.body = { ...version, text: "", redactedBy: 12 };
+    act(() => {
+      for (const s of sockets) {
+        s.onmessage?.({ data: JSON.stringify({ kind: "note", id: 0 }) });
+      }
+    });
+    expect((await screen.findByTestId("redacted")).textContent).toContain(
+      "change 12",
+    );
+  });
+
+  test("the current one offers no redaction", async () => {
+    renderApp("/notes/versions/7", [
+      session,
+      {
+        method: "GET",
+        path: "/note-versions/7",
+        status: 200,
+        body: { ...version, current: true },
+      },
+    ]);
+    await screen.findByRole("heading", {
+      name: "Version 2 of the note on lab-1",
+    });
+    expect(screen.queryByTestId("redact")).toBeNull();
+  });
+
+  test("after a redacted one shows the change as the version before, and offers an engineer nothing", async () => {
+    renderApp("/notes/versions/8", [
+      { ...session, body: { ...session.body, role: "engineer" } },
+      {
+        method: "GET",
+        path: "/note-versions/8",
+        status: 200,
+        body: {
+          ...version,
+          id: 8,
+          version: 3,
+          previous: "",
+          previousRedactedBy: 12,
+          text: "Runs the shop.",
+          warned: false,
+        },
+      },
+    ]);
+    fireEvent.click(await screen.findByText("The version before"));
+    expect(screen.getByTestId("redacted").textContent).toContain("change 12");
+    expect(screen.queryByTestId("redact")).toBeNull();
   });
 });
 
