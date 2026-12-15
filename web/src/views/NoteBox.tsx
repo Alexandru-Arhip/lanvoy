@@ -152,14 +152,15 @@ export function NoteBox({
             Plain text, with # and ## for headings, **bold**, *italic*, `code`,
             ``` around a block of code, - or 1. for lists, and [text](https://…)
             for links. Never a password or a key: the history keeps every
-            version for good. {draft.text.length} of {maxLength} characters.
+            version. {draft.text.length} of {maxLength} characters.
           </p>
           {findings && (
             <div className="notice attn" role="alert">
               <p>
                 <strong>This note looks like it holds a secret.</strong> Once
-                saved, it can never be removed: the history keeps every version
-                for good, and nobody may change the history.
+                saved, everyone can read it, and the history keeps every
+                version: only an admin can redact one later, and the secret
+                would still need changing.
               </p>
               <ul>
                 {findings.map((f) => (

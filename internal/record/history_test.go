@@ -10,7 +10,9 @@ import (
 )
 
 // tooMuchPower lists the history tables on which the core's role holds any
-// right beyond reading and adding rows.
+// right beyond reading and adding rows. A redaction rewrites the note edits,
+// which MAINTAIN allows without changing a row; that table alone is let
+// have it.
 const tooMuchPower = `
 	SELECT c.oid::regclass::text
 	FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -20,7 +22,7 @@ const tooMuchPower = `
 	    OR has_table_privilege($1, c.oid, 'TRUNCATE')
 	    OR has_table_privilege($1, c.oid, 'REFERENCES')
 	    OR has_table_privilege($1, c.oid, 'TRIGGER')
-	    OR has_table_privilege($1, c.oid, 'MAINTAIN'))
+	    OR has_table_privilege($1, c.oid, 'MAINTAIN') AND c.oid <> 'history.note_edits'::regclass)
 	ORDER BY 1`
 
 func TestTheCoreAddsAndReadsHistory(t *testing.T) {
@@ -151,6 +153,8 @@ func TestEveryHistoryTableIsGuarded(t *testing.T) {
 	t.Parallel()
 	db := recordtest.New(t)
 
+	// The note edits have a guard of their own, which lets a redaction
+	// through history.redact_note_edit and refuses every other edit.
 	const unguarded = `
 		SELECT c.oid::regclass::text
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -159,7 +163,8 @@ func TestEveryHistoryTableIsGuarded(t *testing.T) {
 		      EXISTS (SELECT FROM pg_trigger WHERE tgrelid = c.oid AND tgenabled <> 'D'
 		              AND tgname = 'stamp' AND tgfoid = 'history.stamp'::regproc)
 		  AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid = c.oid AND tgenabled <> 'D'
-		              AND tgname = 'refuse_edit' AND tgfoid = 'history.refuse_edit'::regproc)
+		              AND tgname = 'refuse_edit' AND tgfoid = CASE WHEN c.oid = 'history.note_edits'::regclass
+		                  THEN 'history.refuse_note_edit'::regproc ELSE 'history.refuse_edit'::regproc END)
 		  AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid = c.oid AND tgenabled <> 'D'
 		              AND tgname = 'refuse_truncate' AND tgfoid = 'history.refuse_edit'::regproc))
 		ORDER BY 1`

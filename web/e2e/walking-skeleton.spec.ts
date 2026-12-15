@@ -1311,17 +1311,24 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   await adaField.fill(`${before}\nThe console password=walk-2026`);
   await adaNote.getByRole("button", { name: "Save the note" }).click();
   const secretWarning = adaNote.getByRole("alert");
-  await expect(secretWarning).toContainText("can never be removed");
+  await expect(secretWarning).toContainText(
+    "only an admin can redact one later",
+  );
   await expect(secretWarning).toContainText(
     "Line 9: a value given to “password”",
   );
+  // Ada saves it anyway, then takes the password out; an admin redacts the
+  // version that held it below.
+  await secretWarning.getByRole("button", { name: "Save anyway" }).click();
+  await expect(adaNote).toContainText("Version 2, saved by Ada Example");
+  await adaNote.getByRole("button", { name: "Edit the note" }).click();
   await adaField.fill(`${before}\nThe console's password is in the vault.`);
   await adaNote.getByRole("button", { name: "Save the note" }).click();
-  await expect(adaNote).toContainText("Version 2, saved by Ada Example");
+  await expect(adaNote).toContainText("Version 3, saved by Ada Example");
   await expect(lab1Note).toContainText(
     "The console's password is in the vault.",
   );
-  await expect(lab1Note).toContainText("Version 2, saved by Ada Example");
+  await expect(lab1Note).toContainText("Version 3, saved by Ada Example");
   await goTo(page, "Records", "Notes");
   const companyNote = page.getByRole("region", { name: "The company's note" });
   await companyNote.getByRole("button", { name: "Write a note" }).click();
@@ -1357,7 +1364,10 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
   const adaEdit = page
     .getByRole("row")
     .filter({ hasText: "note edit" })
-    .filter({ hasText: /Edited the note on lab-1: 9 lines, was 8/ });
+    .filter({
+      hasText:
+        /Edited the note on lab-1: 9 lines, was 8, saved past a warning of a secret/,
+    });
   await expect(adaEdit).toContainText("Ada Example");
   await adaEdit.getByRole("link", { name: "note edit" }).click();
   await expect(
@@ -2019,6 +2029,70 @@ test("the walking skeleton works from a browser", async ({ page, browser }) => {
         "-c",
         "base=$PGDATA/base/$(psql -U postgres -tAc \"SELECT oid FROM pg_database WHERE datname = 'lanvoy_e2e'\"); " +
           "grep -rlaF 'Ada Example' \"$base\" || true",
+      ],
+      { encoding: "utf8" },
+    ).trim(),
+  ).toBe("");
+
+  // Redacting a note's version: Ada's version 2 of lab-1's note, which she
+  // saved past the warning with the console's password, gives way to a line
+  // naming the change, its author and time kept. The password is then in no
+  // file of the walk's database, and a fresh export replaced the earlier
+  // ones again.
+  onLab1With(
+    "sudo -u docs touch /home/docs/lanvoy/lanvoy-documentation-2026-01-02.zip",
+  );
+  const heldVersion = async () => {
+    await goTo(page, "History");
+    await page
+      .getByRole("listbox", { name: "Kinds" })
+      .selectOption(["note edit"]);
+    await page.getByRole("button", { name: "Filter" }).click();
+    await page
+      .getByRole("row")
+      .filter({ hasText: /lab-1: 9 lines, was 8, saved past a warning/ })
+      .getByRole("link", { name: "note edit" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Version 2 of the note on lab-1" }),
+    ).toBeVisible();
+  };
+  await heldVersion();
+  await expect(page.getByRole("main")).toContainText("password=walk-2026");
+  await page.getByRole("button", { name: "Preview the redaction" }).click();
+  await expect(
+    page.getByText(
+      /^Redact version 2 of the note on lab-1, saved by former engineer \d+ on .*must still be changed wherever it is used/,
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/^Rewrite the tables that held the text/),
+  ).toBeVisible();
+  await approveOwn(page);
+  await startAndSucceed(page, 120_000);
+  await heldVersion();
+  await expect(page.getByTestId("redacted")).toContainText(
+    "Redacted, as change",
+  );
+  await expect(page.getByRole("main")).not.toContainText("walk-2026");
+  await expect(
+    page.getByRole("button", { name: "Preview the redaction" }),
+  ).toHaveCount(0);
+  expect(onLab1With("sudo ls /home/docs/lanvoy")).not.toContain("2026-01-02");
+  expect(
+    execFileSync(
+      "docker",
+      [
+        "compose",
+        "-f",
+        "../compose.yaml",
+        "exec",
+        "-T",
+        "postgres",
+        "sh",
+        "-c",
+        "base=$PGDATA/base/$(psql -U postgres -tAc \"SELECT oid FROM pg_database WHERE datname = 'lanvoy_e2e'\"); " +
+          "grep -rlaF 'walk-2026' \"$base\" || true",
       ],
       { encoding: "utf8" },
     ).trim(),

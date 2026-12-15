@@ -3803,12 +3803,21 @@ type NoteSecrets struct {
 // NoteVersion defines model for NoteVersion.
 type NoteVersion struct {
 	At time.Time `json:"at"`
-	Id int64     `json:"id"`
+
+	// Current Whether it is the note as it stands.
+	Current bool  `json:"current"`
+	Id      int64 `json:"id"`
 
 	// Previous The version before, empty for the first.
 	Previous string `json:"previous"`
-	Text     string `json:"text"`
-	Thing    string `json:"thing"`
+
+	// PreviousRedactedBy The change that redacted the version before.
+	PreviousRedactedBy *int64 `json:"previousRedactedBy,omitempty"`
+
+	// RedactedBy The change that redacted it, whose text is then empty.
+	RedactedBy *int64 `json:"redactedBy,omitempty"`
+	Text       string `json:"text"`
+	Thing      string `json:"thing"`
 
 	// ThingName The thing's name when the version was saved.
 	ThingName string `json:"thingName"`
@@ -5425,6 +5434,9 @@ type ServerInterface interface {
 	// GetNoteVersion One version of a note, as the history keeps it
 	// (GET /note-versions/{version})
 	GetNoteVersion(w http.ResponseWriter, r *http.Request, version int64)
+	// PreviewRedactNoteVersion Preview redacting an earlier version of a note that holds a secret
+	// (POST /note-versions/{version}/redact)
+	PreviewRedactNoteVersion(w http.ResponseWriter, r *http.Request, version int64)
 	// ListNotes Every note, with the thing it is on
 	// (GET /notes)
 	ListNotes(w http.ResponseWriter, r *http.Request)
@@ -8804,6 +8816,32 @@ func (siw *ServerInterfaceWrapper) GetNoteVersion(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewRedactNoteVersion operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRedactNoteVersion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "version" -------------
+	var version int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "version", r.PathValue("version"), &version, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRedactNoteVersion(w, r, version)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListNotes operation middleware
 func (siw *ServerInterfaceWrapper) ListNotes(w http.ResponseWriter, r *http.Request) {
 
@@ -10096,6 +10134,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/note", wrapper.GetNote)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/note", wrapper.SaveNote)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/note-versions/{version}", wrapper.GetNoteVersion)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/note-versions/{version}/redact", wrapper.PreviewRedactNoteVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/documentation", wrapper.GetDocumentationIndex)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/documentation/{page}", wrapper.GetDocumentationPage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/documentation/archive/{format}", wrapper.DownloadDocumentation)
@@ -17901,6 +17940,98 @@ func (response GetNoteVersion404JSONResponse) VisitGetNoteVersionResponse(w http
 	return err
 }
 
+type PreviewRedactNoteVersionRequestObject struct {
+	Version int64 `json:"version"`
+}
+
+type PreviewRedactNoteVersionResponseObject interface {
+	VisitPreviewRedactNoteVersionResponse(w http.ResponseWriter) error
+}
+
+type PreviewRedactNoteVersion201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRedactNoteVersion201JSONResponse) VisitPreviewRedactNoteVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRedactNoteVersion401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRedactNoteVersion401JSONResponse) VisitPreviewRedactNoteVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRedactNoteVersion403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewRedactNoteVersion403JSONResponse) VisitPreviewRedactNoteVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRedactNoteVersion404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRedactNoteVersion404JSONResponse) VisitPreviewRedactNoteVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRedactNoteVersion409JSONResponse struct{ ConflictJSONResponse }
+
+func (response PreviewRedactNoteVersion409JSONResponse) VisitPreviewRedactNoteVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRedactNoteVersion422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRedactNoteVersion422JSONResponse) VisitPreviewRedactNoteVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListNotesRequestObject struct {
 }
 
@@ -21761,6 +21892,9 @@ type StrictServerInterface interface {
 	// GetNoteVersion One version of a note, as the history keeps it
 	// (GET /note-versions/{version})
 	GetNoteVersion(ctx context.Context, request GetNoteVersionRequestObject) (GetNoteVersionResponseObject, error)
+	// PreviewRedactNoteVersion Preview redacting an earlier version of a note that holds a secret
+	// (POST /note-versions/{version}/redact)
+	PreviewRedactNoteVersion(ctx context.Context, request PreviewRedactNoteVersionRequestObject) (PreviewRedactNoteVersionResponseObject, error)
 	// ListNotes Every note, with the thing it is on
 	// (GET /notes)
 	ListNotes(ctx context.Context, request ListNotesRequestObject) (ListNotesResponseObject, error)
@@ -25423,6 +25557,32 @@ func (sh *strictHandler) GetNoteVersion(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetNoteVersionResponseObject); ok {
 		if err := validResponse.VisitGetNoteVersionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRedactNoteVersion operation middleware
+func (sh *strictHandler) PreviewRedactNoteVersion(w http.ResponseWriter, r *http.Request, version int64) {
+	var request PreviewRedactNoteVersionRequestObject
+
+	request.Version = version
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRedactNoteVersion(ctx, request.(PreviewRedactNoteVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRedactNoteVersion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRedactNoteVersionResponseObject); ok {
+		if err := validResponse.VisitPreviewRedactNoteVersionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

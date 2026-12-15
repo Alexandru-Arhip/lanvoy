@@ -49,6 +49,11 @@ type Version struct {
 	PersonName string
 	At         time.Time
 	Warned     bool
+	// Redacted is the change that redacted the version, whose text is then
+	// empty; zero when it was not. PreviousRedacted is the same for the
+	// version before.
+	Redacted         int64
+	PreviousRedacted int64
 }
 
 // Save is a note to save: Text replaces the note on Thing, whose name is
@@ -99,6 +104,7 @@ var ErrNoVersion = errors.New("no such version of a note")
 type Service struct {
 	db       *pgxpool.Pool
 	onChange []func()
+	copies   Copies
 }
 
 // New returns the notes kept in db.
@@ -178,12 +184,12 @@ func (s *Service) Version(ctx context.Context, id int64) (Version, error) {
 	var v Version
 	err := s.db.QueryRow(ctx, `
 		SELECT e.id, e.thing, e.thing_name, e.body, e.version, coalesce(p.body, ''), coalesce(e.person_id, 0),
-		       coalesce(pp.name, ''), e.recorded_at, e.warned
+		       coalesce(pp.name, ''), e.recorded_at, e.warned, coalesce(e.redacted_by, 0), coalesce(p.redacted_by, 0)
 		FROM history.note_edits e
 		LEFT JOIN history.note_edits p ON p.thing = e.thing AND p.version = e.version - 1
 		LEFT JOIN accounts.people pp ON pp.id = e.person_id
 		WHERE e.id = $1`, id).Scan(&v.ID, &v.Thing, &v.ThingName, &v.Text, &v.Version, &v.Previous, &v.Person,
-		&v.PersonName, &v.At, &v.Warned)
+		&v.PersonName, &v.At, &v.Warned, &v.Redacted, &v.PreviousRedacted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, ErrNoVersion
 	}

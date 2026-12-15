@@ -108,6 +108,39 @@ func (s *Server) GetNoteVersion(ctx context.Context, req GetNoteVersionRequestOb
 	if who == "" {
 		who = "Lanvoy"
 	}
-	return GetNoteVersion200JSONResponse{Id: v.ID, Thing: v.Thing, ThingName: v.ThingName, Text: v.Text, Previous: v.Previous,
-		Version: v.Version, Who: who, At: v.At, Warned: v.Warned}, nil
+	current, err := s.Notes.Note(ctx, v.Thing)
+	if err != nil {
+		return nil, err
+	}
+	out := GetNoteVersion200JSONResponse{Id: v.ID, Thing: v.Thing, ThingName: v.ThingName, Text: v.Text, Previous: v.Previous,
+		Version: v.Version, Who: who, At: v.At, Warned: v.Warned, Current: current.Version == v.Version}
+	if v.Redacted != 0 {
+		out.RedactedBy = &v.Redacted
+	}
+	if v.PreviousRedacted != 0 {
+		out.PreviousRedactedBy = &v.PreviousRedacted
+	}
+	return out, nil
+}
+
+// PreviewRedactNoteVersion previews the change that redacts an earlier
+// version of a note that holds a secret.
+func (s *Server) PreviewRedactNoteVersion(ctx context.Context, req PreviewRedactNoteVersionRequestObject) (PreviewRedactNoteVersionResponseObject, error) {
+	if err := onlyAdmins(ctx, "redact notes"); err != nil {
+		return nil, err
+	}
+	params, err := s.Notes.RedactParametersFor(ctx, req.Version, session(ctx).PersonID)
+	switch {
+	case errors.Is(err, notes.ErrNoVersion):
+		return nil, fail(http.StatusNotFound, err)
+	case errors.Is(err, notes.ErrRedacted), errors.Is(err, notes.ErrCurrentVersion):
+		return nil, fail(http.StatusConflict, err)
+	case err != nil:
+		return nil, err
+	}
+	p, err := s.Engine.Preview(ctx, session(ctx).PersonID, notes.RedactKind, params)
+	if err != nil {
+		return nil, previewError(err)
+	}
+	return PreviewRedactNoteVersion201JSONResponse{PreviewedJSONResponse(preview(p))}, nil
 }

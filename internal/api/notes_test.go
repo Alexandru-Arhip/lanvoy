@@ -59,6 +59,36 @@ func TestANoteIsWrittenAndEditedThroughTheAPI(t *testing.T) {
 		t.Errorf("version 2: %d %s", resp.StatusCode, body)
 	}
 
+	// Saved again without the secret, the version that held it is redacted;
+	// the current one is refused, and a redacted one too.
+	resp, body = f.do(t, http.MethodPut, path, `{"text": "Holds the shop's orders.\nIts password is in the vault.", "from": 3}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("saved without the secret: %d %s", resp.StatusCode, body)
+	}
+	_, body = f.do(t, http.MethodGet, fmt.Sprintf("/history?thing=machine%%3A%d&kind=note+edit", guest), "")
+	entries = decode[[]Entry](t, body)
+	current, held := *entries[0].NoteVersion, *entries[1].NoteVersion
+	if resp, body := f.do(t, http.MethodPost, fmt.Sprintf("/note-versions/%d/redact", current), ""); resp.StatusCode != http.StatusConflict ||
+		!strings.Contains(body, "save the note without the secret first") {
+		t.Errorf("redacting the current version: %d %s", resp.StatusCode, body)
+	}
+	f.runChange(t, fmt.Sprintf("/note-versions/%d/redact", held), "")
+	resp, body = f.do(t, http.MethodGet, fmt.Sprintf("/note-versions/%d", held), "")
+	if v := decode[NoteVersion](t, body); resp.StatusCode != http.StatusOK || v.Text != "" || v.RedactedBy == nil || v.Current ||
+		v.Version != 3 || v.Who != "Grace Example" || !v.Warned || strings.Contains(body, "Summer2026") {
+		t.Errorf("the redacted version: %d %s", resp.StatusCode, body)
+	}
+	resp, body = f.do(t, http.MethodGet, fmt.Sprintf("/note-versions/%d", current), "")
+	if v := decode[NoteVersion](t, body); !v.Current || v.PreviousRedactedBy == nil || v.Previous != "" {
+		t.Errorf("the version after it: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := f.do(t, http.MethodPost, fmt.Sprintf("/note-versions/%d/redact", held), ""); resp.StatusCode != http.StatusConflict {
+		t.Errorf("redacting it again: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := f.do(t, http.MethodPost, "/note-versions/999/redact", ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("redacting a version the history lacks: %d %s", resp.StatusCode, body)
+	}
+
 	// The company's note, and the notes listed with their things.
 	if resp, body := f.do(t, http.MethodPut, "/note?thing=company", `{"text": "Escalate to Grace.", "from": 0}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("the company's note: %d %s", resp.StatusCode, body)

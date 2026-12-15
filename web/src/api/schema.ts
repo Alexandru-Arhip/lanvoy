@@ -2753,6 +2753,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/note-versions/{version}/redact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview redacting an earlier version of a note that holds a secret
+         * @description Only admins may. A change approved like an access change, which
+         *     cannot be undone: the version's text gives way to a line naming the
+         *     change, while its author and time stay, and the copies Lanvoy wrote
+         *     are reached. The note's current version is refused; an ordinary edit
+         *     replaces it first.
+         */
+        post: operations["previewRedactNoteVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documentation": {
         parameters: {
             query?: never;
@@ -3901,6 +3925,18 @@ export interface components {
             at: string;
             /** @description Whether it was saved past a warning of a secret. */
             warned: boolean;
+            /** @description Whether it is the note as it stands. */
+            current: boolean;
+            /**
+             * Format: int64
+             * @description The change that redacted it, whose text is then empty.
+             */
+            redactedBy?: number;
+            /**
+             * Format: int64
+             * @description The change that redacted the version before.
+             */
+            previousRedactedBy?: number;
         };
         DocumentationGroup: {
             name: string;
@@ -9398,6 +9434,26 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    previewRedactNoteVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The version's number, as its history entry gives it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     getDocumentationIndex: {

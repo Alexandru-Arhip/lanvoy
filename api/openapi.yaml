@@ -3087,6 +3087,37 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /note-versions/{version}/redact:
+    post:
+      operationId: previewRedactNoteVersion
+      summary: Preview redacting an earlier version of a note that holds a secret
+      description: |
+        Only admins may. A change approved like an access change, which
+        cannot be undone: the version's text gives way to a line naming the
+        change, while its author and time stay, and the copies Lanvoy wrote
+        are reached. The note's current version is refused; an ordinary edit
+        replaces it first.
+      parameters:
+        - name: version
+          in: path
+          required: true
+          description: The version's number, as its history entry gives it.
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /documentation:
     get:
       operationId: getDocumentationIndex
@@ -4777,7 +4808,7 @@ components:
           $ref: "#/components/schemas/Note"
     NoteVersion:
       type: object
-      required: [id, thing, thingName, text, previous, version, who, at, warned]
+      required: [id, thing, thingName, text, previous, version, who, at, warned, current]
       properties:
         id:
           type: integer
@@ -4802,6 +4833,17 @@ components:
         warned:
           description: Whether it was saved past a warning of a secret.
           type: boolean
+        current:
+          description: Whether it is the note as it stands.
+          type: boolean
+        redactedBy:
+          description: The change that redacted it, whose text is then empty.
+          type: integer
+          format: int64
+        previousRedactedBy:
+          description: The change that redacted the version before.
+          type: integer
+          format: int64
     DocumentationGroup:
       type: object
       required: [name, pages]
