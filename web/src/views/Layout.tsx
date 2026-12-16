@@ -20,6 +20,7 @@ import {
 
 import { $api } from "../api/client";
 import { useLiveState } from "../live";
+import logo from "../logo.svg";
 import { type Section, sectionOf, sections } from "../sections";
 import { useTheme } from "../theme";
 import { CommandBar } from "./CommandBar";
@@ -77,7 +78,7 @@ export function Layout() {
     <div className="app">
       <header className="top">
         <Link to="/" className="logo">
-          <span className="mark" aria-hidden="true" />
+          <img className="mark" src={logo} alt="" width={22} height={22} />
           Lanvoy
         </Link>
         <div className="counts">

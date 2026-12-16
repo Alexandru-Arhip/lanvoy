@@ -9,6 +9,9 @@ const key = "../.dev/tls/key.pem";
 
 export default defineConfig(({ command }) => ({
   plugins: [react()],
+  // Every asset is a file of its own: the core's security policy refuses
+  // images inlined as data: addresses.
+  build: { assetsInlineLimit: 0 },
   server: {
     https:
       command === "serve" && existsSync(cert) && existsSync(key)

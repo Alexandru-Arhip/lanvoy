@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, test } from "vitest";
 
 import type { Schemas } from "../api/client";
@@ -315,6 +316,23 @@ describe("the tree", () => {
 });
 
 describe("the top bar", () => {
+  test("it shows the logo beside Lanvoy's name, opening the dashboard", async () => {
+    renderApp("/flags", [session]);
+    const home = within(await screen.findByRole("banner")).getByRole("link", {
+      name: "Lanvoy",
+    });
+    expect(home.getAttribute("href")).toBe("/");
+    const mark = home.querySelector("img");
+    expect(mark?.getAttribute("src")).toMatch(/logo.*\.svg/);
+    expect(mark?.getAttribute("alt")).toBe("");
+  });
+
+  test("the interface's logo is the one the repository shows", () => {
+    expect(readFileSync("src/logo.svg", "utf8")).toBe(
+      readFileSync("../assets/logo.svg", "utf8"),
+    );
+  });
+
   test("it counts the new flags of each level, each count opening the Flags page at its level", async () => {
     renderApp("/", [
       session,
