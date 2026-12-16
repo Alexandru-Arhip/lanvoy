@@ -58,6 +58,16 @@ A session ends after 30 minutes without activity, and after 12 hours in any case
 - A backup holds the database and Lanvoy's settings, encrypted with the public half of the recovery key. The Lanvoy machine can write backups but cannot read them; only the recovery key, kept offline, can.
 - Restoring onto a fresh Lanvoy machine uses the recovery key to read the backup and to seal the data key to the new machine's TPM.
 
+## Installing
+
+- In a virtual machine, the Lanvoy machine image is imported as it is, raw or qcow2.
+- On hardware, Lanvoy's installer writes it onto a disk: an ISO made from Lanvoy's boot image, which starts as a CD or from a USB stick, with the image compressed beside its boot partition.
+  - It checks the machine first. Without a TPM 2.0 it writes nothing; what falls short of production it says, and goes on, since an evaluation runs on less.
+  - It lists the disks it can write onto, never its own medium, each with its size, model, kind, and whether it holds partitions.
+  - The person types the name of the disk to erase; nothing is chosen for them, even when there is one disk.
+  - It writes the image, reads it back against its SHA-256, and has the firmware start that disk first.
+  - It ends with the firmware settings below, Secure Boot first when it finds it still on, then restarts once its medium is out.
+
 ## Requirements
 
 The Lanvoy machine runs outside the infrastructure it manages, with one wired network interface, a fixed address, from a DHCP reservation or set at its console before setup, and outbound internet access to official sources.

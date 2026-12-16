@@ -2,7 +2,7 @@
   The lab machine that runs the Lanvoy machine image, as a company's would:
   UEFI without Secure Boot, a virtual TPM 2.0 and no screen, its first serial
   port on 127.0.0.1:4555, where a test drives Lanvoy's console. lab.sh fills in
-  {{name}} and {{mac}}.
+  {{name}} and {{mac}}, and {{cdrom}} with the installer, when it starts from it.
 -->
 <domain type='kvm'>
   <name>{{name}}</name>
@@ -31,6 +31,7 @@
       <source file='/var/lib/libvirt/images/lanvoy-lab/{{name}}.qcow2'/>
       <target dev='vda' bus='virtio'/>
     </disk>
+    {{cdrom}}
     <interface type='network'>
       <source network='lanvoy-lab'/>
       <mac address='{{mac}}'/>

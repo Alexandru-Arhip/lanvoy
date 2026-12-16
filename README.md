@@ -80,7 +80,7 @@ The first version operates bare metal, operating systems, virtual machines, the 
 
 ## How it works
 
-1. **Install the Lanvoy machine.** One image, Debian with Lanvoy inside, on a small server or a virtual machine, set up at its console in minutes.
+1. **Install the Lanvoy machine.** From the installer on a USB stick onto a small server, or as one image into a virtual machine: Debian with Lanvoy inside, set up at its console in minutes.
 2. **Connect what you run.** Lanvoy reaches your servers over SSH, Redfish and IPMI, and your clusters through the APIs of Proxmox VE and Kubernetes. Nothing is installed on them.
 3. **Operate and document.** Install systems on bare metal, create virtual machines, update packages, manage access and backups, then read the documentation, all from the browser.
 
