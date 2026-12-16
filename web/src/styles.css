@@ -229,12 +229,10 @@ details > summary {
 .logo:hover {
   text-decoration: none;
 }
-/* A placeholder until the logo is designed, #11. */
+/* The logo keeps its own colors in both themes. */
 .logo .mark {
   width: 22px;
   height: 22px;
-  border-radius: 6px;
-  background: var(--accent);
 }
 .counts {
   display: flex;
