@@ -4,15 +4,46 @@
 
 <h1 align="center">Lanvoy</h1>
 
-<p align="center"><b><i>The envoy between your servers, clusters and networks.</i></b></p>
+<p align="center"><b>The envoy between your servers, clusters and networks.</b></p>
 
-<p align="center"><i>License: to be decided</i></p>
+<p align="center">One interface that shows your on-premises infrastructure, operates it safely,<br>and keeps its documentation current.</p>
 
-## What is Lanvoy?
+<p align="center">
+  <a href="#why-lanvoy">Why Lanvoy</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#status">Status</a> ·
+  <a href="#requirements">Requirements</a>
+</p>
 
-Lanvoy unites your whole infrastructure in **one interface that both shows and operates it**. From that complete picture, it **generates documentation that never falls behind**, and takes **the routine work between tools** off the engineer: nothing copied by hand, every change previewed, every step checked.
+---
 
-Made for on-premises infrastructure in all its layers: **bare metal, operating systems, virtual machines, containers, services**.
+## Why Lanvoy
+
+Infrastructure teams run their servers from many consoles: the hardware's own interface, Proxmox VE, Kubernetes, SSH sessions, a spreadsheet for the inventory, a wiki that falls behind. Lanvoy brings them into one place, and does the routine work between them.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<h3>See every layer</h3>
+Bare metal, operating systems, virtual machines, containers and services in one live model, from a server's sensors to the workloads it carries. Lanvoy notices what changed outside it, and says so.
+</td>
+<td width="50%" valign="top">
+<h3>Change with confidence</h3>
+Every change shows its effects before it runs, waits for an admin's approval when it is risky, is checked step by step, and stops cleanly on failure. The history keeps who did what, and why.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<h3>Documentation that stays current</h3>
+Pages and diagrams are generated from the live model, so they never fall behind. Engineers add their notes; Lanvoy exports everything as HTML or Markdown, every day.
+</td>
+<td valign="top">
+<h3>Secure by design</h3>
+It runs on a machine you own, with no agent on your servers. Its secrets are encrypted with a key sealed to its TPM, its updates are signed, and its backups are encrypted with a recovery key you keep offline.
+</td>
+</tr>
+</table>
 
 ## Features
 
@@ -45,17 +76,28 @@ Made for on-premises infrastructure in all its layers: **bare metal, operating s
 <td><b>Documentation</b><br>Generated from the live model · diagrams · engineers' notes · always current · export</td></tr>
 </table>
 
-**First version:** operates bare metal, operating systems, virtual machines, the network, storage and backups; containers and services are observed and restarted, and operating them fully follows. The full scope is in the [First version milestone](https://github.com/Alexandru-Arhip/lanvoy/milestone/1).
+The first version operates bare metal, operating systems, virtual machines, the network, storage and backups. Containers and services are observed and restarted; operating them fully comes next.
 
-## Install
+## How it works
 
-**Not available yet:** Lanvoy is in design.
+1. **Install the Lanvoy machine.** One image, Debian with Lanvoy inside, on a small server or a virtual machine, set up at its console in minutes.
+2. **Connect what you run.** Lanvoy reaches your servers over SSH, Redfish and IPMI, and your clusters through the APIs of Proxmox VE and Kubernetes. Nothing is installed on them.
+3. **Operate and document.** Install systems on bare metal, create virtual machines, update packages, manage access and backups, then read the documentation, all from the browser.
 
-It will need a **dedicated machine** on the company network, outside the infrastructure it manages, with a TPM 2.0, a fixed address and outbound internet access. In production that means at least 4 cores, 8 GB of memory, a 128 GB SSD; a virtual machine with a virtual TPM is enough for evaluation, as the [requirements](design/architecture.md#requirements) describe.
+## Status
 
-## Documentation
+The first version is built and tested end to end, in a lab of virtual servers, Proxmox VE clusters, Kubernetes, and bare metal reached over Redfish and IPMI. Its release is in preparation: the public package repository, the release images and the license. The [First version milestone](https://github.com/Alexandru-Arhip/lanvoy/milestone/1) tracks what remains.
 
-*To be written.*
+## Requirements
+
+Lanvoy runs on a dedicated machine on the company network, outside the infrastructure it manages, with a TPM 2.0, a fixed address and outbound internet access.
+
+| Tier       | Processor | Memory | Disk        |
+| ---------- | --------- | ------ | ----------- |
+| Production | 4 cores   | 8 GB   | 128 GB, SSD |
+| Evaluation | 2 cores   | 4 GB   | 32 GB       |
+
+A virtual machine with a virtual TPM is enough for evaluation. Details are in the [requirements](design/architecture.md#requirements).
 
 ## Architecture
 
