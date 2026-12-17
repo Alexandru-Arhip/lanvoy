@@ -14,6 +14,10 @@
 #   lab.sh pve-base    build the Proxmox disk again, from today's packages
 #   lab.sh image-up    create the image's machine from bin/image/lanvoy.qcow2,
 #                      without starting it; its test starts it
+#   lab.sh image-up installer
+#                      create it with an empty disk instead, and
+#                      bin/installer/lanvoy-installer.iso as a CD it starts
+#                      from until the disk holds Lanvoy
 #   lab.sh image-down  destroy the image's machine
 #   lab.sh down        destroy every machine and the copies of virtual media
 #                      left in the pool; the verified images and the Proxmox
@@ -591,9 +595,9 @@ pve_base() {
 }
 
 image_up() {
-	local image=$REPO/bin/image/lanvoy.qcow2 domain=lanvoy-$IMAGE_MACHINE name mac address
+	local mode=${1:-} image=$REPO/bin/image/lanvoy.qcow2 installer=$REPO/bin/installer/lanvoy-installer.iso
+	local domain=lanvoy-$IMAGE_MACHINE name mac address cdrom='' boot="<boot dev='hd'/>"
 	command -v swtpm >/dev/null || die "swtpm is missing; install swtpm and swtpm-tools"
-	[[ -f $image ]] || die "$image is missing; run make image"
 	exists dominfo "$domain" && die "$domain exists; run lab.sh image-down first"
 	read -r name mac address < <(hosts | grep -E "^$IMAGE_MACHINE ")
 
@@ -601,10 +605,24 @@ image_up() {
 	trap 'rm -rf "$WORK"' EXIT
 	ensure_pool
 	ensure_network
-	virsh -q vol-create-as "$POOL" "$domain.qcow2" "$(stat -c %s "$image")" --format qcow2 >/dev/null
-	virsh -q vol-upload --pool "$POOL" "$domain.qcow2" "$image"
-	virsh -q vol-resize --pool "$POOL" "$domain.qcow2" "$IMAGE_DISK_SIZE" >/dev/null
-	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" "$LAB/image.xml" >"$WORK/image.xml"
+	if [[ $mode == installer ]]; then
+		# An empty disk, and the installer as a CD the machine starts from
+		# while the disk holds nothing to start.
+		[[ -f $installer ]] || die "$installer is missing; run make installer"
+		virsh -q vol-create-as "$POOL" "$domain.qcow2" "$IMAGE_DISK_SIZE" --format qcow2 >/dev/null
+		virsh -q vol-create-as "$POOL" "$domain-installer.iso" "$(stat -c %s "$installer")" --format raw >/dev/null
+		virsh -q vol-upload --pool "$POOL" "$domain-installer.iso" "$installer"
+		cdrom="<disk type='file' device='cdrom'><driver name='qemu' type='raw'/><source file='$POOL_DIR/$domain-installer.iso'/><target dev='sda' bus='sata'/><readonly/></disk>"
+		boot="<boot dev='hd'/><boot dev='cdrom'/>"
+		image=$installer
+	else
+		[[ -f $image ]] || die "$image is missing; run make image"
+		virsh -q vol-create-as "$POOL" "$domain.qcow2" "$(stat -c %s "$image")" --format qcow2 >/dev/null
+		virsh -q vol-upload --pool "$POOL" "$domain.qcow2" "$image"
+		virsh -q vol-resize --pool "$POOL" "$domain.qcow2" "$IMAGE_DISK_SIZE" >/dev/null
+	fi
+	sed -e "s|{{name}}|$domain|g" -e "s|{{mac}}|$mac|g" -e "s|{{cdrom}}|$cdrom|" -e "s|<boot dev='hd'/>|$boot|" \
+		"$LAB/image.xml" >"$WORK/image.xml"
 	virsh -q define "$WORK/image.xml" >/dev/null
 	say "created $domain at $address from $image; its serial port is 127.0.0.1:4555"
 }
@@ -620,7 +638,7 @@ destroy() {
 		virsh -q undefine --nvram --tpm "$domain" >/dev/null
 		say "destroyed $domain"
 	fi
-	volumes=("$domain.qcow2" "$domain-seed.iso")
+	volumes=("$domain.qcow2" "$domain-seed.iso" "$domain-installer.iso")
 	for disk in $EXTRA_LETTERS; do
 		volumes+=("$domain-$disk.qcow2")
 	done
@@ -680,7 +698,7 @@ interfaces)
 	interfaces_said
 	;;
 pve-base) pve_base ;;
-image-up) image_up ;;
+image-up) image_up "${2:-}" ;;
 image-down) image_down ;;
 down) down ;;
 *) die "usage: lab.sh up|interfaces|pve-base|image-up|image-down|down" ;;

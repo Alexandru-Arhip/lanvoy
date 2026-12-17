@@ -59,7 +59,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build package repository image check clean generate serve web-dev db-up db-down mail-up create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
+.PHONY: help fmt lint test build package repository image installer check clean generate serve web-dev db-up db-down mail-up create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
 	boot-image lab-boot lab-install lab-cluster \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
@@ -102,6 +102,10 @@ bin/snapshot-%:
 
 image: repository ## Build the Lanvoy machine image from the repository, as bin/image/lanvoy.raw and lanvoy.qcow2
 	$(call in_tools,image/build.sh $(REPOSITORY_URL),/src/bin/image /src/bin/image-trees /src/bin/image-cache)
+
+installer: image ## Build the installer, which writes the Lanvoy machine image onto a disk, as bin/installer/lanvoy-installer.iso
+	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o bin/installer/lanvoy-installer ./cmd/lanvoy-installer
+	$(call in_tools,boot/build.sh $(SNAPSHOT) /src/bin/installer /src/bin/boot-cache /src/bin/installer/lanvoy-installer /src/bin/image/lanvoy.raw $(VERSION),/src/bin/installer /src/bin/boot-cache)
 
 check: go-check web-check shell-lint ## Do what GitHub Actions verifies on each pull request
 
@@ -170,10 +174,10 @@ lab-cluster: $(BOOT_IMAGE) ## Form a cluster of lab-m1, lab-m2 and lab-m3 over R
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 120m -v \
 		-run '^TestLabTheMembersFormACluster$$' ./internal/machines/
 
-lab-image: image ## Boot the image in the lab, set it up through its serial console, and check it
+lab-image: installer ## Install the image in the lab from the installer, set it up through its serial console, and check it
 	@# A run that failed leaves its machine, to look at; the next starts anew.
 	lab/lab.sh image-down
-	lab/lab.sh image-up
+	lab/lab.sh image-up installer
 	LANVOY_REPOSITORY=$(abspath bin/repository) LANVOY_PACKAGE=$(abspath $(PACKAGE)) LANVOY_SNAPSHOT=$(SNAPSHOT) \
 		go test -tags '$(TAGS) lab' -count=1 -timeout 45m -v -run '^TestLabImage' ./image/
 	lab/lab.sh image-down

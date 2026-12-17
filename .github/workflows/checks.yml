@@ -96,7 +96,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
-      # Lanvoy's repository, signed with a throwaway key, and the Lanvoy machine
-      # image built from it, as on a developer's computer; booting the image
-      # needs KVM, so the lab tests that.
-      - run: make image
+      # Lanvoy's repository, signed with a throwaway key, the Lanvoy machine
+      # image built from it, and the installer that carries the image, as on
+      # a developer's computer; booting them needs KVM, so the lab tests that.
+      - run: make installer

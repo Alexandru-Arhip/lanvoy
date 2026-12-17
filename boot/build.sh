@@ -7,13 +7,24 @@
 # identifier comes from the snapshot, so two builds give the same bytes. See
 # CONTRIBUTING.md. It runs in image/Containerfile's container.
 #
-#   build.sh SNAPSHOT OUTPUT CACHE
+# Given the installer's program, the Lanvoy machine image and its version, it
+# builds Lanvoy's installer instead, as design/architecture.md describes
+# under "Installing": the same system and boot partition, the program in
+# place of the login prompts, and the image, compressed, as a file beside
+# the boot partition.
+#
+#   build.sh SNAPSHOT OUTPUT CACHE [INSTALLER IMAGE VERSION]
 set -euo pipefail
-if [ $# -ne 3 ]; then
-	printf 'usage: %s SNAPSHOT OUTPUT CACHE\n' "$0" >&2
+if [ $# -ne 3 ] && [ $# -ne 6 ]; then
+	printf 'usage: %s SNAPSHOT OUTPUT CACHE [INSTALLER IMAGE VERSION]\n' "$0" >&2
 	exit 2
 fi
-snapshot=$1 output=$2 cache=$3
+snapshot=$1 output=$2 cache=$3 installer=${4:-} lanvoy_image=${5:-} version=${6:-}
+# What the build is: the boot image, or the installer.
+name=lanvoy-boot title="Lanvoy's boot image" volume=LANVOY_BOOT fat=LANVOYBOOT
+if [ -n "$installer" ]; then
+	name=lanvoy-installer title="Lanvoy's installer" volume=LANVOY_INSTALL fat=LANVOYINST
+fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -79,18 +90,34 @@ rm -rf "${tree:?}/boot" "$tree"/etc/ssh/ssh_host_* "$tree"/etc/nvme/hostid "$tre
 	"$tree/usr/lib/x86_64-linux-gnu/gconv" "$tree/usr/share/locale"
 : >"$tree/etc/machine-id"
 ln -sfn usr/lib/systemd/systemd "$tree/init"
-# The screen and the serial console show where the image stands, with no
-# login.
-ln -sf /dev/null "$tree/etc/systemd/system/getty.target"
-# SSH listens through its own service alone, not through sockets systemd
-# would add for virtual machines.
 mkdir -p "$tree/etc/systemd/system-generators"
-ln -sf /dev/null "$tree/etc/systemd/system-generators/systemd-ssh-generator"
-mkdir -p "$tree/etc/systemd/system/multi-user.target.wants"
-for unit in lanvoy-boot-keys lanvoy-boot-network lanvoy-boot-announce; do
-	ln -sf "/usr/lib/systemd/system/$unit.service" "$tree/etc/systemd/system/multi-user.target.wants/$unit.service"
-done
-cp "$work/mkosi/lanvoy-boot.manifest" "$output/lanvoy-boot.manifest.json"
+if [ -n "$installer" ]; then
+	# The installer's program on the screen and the first serial port, in
+	# place of their login prompts; no network, no SSH.
+	install -D -m 0755 "$installer" "$tree/usr/bin/lanvoy-installer"
+	mkdir -p "$tree/etc/systemd/system/getty.target.wants"
+	ln -sf /usr/lib/systemd/system/getty@.service "$tree/etc/systemd/system/getty.target.wants/getty@tty1.service"
+	ln -sf /usr/lib/systemd/system/serial-getty@.service "$tree/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service"
+	for console in getty@tty1 serial-getty@ttyS0; do
+		install -D -m 0644 "$here/lanvoy-installer.conf" "$tree/etc/systemd/system/$console.service.d/lanvoy-installer.conf"
+	done
+	ln -sf /dev/null "$tree/etc/systemd/system-generators/systemd-ssh-generator"
+	for unit in ssh.service ssh.socket systemd-networkd.service; do
+		ln -sf /dev/null "$tree/etc/systemd/system/$unit"
+	done
+else
+	# The screen and the serial console show where the image stands, with
+	# no login.
+	ln -sf /dev/null "$tree/etc/systemd/system/getty.target"
+	# SSH listens through its own service alone, not through sockets
+	# systemd would add for virtual machines.
+	ln -sf /dev/null "$tree/etc/systemd/system-generators/systemd-ssh-generator"
+	mkdir -p "$tree/etc/systemd/system/multi-user.target.wants"
+	for unit in lanvoy-boot-keys lanvoy-boot-network lanvoy-boot-announce; do
+		ln -sf "/usr/lib/systemd/system/$unit.service" "$tree/etc/systemd/system/multi-user.target.wants/$unit.service"
+	done
+fi
+cp "$work/mkosi/lanvoy-boot.manifest" "$output/$name.manifest.json"
 
 # pack writes a directory as a cpio archive, in a fixed order with fixed
 # times.
@@ -119,10 +146,10 @@ apt-get "${apt[@]}" -qq update
 (cd "$work/debs" && apt-get "${apt[@]}" -qq download shim-signed shim-helpers-amd64-signed systemd-boot-efi-amd64-signed)
 for deb in "$work/debs"/*.deb; do
 	dpkg-deb -x "$deb" "$work/signed"
-	dpkg-deb -f "$deb" Package Version | paste -sd ' ' >>"$output/lanvoy-boot.signed.txt.new"
+	dpkg-deb -f "$deb" Package Version | paste -sd ' ' >>"$output/$name.signed.txt.new"
 done
-sort "$output/lanvoy-boot.signed.txt.new" >"$output/lanvoy-boot.signed.txt"
-rm "$output/lanvoy-boot.signed.txt.new"
+sort "$output/$name.signed.txt.new" >"$output/$name.signed.txt"
+rm "$output/$name.signed.txt.new"
 
 # The boot partition, its files copied in a fixed order.
 esp=$work/esp
@@ -133,7 +160,7 @@ cp "$work/signed/usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed" "$esp/EFI/
 cp "$work/vmlinuz" "$work/system.zst" "$work/settings.cpio" "$esp/lanvoy/"
 printf 'timeout 0\ndefault lanvoy.conf\n' >"$esp/loader/loader.conf"
 cat >"$esp/loader/entries/lanvoy.conf" <<ENTRY
-title Lanvoy's boot image
+title $title
 linux /lanvoy/vmlinuz
 initrd /lanvoy/system.zst
 initrd /lanvoy/settings.cpio
@@ -141,7 +168,7 @@ options console=tty0 console=ttyS0,115200 quiet
 ENTRY
 find "$esp" -exec touch -h -d "@$epoch" {} +
 size=$(($(du -sk --apparent-size "$esp" | cut -f1) * 11 / 10 + 4096))
-mkfs.vfat -C --invariant -i 4c564f59 -n LANVOYBOOT "$work/esp.img" "$size" >/dev/null
+mkfs.vfat -C --invariant -i 4c564f59 -n "$fat" "$work/esp.img" "$size" >/dev/null
 export MTOOLS_SKIP_CHECK=1
 (cd "$esp" && find . -mindepth 1 -type d | LC_ALL=C sort) | while read -r dir; do
 	mmd -i "$work/esp.img" "::${dir#.}"
@@ -156,9 +183,20 @@ done
 # image says 0, which firmware reads as the rest of the CD.
 mkdir -p "$work/iso"
 cp "$work/esp.img" "$work/iso/efi.img"
-touch -d "@$epoch" "$work/iso" "$work/iso/efi.img"
-xorriso -as mkisofs -quiet -o "$output/lanvoy-boot.img" -iso-level 3 -V LANVOY_BOOT \
+file=$name.img
+if [ -n "$installer" ]; then
+	# The Lanvoy machine image, compressed, and what the installer checks
+	# it by. xorriso lays them out after the boot partition, which a
+	# firmware reads as a FAT file system of its own size, so the rest of
+	# the CD, which the boot entry's 0 gives it, does no harm.
+	file=$name.iso
+	zstd -q -T0 -10 -o "$work/iso/lanvoy.raw.zst" "$lanvoy_image"
+	printf '{"version": "%s", "size": %d, "sha256": "%s"}\n' "$version" "$(stat -c %s "$lanvoy_image")" \
+		"$(sha256sum "$lanvoy_image" | cut -d' ' -f1)" >"$work/iso/lanvoy-image.json"
+fi
+touch -d "@$epoch" "$work/iso" "$work/iso/"*
+xorriso -as mkisofs -quiet -o "$output/$file" -iso-level 3 -V "$volume" \
 	-e efi.img -no-emul-boot -boot-load-size 0 -efi-boot-part --efi-boot-image --protective-msdos-label \
 	--modification-date="$stamp" "$work/iso"
-sha256sum "$output/lanvoy-boot.img" | cut -d' ' -f1 >"$output/lanvoy-boot.img.sha256"
-printf 'Built %s, SHA-256 %s\n' "$output/lanvoy-boot.img" "$(cat "$output/lanvoy-boot.img.sha256")"
+sha256sum "$output/$file" | cut -d' ' -f1 >"$output/$file.sha256"
+printf 'Built %s, SHA-256 %s\n' "$output/$file" "$(cat "$output/$file.sha256")"

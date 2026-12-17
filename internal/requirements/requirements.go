@@ -64,15 +64,25 @@ type Machine struct {
 	SSD        bool
 }
 
-// Measure reads the machine under root, "/" for the machine itself: its
-// processors and memory from /proc, its disk from /sys.
-func Measure(root string) (Machine, error) {
+// Base reads the processors and memory of the machine under root, from
+// /proc, as an installer does before it has a disk to measure.
+func Base(root string) (Machine, error) {
 	var m Machine
 	var err error
 	if m.Processors, err = processors(root); err != nil {
 		return Machine{}, err
 	}
 	if m.Memory, err = memory(root); err != nil {
+		return Machine{}, err
+	}
+	return m, nil
+}
+
+// Measure reads the machine under root, "/" for the machine itself: its
+// processors and memory from /proc, its disk from /sys.
+func Measure(root string) (Machine, error) {
+	m, err := Base(root)
+	if err != nil {
 		return Machine{}, err
 	}
 	disk, err := rootDisk(root)
@@ -95,6 +105,11 @@ func Measure(root string) (Machine, error) {
 // Shortfalls says what m lacks for production, one sentence each, or
 // nothing when it meets the tier.
 func Shortfalls(m Machine) []string {
+	return append(BaseShortfalls(m), DiskShortfalls(m.Disk, m.SSD)...)
+}
+
+// BaseShortfalls says what m's processors and memory lack for production.
+func BaseShortfalls(m Machine) []string {
 	var out []string
 	if m.Processors < Processors {
 		out = append(out, fmt.Sprintf("%d processors; production needs %d", m.Processors, Processors))
@@ -102,10 +117,16 @@ func Shortfalls(m Machine) []string {
 	if m.Memory < memoryAtLeast {
 		out = append(out, fmt.Sprintf("%d GB of memory; production needs %d GB", gigabytes(m.Memory), MemoryGB))
 	}
-	if m.Disk < diskAtLeast {
-		out = append(out, fmt.Sprintf("A disk of %d GB; production needs %d GB", gigabytes(m.Disk), DiskGB))
+	return out
+}
+
+// DiskShortfalls says what a disk of size bytes lacks for production.
+func DiskShortfalls(size int64, ssd bool) []string {
+	var out []string
+	if size < diskAtLeast {
+		out = append(out, fmt.Sprintf("A disk of %d GB; production needs %d GB", gigabytes(size), DiskGB))
 	}
-	if !m.SSD {
+	if !ssd {
 		out = append(out, "A disk that is not an SSD; production needs an SSD")
 	}
 	return out

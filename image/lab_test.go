@@ -92,6 +92,10 @@ func TestLabImage(t *testing.T) {
 	d := labtest.NewDomain(t, "lanvoy-lab-image")
 	console := boot(t, d)
 
+	// The machine starts from the installer, which writes Lanvoy onto its
+	// empty disk; it then starts from the disk.
+	testInstaller(t, d, console)
+
 	// The first boot prepares the machine and shows setup; nothing serves yet.
 	console.WaitForWithin("This Lanvoy machine is not set up.", 3*time.Minute)
 	console.WaitFor("- booting from the internal disk alone, every other medium turned off;")
