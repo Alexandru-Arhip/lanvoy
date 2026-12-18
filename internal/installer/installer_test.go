@@ -2,9 +2,11 @@ package installer
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // machine is a stand-in for a machine's /sys, /proc and /dev under a folder.
@@ -256,5 +259,48 @@ func TestADiskSmallerThanTheImageIsRefused(t *testing.T) {
 	if err := Write(t.Context(), bytes.NewReader(data[:100]), img, m.target("sda", 4<<20), nil); err == nil ||
 		!strings.Contains(err.Error(), "the image holds 100 bytes") {
 		t.Errorf("writing a short image: %v", err)
+	}
+}
+
+func TestWhyTheInstallerStoppedStaysUntilEnter(t *testing.T) {
+	in, typed := io.Pipe()
+	var out bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		Stopped(t.Context(), in, &out, errors.New("the disk went away"), time.Hour)
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("the message went before Enter was pressed")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := io.WriteString(typed, "\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Enter did not start the installer again")
+	}
+	if want := "The installer stopped: the disk went away.\nPress Enter to start it again.\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("it showed %q", out.String())
+	}
+
+	// A console that gives no input keeps the message for the pause.
+	began := time.Now()
+	Stopped(t.Context(), strings.NewReader(""), io.Discard, errors.New("no input"), 300*time.Millisecond)
+	if waited := time.Since(began); waited < 300*time.Millisecond {
+		t.Errorf("without input, the message stayed %s", waited)
+	}
+
+	// Stopping the installer ends the wait at once.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	never, _ := io.Pipe()
+	began = time.Now()
+	Stopped(ctx, never, io.Discard, errors.New("stopped"), time.Hour)
+	if waited := time.Since(began); waited > time.Second {
+		t.Errorf("stopped, the installer still waited %s", waited)
 	}
 }

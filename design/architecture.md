@@ -67,6 +67,7 @@ A session ends after 30 minutes without activity, and after 12 hours in any case
   - The person types the name of the disk to erase; nothing is chosen for them, even when there is one disk.
   - It writes the image, reads it back against its SHA-256, and has the firmware start that disk first.
   - It ends with the firmware settings below, Secure Boot first when it finds it still on, then restarts once its medium is out.
+  - When it stops on an error, the error stays on its console until Enter is pressed there; the installer then starts again.
 
 ## Requirements
 
