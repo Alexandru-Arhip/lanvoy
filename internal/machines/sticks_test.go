@@ -31,6 +31,7 @@ import (
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/boot"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
+	"github.com/Alexandru-Arhip/lanvoy/internal/install"
 	"github.com/Alexandru-Arhip/lanvoy/internal/media"
 	"github.com/Alexandru-Arhip/lanvoy/internal/redfish/redfishtest"
 	"github.com/Alexandru-Arhip/lanvoy/internal/sshconn"
@@ -575,6 +576,58 @@ func TestAnInstallationFromAStickThatDoesNotFinishFailsAndUsesTheStickUp(t *test
 	}
 	if diskEmpty(t, f, m, "nvme0n1") {
 		t.Error("the disk an installation started on counts as empty")
+	}
+}
+
+func TestAnInstallationFromAStickThatFailsBeforeWritingLeavesTheStickForAnother(t *testing.T) {
+	f, m, d := stickFixture(t)
+	k, _ := f.startStick(t, d)
+	p, err := f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "", "web-1", 3, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The copy of the installer fails, as one whose answer lacks what the
+	// installer needs does.
+	f.machines.writeInstaller = func(context.Context, string, string, install.Answer) error {
+		return errors.New("the copy failed")
+	}
+	_, report := f.previewAndRun(t, InstallKind, p)
+	if report.State != changes.Failed || !strings.Contains(report.Steps[1].Reason, "the copy failed") {
+		t.Fatalf("installing: %+v", report.Steps)
+	}
+	kept, err := f.machines.Stick(t.Context(), k.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var used int
+	if err := f.machines.db.QueryRow(t.Context(), "SELECT count(*) FROM history.stick_events WHERE stick_id = $1 AND event = 'used'", k.ID).Scan(&used); err != nil {
+		t.Fatal(err)
+	}
+	if !kept.UsedAt.IsZero() || !kept.EndedAt.IsZero() || used != 0 || d.restarted() != 0 {
+		t.Errorf("the stick: used %v, ended %v, %d used events, %d restarts", kept.UsedAt, kept.EndedAt, used, d.restarted())
+	}
+	if plan := fmt.Sprint(f.machines.addresses.(*fakeAddresses).entries()); strings.Contains(plan, "hand ") || strings.Contains(plan, "take back") || strings.Contains(plan, "release") {
+		t.Errorf("the plan: %v", plan)
+	}
+
+	// Another try goes over the same stick, at its address.
+	f.machines.writeInstaller = answerAsCopy
+	p, err = f.machines.InstallParametersFor(t.Context(), m.ID, f.grace, "debian-13", "nvme0n1", "", "web-1", 3, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Stick != k.ID || p.Address != k.Address {
+		t.Fatalf("the second try goes over stick %d at %s", p.Stick, p.Address)
+	}
+	if _, report := f.previewAndRun(t, InstallKind, p); report.State != changes.Succeeded {
+		t.Fatalf("installing again: %+v", report.Steps)
+	}
+	built, err := f.machines.Machine(t.Context(), m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if built.State != Built || built.Address != k.Address.String() || d.restarted() != 1 {
+		t.Errorf("the machine: state %s at %s, after %d restarts", built.State, built.Address, d.restarted())
 	}
 }
 
