@@ -261,9 +261,10 @@ func (w *labWatch) every(period time.Duration, name string) func() []string {
 }
 
 // labScreenLines is how many lines of text a picture of lab-metal's screen
-// shows at least once the installer writes its messages there: they fill the
-// screen. A screen left at GRUB's "Loading initial ramdisk ..." shows a few.
-const labScreenLines = 20
+// shows at least once the installer writes its messages there: Proxmox's
+// scroll after about 24. A screen left at GRUB's "Loading initial ramdisk
+// ..." shows 3 at most, the boot image's 6.
+const labScreenLines = 12
 
 // textLines counts the lines of text a picture of a text screen shows: the
 // runs of pixel rows holding anything brighter than its dark background.
@@ -383,18 +384,46 @@ func labPCInstall(t *testing.T, svc *Service, engine *changes.Engine, grace int6
 	if err != nil || !strings.Contains(string(out), "nvme") {
 		t.Errorf("%s: rpool is not on the NVMe disk: %v", name, err)
 	}
-	// The installed system's main console is the serial port, whatever the
-	// installer's was, and the installer's copy of its console is gone.
-	out, err = svc.runAsLanvoy(ctx, built, "cat /proc/cmdline; cat /etc/default/grub.d/installer.cfg 2>/dev/null || true", nil)
-	command, copied, _ := strings.Cut(string(out), "\n")
-	consoles := regexp.MustCompile(`console=\S+`).FindAllString(command, -1)
-	t.Logf("%s: its command line: %s", name, command)
-	if err != nil || len(consoles) == 0 || consoles[len(consoles)-1] != "console=ttyS0,115200" || strings.Contains(copied, "console=") {
-		t.Errorf("%s: its consoles: %v, %v; the installer's GRUB setting:\n%s", name, err, consoles, copied)
-	}
+	labPCSerialConsole(t, svc, built)
 	out, _ = svc.runAsLanvoy(ctx, built, "cat /etc/network/interfaces; sudo -n sh -c 'mokutil --sb-state 2>/dev/null || "+
 		"od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c'", nil)
 	t.Logf("%s: its network, and Secure Boot (1 for on):\n%s", name, out)
+}
+
+// labPCSerialConsole checks that the installed system's main console is the
+// serial port, whatever the installer's was. Its first start keeps the
+// command line the installer wrote, since Lanvoy's finish script runs during
+// it, so the check restarts it.
+func labPCSerialConsole(t *testing.T, svc *Service, m Machine) {
+	t.Helper()
+	ctx := t.Context()
+	run := func(script string) string {
+		out, err := svc.runAsLanvoy(ctx, m, script, nil)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	t.Logf("%s: its console settings:\n%s", m.HostName, run("grep -H console /etc/default/grub /etc/default/grub.d/*.cfg /etc/kernel/cmdline 2>/dev/null"))
+	t.Logf("%s: its first start's command line: %s", m.HostName, run("cat /proc/cmdline"))
+	boot := run("cat /proc/sys/kernel/random/boot_id")
+	if boot == "" {
+		t.Fatalf("%s: no boot ID", m.HostName)
+	}
+	_ = run("sudo -n systemctl --no-block reboot")
+	began := time.Now()
+	for again := ""; again == "" || again == boot; again = run("cat /proc/sys/kernel/random/boot_id") {
+		if time.Since(began) > 5*time.Minute {
+			t.Fatalf("%s did not come back within 5 minutes of its restart", m.HostName)
+		}
+		time.Sleep(5 * time.Second)
+	}
+	command := run("cat /proc/cmdline")
+	consoles := regexp.MustCompile(`console=\S+`).FindAllString(command, -1)
+	t.Logf("%s: restarted after %s, its command line: %s", m.HostName, time.Since(began).Round(time.Second), command)
+	if len(consoles) == 0 || consoles[len(consoles)-1] != "console=ttyS0,115200" {
+		t.Errorf("%s: its consoles, the last its main one: %v", m.HostName, consoles)
+	}
 }
 
 func TestLabLabMetalAsAPCGetsProxmoxFromUSBSticks(t *testing.T) {

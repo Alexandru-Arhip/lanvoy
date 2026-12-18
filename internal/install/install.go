@@ -109,7 +109,8 @@ type Answer struct {
 	// a USB stick, where the person who started the machine looks and no
 	// management interface may read its serial port; otherwise the serial
 	// port is, which serial-over-LAN carries. The installed system's console
-	// is the same either way.
+	// is the same either way from its first restart on; its first start,
+	// during which the finish script runs, keeps the installer's.
 	ScreenConsole bool
 }
 
