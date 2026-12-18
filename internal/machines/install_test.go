@@ -48,7 +48,7 @@ type copiedAnswer struct {
 	LanvoyKey                                      string
 	EmergencyKeys                                  []string
 	HostKey                                        []byte
-	Restart                                        bool
+	Restart, ScreenConsole                         bool
 }
 
 // answerAsCopy writes the answer itself as the copy of the installer.
@@ -60,7 +60,7 @@ func answerAsCopy(_ context.Context, _, dst string, a install.Answer) error {
 	body, err := json.Marshal(copiedAnswer{
 		Release: a.Release.ID, HostName: a.HostName, Domain: a.Domain, Address: a.Address.String(), Repository: a.Repository,
 		DNSServers: dns, Card: a.Card, Disk: a.Disk, Mirror: a.Mirror, LanvoyKey: string(ssh.MarshalAuthorizedKey(a.LanvoyKey)),
-		EmergencyKeys: a.EmergencyKeys, HostKey: a.HostKey, Restart: a.Restart,
+		EmergencyKeys: a.EmergencyKeys, HostKey: a.HostKey, Restart: a.Restart, ScreenConsole: a.ScreenConsole,
 	})
 	if err != nil {
 		return err
@@ -256,7 +256,7 @@ func TestInstallingOnAnEmptyDiskNeedsNoApprovalAndBuildsTheMachine(t *testing.T)
 	}
 	a := inst.answers[0]
 	if a.Card.MAC != "52:54:00:aa:00:01" || a.Disk.SerialNumber != "PN0001" || a.Domain != "lab.example" ||
-		len(a.DNSServers) != 1 || len(a.EmergencyKeys) != 1 || a.Repository != "" {
+		len(a.DNSServers) != 1 || len(a.EmergencyKeys) != 1 || a.Repository != "" || a.Restart || a.ScreenConsole {
 		t.Errorf("the answer: %+v", a)
 	}
 	if starts := i.Starts(); len(starts) != 4 || !strings.HasSuffix(starts[1], "lanvoy-boot.img") || !strings.HasSuffix(starts[2], "debian-13.iso") || starts[3] != "" {

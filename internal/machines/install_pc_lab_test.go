@@ -4,6 +4,8 @@ package machines
 
 import (
 	"context"
+	"fmt"
+	"image/png"
 	"io"
 	"net"
 	"os"
@@ -199,26 +201,97 @@ func (w *labWatch) tail(n int) string {
 	return strings.Join(lines[max(0, len(lines)-n):], "\n")
 }
 
-// screen keeps a picture of lab-metal's screen as name, a PNG or a PPM, as
-// libvirt gives it. A screen lab-metal off does not have is only logged.
+// screen keeps a picture of lab-metal's screen as name, and logs where. A
+// screen lab-metal off does not have is only logged.
 func (w *labWatch) screen(name string) {
 	w.t.Helper()
+	path, err := w.shoot(name)
+	if err != nil {
+		w.t.Logf("no picture of lab-metal's screen as %s: %v", name, err)
+		return
+	}
+	w.t.Logf("lab-metal's screen: %s", path)
+}
+
+// shoot keeps a picture of lab-metal's screen as name, a PNG or a PPM, as
+// libvirt gives it, and returns its path.
+func (w *labWatch) shoot(name string) (string, error) {
 	file := filepath.Join(w.dir, name)
 	out, err := exec.CommandContext(context.WithoutCancel(w.t.Context()), "virsh", "--connect", "qemu:///system",
 		"screenshot", "lanvoy-lab-metal", "--file", file).CombinedOutput()
 	if err != nil {
-		w.t.Logf("no picture of lab-metal's screen as %s: %v: %s", name, err, strings.TrimSpace(string(out)))
-		return
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 	extension := ".ppm"
 	if strings.Contains(string(out), "image/png") {
 		extension = ".png"
 	}
 	if err := os.Rename(file, file+extension); err != nil {
-		w.t.Errorf("name the picture of lab-metal's screen: %v", err)
-		return
+		return "", err
 	}
-	w.t.Logf("lab-metal's screen: %s", file+extension)
+	return file + extension, nil
+}
+
+// every keeps a picture of lab-metal's screen every period, named after name
+// and the seconds since, until the returned function, which lists them, is
+// called.
+func (w *labWatch) every(period time.Duration, name string) func() []string {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(w.t.Context()))
+	done := make(chan struct{})
+	var pictures []string
+	go func() {
+		defer close(done)
+		began := time.Now()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(period):
+			}
+			if path, err := w.shoot(fmt.Sprintf("%s-%04ds", name, int(time.Since(began).Seconds()))); err == nil {
+				pictures = append(pictures, path)
+			}
+		}
+	}()
+	return func() []string {
+		cancel()
+		<-done
+		return pictures
+	}
+}
+
+// labScreenLines is how many lines of text a picture of lab-metal's screen
+// shows at least once the installer writes its messages there: they fill the
+// screen. A screen left at GRUB's "Loading initial ramdisk ..." shows a few.
+const labScreenLines = 20
+
+// textLines counts the lines of text a picture of a text screen shows: the
+// runs of pixel rows holding anything brighter than its dark background.
+// GRUB's menu, whose frame runs down the screen, counts as one.
+func textLines(path string) (int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+	img, err := png.Decode(f)
+	if err != nil {
+		return 0, fmt.Errorf("%s: the check reads PNG pictures: %w", filepath.Base(path), err)
+	}
+	b := img.Bounds()
+	lines, inLine := 0, false
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		lit := false
+		for x := b.Min.X; x < b.Max.X && !lit; x++ {
+			r, g, bl, _ := img.At(x, y).RGBA()
+			lit = r+g+bl > 3*0x4000
+		}
+		if lit && !inLine {
+			lines++
+		}
+		inLine = lit
+	}
+	return lines, nil
 }
 
 // labPCStick makes a stick, downloads its image as the person who made it,
@@ -263,8 +336,25 @@ func labPCInstall(t *testing.T, svc *Service, engine *changes.Engine, grace int6
 	if params.Stick != k.ID || params.Address != k.Address {
 		t.Fatalf("the installation goes over stick %d at %s, not stick %d at %s", params.Stick, params.Address, k.ID, k.Address)
 	}
+	pictures := w.every(15*time.Second, name)
 	p, report := labStep(t, svc, engine, grace, InstallKind, params)
+	taken := pictures()
 	w.screen(name)
+	// From the stick, the screen is the installer's main console: its
+	// messages fill the screen at some point, as they did not on the PC.
+	most, counts := 0, make([]string, 0, len(taken))
+	for _, path := range taken {
+		n, err := textLines(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		most = max(most, n)
+		counts = append(counts, fmt.Sprintf("%s %d", strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), n))
+	}
+	t.Logf("%s: lines of text on the screen: %s", name, strings.Join(counts, ", "))
+	if most < labScreenLines {
+		t.Errorf("%s: the screen showed at most %d lines of text in %d pictures while the installation ran, not the installer's messages", name, most, len(taken))
+	}
 	// An empty disk is confirmed through the boot image; a disk that holds
 	// a system needs approval to be erased.
 	empty := strings.Contains(p.Steps[0].Name, "running from USB stick") && strings.Contains(p.Steps[0].Name, "still empty")
@@ -292,6 +382,15 @@ func labPCInstall(t *testing.T, svc *Service, engine *changes.Engine, grace int6
 	t.Logf("%s: its pool:\n%s", name, out)
 	if err != nil || !strings.Contains(string(out), "nvme") {
 		t.Errorf("%s: rpool is not on the NVMe disk: %v", name, err)
+	}
+	// The installed system's main console is the serial port, whatever the
+	// installer's was, and the installer's copy of its console is gone.
+	out, err = svc.runAsLanvoy(ctx, built, "cat /proc/cmdline; cat /etc/default/grub.d/installer.cfg 2>/dev/null || true", nil)
+	command, copied, _ := strings.Cut(string(out), "\n")
+	consoles := regexp.MustCompile(`console=\S+`).FindAllString(command, -1)
+	t.Logf("%s: its command line: %s", name, command)
+	if err != nil || len(consoles) == 0 || consoles[len(consoles)-1] != "console=ttyS0,115200" || strings.Contains(copied, "console=") {
+		t.Errorf("%s: its consoles: %v, %v; the installer's GRUB setting:\n%s", name, err, consoles, copied)
 	}
 	out, _ = svc.runAsLanvoy(ctx, built, "cat /etc/network/interfaces; sudo -n sh -c 'mokutil --sb-state 2>/dev/null || "+
 		"od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c'", nil)

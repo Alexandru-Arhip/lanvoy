@@ -331,22 +331,49 @@ GRUB_TERMINAL_OUTPUT="gfxterm serial"
 GRUB_SERIAL_COMMAND="serial --unit=0 --speed=115200"
 GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX console=tty0 console=ttyS0,115200"`
 
+// TestFromAStickEachInstallerShowsItsMessagesOnTheScreen: from a USB stick
+// each installer starts with the screen listed last, its main console, so the
+// person at the machine sees its messages; otherwise with the serial port.
+func TestFromAStickEachInstallerShowsItsMessagesOnTheScreen(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"debian-13", "ubuntu-24.04", "proxmox-ve-9"} {
+		for _, stick := range []bool{false, true} {
+			a := answer(t, id)
+			a.ScreenConsole = stick
+			want, other := console, screenConsole
+			if stick {
+				want, other = screenConsole, console
+			}
+			if menu := string(files(t, a)["/boot/grub/grub.cfg"]); !strings.Contains(menu, want) || strings.Contains(menu, other) {
+				t.Errorf("%s, from a stick %v: the menu:\n%s", id, stick, menu)
+			}
+		}
+	}
+}
+
 func TestTheConsoleProxmoxsInstallerCopiesBecomesLanvoys(t *testing.T) {
 	t.Parallel()
-	script, err := answer(t, "proxmox-ve-9").finishScript()
-	if err != nil {
-		t.Fatal(err)
-	}
-	start, end := strings.Index(script, "# The console on serial"), strings.Index(script, "\nif [ \"$repository\"")
-	if start < 0 || end < start {
-		t.Fatal("the finish script has no console section before its repository")
-	}
-	section := script[start:end]
 	const own = "root=ZFS=rpool/ROOT/pve-1 boot=zfs"
-	for name, c := range map[string]struct{ grub, cmdline string }{
-		"copied by the installer": {installerGRUB, own + " " + console + "\n"},
-		"not copied":              {"", own + "\n"},
+	for name, c := range map[string]struct {
+		grub, cmdline string
+		stick         bool
+	}{
+		"copied by the installer": {installerGRUB, own + " " + console + "\n", false},
+		// From a stick, the installer copies the screen last, as it started.
+		"copied by the installer from a stick": {strings.ReplaceAll(installerGRUB, console, screenConsole), own + " " + screenConsole + "\n", true},
+		"not copied":                           {"", own + "\n", false},
 	} {
+		a := answer(t, "proxmox-ve-9")
+		a.ScreenConsole = c.stick
+		script, err := a.finishScript()
+		if err != nil {
+			t.Fatal(err)
+		}
+		start, end := strings.Index(script, "# The console on serial"), strings.Index(script, "\nif [ \"$repository\"")
+		if start < 0 || end < start {
+			t.Fatal("the finish script has no console section before its repository")
+		}
+		section := script[start:end]
 		root := t.TempDir()
 		bin := filepath.Join(root, "bin")
 		for _, dir := range []string{bin, filepath.Join(root, "etc", "kernel"), filepath.Join(root, "etc", "default", "grub.d")} {

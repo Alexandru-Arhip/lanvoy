@@ -408,7 +408,7 @@ func TestAMachineWithoutVirtualMediaGetsDebianFromAUSBStick(t *testing.T) {
 	if built.State != Built || !built.OSReached || built.Address != "127.0.0.41" || built.HostName != "web-1" {
 		t.Errorf("the machine: state %s, reached %v, at %s, called %s", built.State, built.OSReached, built.Address, built.HostName)
 	}
-	if d.restarted() != 1 || len(d.answers) != 1 || !d.answers[0].Restart || d.answers[0].Disk.SerialNumber != "PN0001" {
+	if d.restarted() != 1 || len(d.answers) != 1 || !d.answers[0].Restart || !d.answers[0].ScreenConsole || d.answers[0].Disk.SerialNumber != "PN0001" {
 		t.Errorf("after %d restarts, the answers: %+v", d.restarted(), d.answers)
 	}
 	plan := fmt.Sprint(f.machines.addresses.(*fakeAddresses).entries())

@@ -562,7 +562,7 @@ func (st *installStep) answer(keys installKeys, proxy string) install.Answer {
 		Card:      install.Card{Name: p.card.Name, MAC: p.card.MAC},
 		Disk:      install.Disk{Name: p.disk.Name, SerialNumber: p.disk.SerialNumber, SizeBytes: p.disk.SizeBytes},
 		LanvoyKey: keys.lanvoyPublic, EmergencyKeys: p.keys, HostKey: keys.host,
-		Repository: p.repository, Proxy: proxy, Restart: p.stick != nil,
+		Repository: p.repository, Proxy: proxy, Restart: p.stick != nil, ScreenConsole: p.stick != nil,
 	}
 	if m := p.mirror; m != nil {
 		a.Mirror = install.Disk{Name: m.Name, SerialNumber: m.SerialNumber, SizeBytes: m.SizeBytes}
