@@ -44,8 +44,7 @@ func main() {
 		Open: open, Claim: claim, Done: markDone, BootEntry: bootEntry, Restart: restart,
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {
-		fmt.Printf("\nThe installer stopped: %v.\nIt starts again in a moment.\n", err)
-		time.Sleep(5 * time.Second)
+		installer.Stopped(ctx, os.Stdin, os.Stdout, err, 5*time.Second)
 		os.Exit(1)
 	}
 }

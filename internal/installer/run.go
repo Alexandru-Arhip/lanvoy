@@ -10,9 +10,33 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/requirements"
 )
+
+// Stopped shows why the installer stopped and keeps it on the console until
+// Enter is pressed there, or the installer is stopped; the installer then
+// starts again, clearing it. A console that gives no input keeps it for
+// pause.
+func Stopped(ctx context.Context, in io.Reader, out io.Writer, why error, pause time.Duration) {
+	_, _ = fmt.Fprintf(out, "\nThe installer stopped: %v.\nPress Enter to start it again.\n", why)
+	line := make(chan error, 1)
+	go func() {
+		_, err := bufio.NewReader(in).ReadString('\n')
+		line <- err
+	}()
+	select {
+	case <-ctx.Done():
+	case err := <-line:
+		if err != nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(pause):
+			}
+		}
+	}
+}
 
 // FirmwareSettings are the requirements no installer or Lanvoy can read
 // from the machine, as design/architecture.md lists them.
