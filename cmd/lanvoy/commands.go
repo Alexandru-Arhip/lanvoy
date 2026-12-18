@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -82,9 +83,10 @@ func askPassword(t *terminal, question string) (string, error) {
 }
 
 // confirmAuthenticator shows the secret an enrollment chose, and gives finish
-// codes from the app until one is right. A wrong code asks for another: the
-// secret, and in setup the recovery key, stay as they are, since the code
-// only shows that the app holds the secret.
+// codes from the app until one is right, without the spaces apps show in
+// them, as in "123 456". A wrong code asks for another: the secret, and in
+// setup the recovery key, stay as they are, since the code only shows that
+// the app holds the secret.
 func confirmAuthenticator(t *terminal, e *access.Enrollment, finish func(code string) error) error {
 	t.show("\nAdd the account to an authenticator app by typing in this secret:\n\n    %s\n\n"+
 		"or by opening this link on the device that runs the app:\n\n    %s\n\n",
@@ -94,7 +96,7 @@ func confirmAuthenticator(t *terminal, e *access.Enrollment, finish func(code st
 		if err != nil {
 			return err
 		}
-		err = finish(code)
+		err = finish(strings.Join(strings.Fields(code), ""))
 		if !errors.Is(err, access.ErrWrongCode) {
 			return err
 		}

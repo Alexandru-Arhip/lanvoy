@@ -203,6 +203,26 @@ func TestAWrongCodeAtSetupAsksForTheCodeAgain(t *testing.T) {
 	}
 }
 
+func TestACodeTypedAsTheAppShowsItIsTaken(t *testing.T) {
+	t.Parallel()
+	db, key, dir := recordtest.New(t), newDataKey(), t.TempDir()
+	s := newScreen(t, db, key, dir)
+
+	s.waitFor("Choose 1, 2 or 3: ")
+	s.typeIn("1")
+	shown := s.waitFor("Type the recovery key back, to show it was copied correctly: ")
+	secret := regexp.MustCompile(`AGE-SECRET-KEY-1\n(?:    [0-9A-Z ]+\n)+`).FindString(shown)
+	s.typeIn(strings.ReplaceAll(secret, "\n", " "))
+	s.waitFor(clearScreen + "2. The first admin")
+	s.typeIn("Grace Example", "grace", "correct horse battery", "correct horse battery")
+	link := regexp.MustCompile(`otpauth://\S+`).FindString(s.waitFor("Code from the app: "))
+	code := totpCodeFromLink(t, link)
+	// "123 456", as authenticator apps show a code, with a space after it.
+	s.typeIn(code[:3] + " " + code[3:] + " ")
+	s.waitFor("This Lanvoy machine is set up, and grace is its first admin.")
+	s.close()
+}
+
 func TestTheConsoleEndsAtOnceWhenStopped(t *testing.T) {
 	t.Parallel()
 	db, key, dir := recordtest.New(t), newDataKey(), t.TempDir()
