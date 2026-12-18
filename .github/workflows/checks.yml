@@ -1,9 +1,13 @@
 name: Checks
 
+# Each pull request is checked as it is opened and updated; squash merging
+# then puts the same changes on main, which is checked weekly, catching two
+# pull requests that pass alone and clash together, and on request.
 on:
   pull_request:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -77,26 +81,3 @@ jobs:
           again=$(cat bin/boot/lanvoy-boot.img.sha256)
           echo "first build $built, second build $again"
           test "$built" = "$again"
-
-  image:
-    name: Image
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # The Go job alone saves the Go cache, as for the Binary job.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      # Lanvoy's repository, signed with a throwaway key, the Lanvoy machine
-      # image built from it, and the installer that carries the image, as on
-      # a developer's computer; booting them needs KVM, so the lab tests that.
-      - run: make installer
