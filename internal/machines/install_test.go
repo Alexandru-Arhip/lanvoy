@@ -436,6 +436,35 @@ func TestASystemOnAnotherDiskFailsTheCheck(t *testing.T) {
 	}
 }
 
+func TestWhatProxmoxNeedsFromThePlanIsCheckedAtThePreview(t *testing.T) {
+	f, _, m, _ := installFixture(t)
+	plan := f.machines.addresses.(*fakeAddresses)
+	for name, c := range map[string]struct {
+		change func(*fakeSubnet)
+		want   string
+	}{
+		"no DNS domain": {func(s *fakeSubnet) { s.domain = "" }, "give the subnet a DNS domain in the plan"},
+		"no DNS server": {func(s *fakeSubnet) { s.dns = nil }, "Proxmox needs a DNS server: give the subnet one in the plan"},
+	} {
+		plan.mu.Lock()
+		before := plan.subnets[3]
+		changed := before
+		c.change(&changed)
+		plan.subnets[3] = changed
+		plan.mu.Unlock()
+		if _, err := f.engine.Preview(t.Context(), f.grace, InstallKind, installParameters(m, "proxmox-ve-9", "nvme0n1")); err == nil ||
+			!strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: the preview gives %v", name, err)
+		}
+		plan.mu.Lock()
+		plan.subnets[3] = before
+		plan.mu.Unlock()
+	}
+	if _, err := f.engine.Preview(t.Context(), f.grace, InstallKind, installParameters(m, "proxmox-ve-9", "nvme0n1")); err != nil {
+		t.Errorf("with its DNS domain and server: %v", err)
+	}
+}
+
 func TestAnInstallationNeedsWhatItInstallsFrom(t *testing.T) {
 	f, _, m, _ := installFixture(t)
 	for name, change := range map[string]func(*InstallParameters){

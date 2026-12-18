@@ -121,7 +121,22 @@ var (
 	textPattern  = regexp.MustCompile(`^[A-Za-z0-9._:/@+-]*$`)
 )
 
+// check checks the whole answer, as Write takes it.
 func (a Answer) check() error {
+	if err := a.Check(); err != nil {
+		return err
+	}
+	if a.LanvoyKey == nil || len(a.HostKey) == 0 {
+		return errors.New("the installation needs Lanvoy's key and the host key Lanvoy made")
+	}
+	return nil
+}
+
+// Check checks the answer as far as it is known before the installation
+// runs: all of it but the keys, which the run makes. A preview that calls it
+// refuses an answer the installer cannot take, such as Proxmox's without a
+// DNS domain, before anyone approves erasing a disk.
+func (a Answer) Check() error {
 	family, ok := FamilyOf(a.Release)
 	switch {
 	case !ok:
@@ -142,8 +157,6 @@ func (a Answer) check() error {
 		return fmt.Errorf("the disk %q, serial number %q, is not one Lanvoy read", a.Mirror.Name, a.Mirror.SerialNumber)
 	case a.Mirror.Name != "" && a.Mirror.Name == a.Disk.Name:
 		return fmt.Errorf("the disk %s is chosen twice", a.Disk.Name)
-	case a.LanvoyKey == nil || len(a.HostKey) == 0:
-		return errors.New("the installation needs Lanvoy's key and the host key Lanvoy made")
 	case family == Proxmox && a.Domain == "":
 		return errors.New("Proxmox needs a full host name: give the subnet a DNS domain in the plan") //nolint:staticcheck // Proxmox is a name.
 	case family == Proxmox && len(a.DNSServers) == 0:

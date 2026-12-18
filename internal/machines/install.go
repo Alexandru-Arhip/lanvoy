@@ -331,8 +331,18 @@ func (a *installation) plan(ctx context.Context) (planned, error) {
 	if len(keys) == 0 {
 		return planned{}, errors.New("the company's emergency keys must be registered before Lanvoy installs a machine")
 	}
-	return planned{m: m, release: r, disk: *disk, mirror: mirror, card: *card, n: n, repository: repository, keys: keys, person: p.RequestedBy,
-		uuid: uuid, stick: stick}, nil
+	ready := planned{m: m, release: r, disk: *disk, mirror: mirror, card: *card, n: n, repository: repository, keys: keys, person: p.RequestedBy,
+		uuid: uuid, stick: stick}
+	// The answer the run writes, but for its keys, so what the installer
+	// cannot take is refused before anyone approves erasing a disk.
+	proxy, err := s.images.Proxy(ctx)
+	if err != nil {
+		return planned{}, err
+	}
+	if err := ready.answer(p.Name, installKeys{}, proxy).Check(); err != nil {
+		return planned{}, err
+	}
+	return ready, nil
 }
 
 // disks are the disks the installation takes: its disk, then its mirror.
@@ -555,9 +565,14 @@ func newInstallKeys() (installKeys, error) {
 
 // answer is the installation's unattended answer.
 func (st *installStep) answer(keys installKeys, proxy string) install.Answer {
-	p := st.p
+	return st.p.answer(st.name, keys, proxy)
+}
+
+// answer is the unattended answer of the installation planned, as name;
+// before its run, which makes its keys, it carries none.
+func (p planned) answer(name string, keys installKeys, proxy string) install.Answer {
 	a := install.Answer{
-		Release: p.release, HostName: st.name, Domain: p.n.Subnet.Domain,
+		Release: p.release, HostName: name, Domain: p.n.Subnet.Domain,
 		Address: p.n.Address, Gateway: p.n.Gateway, DNSServers: p.n.Subnet.DNSServers,
 		Card:      install.Card{Name: p.card.Name, MAC: p.card.MAC},
 		Disk:      install.Disk{Name: p.disk.Name, SerialNumber: p.disk.SerialNumber, SizeBytes: p.disk.SizeBytes},

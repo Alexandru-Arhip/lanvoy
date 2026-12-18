@@ -303,6 +303,32 @@ func TestFromAStickEachInstallerRestartsAtItsEnd(t *testing.T) {
 	}
 }
 
+// TestTheAnswerIsCheckedBeforeItsKeysExist: Check, which a preview calls,
+// takes an answer without the keys its run makes, and refuses what the
+// installer cannot take.
+func TestTheAnswerIsCheckedBeforeItsKeysExist(t *testing.T) {
+	t.Parallel()
+	a := answer(t, "proxmox-ve-9")
+	a.LanvoyKey, a.HostKey = nil, nil
+	if err := a.Check(); err != nil {
+		t.Errorf("without its keys: %v", err)
+	}
+	if err := a.check(); err == nil {
+		t.Error("written without its keys")
+	}
+	for name, change := range map[string]func(*Answer){
+		"no DNS domain":                func(a *Answer) { a.Domain = "" },
+		"no DNS server":                func(a *Answer) { a.DNSServers = nil },
+		"a serial number with a space": func(a *Answer) { a.Disk.SerialNumber = "PN 0001" },
+	} {
+		b := a
+		change(&b)
+		if err := b.Check(); err == nil {
+			t.Errorf("%s: checked", name)
+		}
+	}
+}
+
 func TestProxmoxMirrorsItsSystemOntoASecondDisk(t *testing.T) {
 	a := answer(t, "proxmox-ve-9")
 	a.Mirror = Disk{Name: "nvme1n1", SerialNumber: "PN0002", SizeBytes: 960197124096}
