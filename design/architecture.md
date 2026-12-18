@@ -61,7 +61,7 @@ A session ends after 30 minutes without activity, and after 12 hours in any case
 ## Installing
 
 - In a virtual machine, the Lanvoy machine image is imported as it is, raw or qcow2.
-- On hardware, Lanvoy's installer writes it onto a disk: an ISO made from Lanvoy's boot image, which starts as a CD or from a USB stick, with the image compressed beside its boot partition.
+- On hardware, Lanvoy's installer writes it onto a disk: an ISO made from Lanvoy's boot image, which starts as a CD or from a USB stick, with the image compressed beside its boot partition. The ISO goes onto a stick whole, with an image writer; a stick that holds it as a file, as Ventoy's do, is not read, and the installer says how to write the stick instead.
   - It checks the machine first. Without a TPM 2.0 it writes nothing; what falls short of production it says, and goes on, since an evaluation runs on less.
   - It lists the disks it can write onto, never its own medium, each with its size, model, kind, and whether it holds partitions.
   - The person types the name of the disk to erase; nothing is chosen for them, even when there is one disk.
