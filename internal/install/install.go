@@ -105,6 +105,13 @@ type Answer struct {
 	// USB stick, which then starts nothing; otherwise it switches the
 	// machine off, so Lanvoy ejects the virtual media first.
 	Restart bool
+	// ScreenConsole makes the screen the installer's main console, as from
+	// a USB stick, where the person who started the machine looks and no
+	// management interface may read its serial port; otherwise the serial
+	// port is, which serial-over-LAN carries. The installed system's console
+	// is the same either way from its first restart on; its first start,
+	// during which the finish script runs, keeps the installer's.
+	ScreenConsole bool
 }
 
 var (
@@ -165,10 +172,23 @@ func (a Answer) fqdn() string {
 	return a.HostName + "." + a.Domain
 }
 
-// console is where the installer and the installed system send their
-// console: the screen and the first serial port, which serial-over-LAN
-// carries.
+// console is where the installed system sends its console, and the
+// installer where serial-over-LAN may carry it: the screen and the first
+// serial port. The last one listed is the main console, where the
+// installer's own messages go, its errors included.
 const console = "console=tty0 console=ttyS0,115200"
+
+// screenConsole is the installer's console from a USB stick: the same two,
+// with the screen last, so the installer's messages show on the screen.
+const screenConsole = "console=ttyS0,115200 console=tty0"
+
+// installerConsole is the console the installer starts with.
+func (a Answer) installerConsole() string {
+	if a.ScreenConsole {
+		return screenConsole
+	}
+	return console
+}
 
 // finish is the script each installation runs as root on the installed
 // system: Lanvoy's own account and the emergency account, as connecting and
@@ -214,15 +234,17 @@ printf "PasswordAuthentication no\nKbdInteractiveAuthentication no\n" >/etc/ssh/
 # systemd-boot reads /etc/kernel/cmdline instead, there too, noting what was
 # added. Proxmox's installer copies the console Lanvoy started it with into
 # its own GRUB setting and /etc/kernel/cmdline; both copies are Lanvoy's, so
-# GRUB's comes out, Lanvoy's own setting carrying it, and the note names the
-# other.
+# GRUB's comes out, Lanvoy's own setting carrying it, and the other, in the
+# installed system's order where a stick's installer had the screen last, is
+# what the note names.
 install -d -m 755 /etc/default/grub.d
 printf "# Lanvoy sends the console to serial.\nGRUB_CMDLINE_LINUX=\"\$GRUB_CMDLINE_LINUX {console}\"\n" >/etc/default/grub.d/90-lanvoy-console.cfg
 if [ -f /etc/default/grub.d/installer.cfg ]; then
-	sed -i "s| {console}||" /etc/default/grub.d/installer.cfg
+	sed -i "s| {installer_console}||" /etc/default/grub.d/installer.cfg
 fi
 update-grub >/dev/null 2>&1 || true
 if [ -s /etc/kernel/proxmox-boot-uuids ] && [ -f /etc/kernel/cmdline ]; then
+	sed -i "s| {installer_console}| {console}|" /etc/kernel/cmdline
 	if ! grep -q "console=ttyS0" /etc/kernel/cmdline; then
 		printf "%s {console}\n" "$(cat /etc/kernel/cmdline)" >/etc/kernel/cmdline.new
 		mv /etc/kernel/cmdline.new /etc/kernel/cmdline
@@ -293,6 +315,7 @@ func (a Answer) finishScript() (string, error) {
 		"{repository}", "'"+repository+"'",
 		"{product}", "'"+product+"'",
 		"{proxy}", "'"+b64([]byte(proxy))+"'",
+		"{installer_console}", a.installerConsole(),
 		"{console}", console,
 	).Replace(finish), nil
 }
@@ -546,7 +569,7 @@ func (a Answer) files(read func(path string) ([]byte, error)) (map[string][]byte
 		return nil, err
 	}
 	menu := func(text string) []byte {
-		return []byte(strings.NewReplacer("{name}", a.Release.Name, "{console}", console).Replace(text))
+		return []byte(strings.NewReplacer("{name}", a.Release.Name, "{console}", a.installerConsole()).Replace(text))
 	}
 	files := map[string][]byte{}
 	switch family {
@@ -572,7 +595,7 @@ func (a Answer) files(read func(path string) ([]byte, error)) (map[string][]byte
 			return nil, fmt.Errorf("%s's image starts no automated installer", a.Release.Name)
 		}
 		files["/boot/grub/grub.cfg"] = bytes.ReplaceAll(grub, []byte("proxmox-start-auto-installer"),
-			[]byte("proxmox-start-auto-installer "+console))
+			[]byte("proxmox-start-auto-installer "+a.installerConsole()))
 		files["/auto-installer-mode.toml"] = []byte(proxmoxMode)
 		files["/answer.toml"] = []byte(a.answerTOML(randomPassword()))
 		files["/proxmox-first-boot"] = []byte(script)
