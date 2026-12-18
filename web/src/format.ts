@@ -73,3 +73,18 @@ export function ago(iso: string, now: Date = new Date()): string {
   }
   return say(Math.floor(hours / 24), "day");
 }
+
+/**
+ * Whether a disk's model names its size, as "PC711 NVMe SK hynix 512GB" does:
+ * a figure in gigabytes or terabytes within a tenth of what the disk holds,
+ * so a model naming another size never hides the disk's own.
+ */
+export function sizeNamed(model: string | undefined, bytes: number): boolean {
+  for (const m of (model ?? "").matchAll(/(\d+(?:\.\d+)?) ?([GT])B\b/gi)) {
+    const unit = (m[2] ?? "").toUpperCase() === "T" ? 1e12 : 1e9;
+    if (Math.abs(Number(m[1]) * unit - bytes) <= bytes / 10) {
+      return true;
+    }
+  }
+  return false;
+}

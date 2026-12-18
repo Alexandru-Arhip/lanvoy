@@ -508,6 +508,14 @@ describe("a machine", () => {
             media: "SSD",
             health: "Warning",
           },
+          {
+            name: "Disk 1",
+            model: "Samsung SSD 870 EVO 1TB",
+            serialNumber: "S6PUNX0",
+            capacityBytes: 1000204886016,
+            media: "SSD",
+            health: "OK",
+          },
         ],
         networkCards: [],
         firmware: [
@@ -555,7 +563,7 @@ describe("a machine", () => {
       "Dell Inc. PowerEdge R650",
     );
     expect(screen.getByTestId("disks").textContent).toBe(
-      "Disk 0 (MZ7L3480), 480 GB, warning",
+      "Disk 0 (MZ7L3480), 480 GB, warning; Disk 1 (Samsung SSD 870 EVO 1TB)",
     );
     expect(screen.getByTestId("console").textContent).toBe(
       "Not offered: the interface's serial console is not reached over IPMI.",

@@ -52,11 +52,9 @@ func memberDiskText(d proxmox.NodeDisk) string {
 	if d.Model != "" {
 		parts = append(parts, d.Model)
 	}
-	size := strconv.FormatFloat(float64(d.Size)/1e9, 'f', 0, 64) + " GB"
-	if kind := diskKind(d.Kind); kind != "" {
-		size += " " + kind
+	if size := sizeAndKind(d.Model, d.Size, diskKind(d.Kind)); size != "" {
+		parts = append(parts, size)
 	}
-	parts = append(parts, size)
 	if d.Serial != "" {
 		parts = append(parts, "serial number "+d.Serial)
 	}
