@@ -2,18 +2,20 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, type SubmitEvent, useState } from "react";
 
 import { $api, message, type Schemas } from "../api/client";
-import { when } from "../format";
+import { sizeNamed, when } from "../format";
 
 type Inspection = Schemas["Inspection"];
 type Disk = Schemas["InspectedDisk"];
 type ManagementInterface = Schemas["ManagementInterface"];
 type Stick = Schemas["Stick"];
 
-/** diskText names a disk as the boot image read it. */
+/** diskText names a disk as the boot image read it; its size once, where its model names it. */
 function diskText(d: Disk): string {
   const parts = [
     d.model,
-    `${String(Math.round(d.sizeBytes / 1e9))} GB ${d.kind}`,
+    sizeNamed(d.model, d.sizeBytes)
+      ? d.kind
+      : `${String(Math.round(d.sizeBytes / 1e9))} GB ${d.kind}`,
     d.serialNumber && `serial number ${d.serialNumber}`,
   ].filter(Boolean);
   return `${d.name} (${parts.join(", ")})`;

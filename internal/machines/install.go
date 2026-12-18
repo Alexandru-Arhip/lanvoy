@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"os"
 	"regexp"
@@ -397,11 +398,47 @@ func inspectedDisk(d boot.Disk) string {
 	if d.Model != "" {
 		parts = append(parts, d.Model)
 	}
-	parts = append(parts, fmt.Sprintf("%s %s", strconv.FormatFloat(float64(d.SizeBytes)/1e9, 'f', 0, 64)+" GB", d.Kind))
+	if size := sizeAndKind(d.Model, d.SizeBytes, d.Kind); size != "" {
+		parts = append(parts, size)
+	}
 	if d.SerialNumber != "" {
 		parts = append(parts, "serial number "+d.SerialNumber)
 	}
 	return fmt.Sprintf("%s (%s)", d.Name, strings.Join(parts, ", "))
+}
+
+// sizeAndKind writes a disk's size in gigabytes, as disks are sold, then its
+// kind; the size alone is left out where the disk's model names it.
+func sizeAndKind(model string, bytes int64, kind string) string {
+	size := strconv.FormatFloat(float64(bytes)/1e9, 'f', 0, 64) + " GB"
+	if sizeNamed(model, bytes) {
+		size = ""
+	}
+	return strings.TrimSpace(size + " " + kind)
+}
+
+// modelSize is a size a disk's model may name, as "512GB" or "1.92 TB".
+var modelSize = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?) ?([GT])B\b`)
+
+// sizeNamed reports whether a disk's model names its size, as "PC711 NVMe
+// SK hynix 512GB" does: a figure in gigabytes or terabytes within a tenth of
+// what the disk holds, so a model naming another size never hides the disk's
+// own.
+func sizeNamed(model string, bytes int64) bool {
+	for _, m := range modelSize.FindAllStringSubmatch(model, -1) {
+		figure, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			continue
+		}
+		unit := 1e9
+		if strings.EqualFold(m[2], "t") {
+			unit = 1e12
+		}
+		if math.Abs(figure*unit-float64(bytes)) <= float64(bytes)/10 {
+			return true
+		}
+	}
+	return false
 }
 
 // sameDisk reports whether the boot image reads d as the disk chosen: by

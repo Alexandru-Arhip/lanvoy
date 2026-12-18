@@ -1,4 +1,5 @@
 import type { Schemas } from "../api/client";
+import { sizeNamed } from "../format";
 
 /** size writes a number of bytes in gigabytes, as disks are sold. */
 function size(bytes: number): string {
@@ -47,7 +48,7 @@ export function HardwareParts({ hw }: { hw: Schemas["Hardware"] }) {
           {hw.disks
             .map(
               (d) =>
-                `${d.name}${d.model ? ` (${d.model})` : ""}, ${size(d.capacityBytes)}${health(d.health)}`,
+                `${d.name}${d.model ? ` (${d.model})` : ""}${sizeNamed(d.model, d.capacityBytes) ? "" : `, ${size(d.capacityBytes)}`}${health(d.health)}`,
             )
             .join("; ") || "none reported"}
         </td>

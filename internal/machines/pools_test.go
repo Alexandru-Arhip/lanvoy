@@ -10,11 +10,39 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Alexandru-Arhip/lanvoy/internal/boot"
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox"
 	"github.com/Alexandru-Arhip/lanvoy/internal/proxmox/proxmoxtest"
 )
+
+func TestADiskWhoseModelNamesItsSizeIsNotGivenItTwice(t *testing.T) {
+	for want, d := range map[string]boot.Disk{
+		"nvme0n1 (PC711 NVMe SK hynix 512GB, NVMe, serial number SS0B)": {Name: "nvme0n1", Model: "PC711 NVMe SK hynix 512GB",
+			SerialNumber: "SS0B", SizeBytes: 512110190592, Kind: "NVMe"},
+		"sda (Samsung SSD 870 EVO 1TB, SSD)": {Name: "sda", Model: "Samsung SSD 870 EVO 1TB", SizeBytes: 1000204886016, Kind: "SSD"},
+		"sdb (Micron 5300 1.92 TB, SSD)":     {Name: "sdb", Model: "Micron 5300 1.92 TB", SizeBytes: 1920383410176, Kind: "SSD"},
+		// A model naming another size keeps the disk's own; one naming none
+		// is given it.
+		"sdc (Pretend 2TB, 512 GB HDD)":   {Name: "sdc", Model: "Pretend 2TB", SizeBytes: 512110190592, Kind: "HDD"},
+		"sdd (ST4000NM000A, 4001 GB HDD)": {Name: "sdd", Model: "ST4000NM000A", SizeBytes: 4000787030016, Kind: "HDD"},
+		"sde (2 GB HDD)":                  {Name: "sde", SizeBytes: 2 << 30, Kind: "HDD"},
+	} {
+		if got := inspectedDisk(d); got != want {
+			t.Errorf("%q, not %q", got, want)
+		}
+	}
+	for want, d := range map[string]proxmox.NodeDisk{
+		"/dev/sda (Samsung SSD 870 EVO 1TB, SSD, serial number S6P)": {Path: "/dev/sda", Model: "Samsung SSD 870 EVO 1TB", Serial: "S6P",
+			Size: 1000204886016, Kind: "ssd"},
+		"/dev/vdd (QEMU HARDDISK, 2 GB HDD)": {Path: "/dev/vdd", Model: "QEMU HARDDISK", Size: 2 << 30, Kind: "hdd"},
+	} {
+		if got := memberDiskText(d); got != want {
+			t.Errorf("%q, not %q", got, want)
+		}
+	}
+}
 
 // systemDisk is a member's disk its system runs from, on ext4.
 func systemDisk() proxmox.NodeDisk {
