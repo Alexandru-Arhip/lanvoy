@@ -100,7 +100,9 @@ func waitForMedium() error {
 			fmt.Printf("Waiting for the installer's USB stick or disc to be read.\n")
 		}
 		if i == 240 {
-			return errors.New("the installer's USB stick or disc was not found within two minutes")
+			return errors.New("the installer's USB stick or disc was not found within two minutes. " +
+				"Write the installer's ISO onto the stick whole, with an image writer such as dd or balenaEtcher: " +
+				"a stick that holds it as a file, as Ventoy's do, is not read")
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
