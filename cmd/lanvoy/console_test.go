@@ -146,14 +146,17 @@ func TestTheConsoleSetsTheMachineUp(t *testing.T) {
 	s.waitFor("- booting from the internal disk alone, every other medium turned off;")
 	s.waitFor("Choose 1, 2 or 3: ")
 	s.typeIn("1")
-	shown := s.waitFor("Type the recovery key back, to show it was copied correctly: ")
+	shown := s.waitFor(keyStoredPrompt + ": ")
 	secret := regexp.MustCompile(`AGE-SECRET-KEY-1\n(?:    [0-9A-Z ]+\n)+`).FindString(shown)
 	if secret == "" {
 		t.Fatalf("the console showed no recovery key:\n%s", shown)
 	}
-	s.typeIn("AGE-SECRET-KEY-1WRONG")
-	s.waitFor("That differs from the recovery key")
-	s.typeIn(strings.ReplaceAll(secret, "\n", " "))
+	// Setup asks that the key be copied and stored, and goes on at Enter,
+	// without having it typed back.
+	if !strings.Contains(shown, "It is the only way back to Lanvoy's\nsecrets and history: Lanvoy never shows it again") {
+		t.Errorf("setup does not say why the key must be kept:\n%s", shown)
+	}
+	s.typeIn("")
 	s.waitFor(clearScreen + "2. The first admin")
 	s.typeIn("Grace Example", "grace", "correct horse battery", "correct horse battery")
 	s.enrollFromScreen()
@@ -184,9 +187,9 @@ func TestAWrongCodeAtSetupAsksForTheCodeAgain(t *testing.T) {
 
 	s.waitFor("Choose 1, 2 or 3: ")
 	s.typeIn("1")
-	shown := s.waitFor("Type the recovery key back, to show it was copied correctly: ")
+	shown := s.waitFor(keyStoredPrompt + ": ")
 	secret := regexp.MustCompile(`AGE-SECRET-KEY-1\n(?:    [0-9A-Z ]+\n)+`).FindString(shown)
-	s.typeIn(strings.ReplaceAll(secret, "\n", " "))
+	s.typeIn("")
 	s.waitFor(clearScreen + "2. The first admin")
 	s.typeIn("Grace Example", "grace", "correct horse battery", "correct horse battery")
 	shown = s.waitFor("Code from the app: ")
@@ -234,9 +237,8 @@ func TestACodeTypedAsTheAppShowsItIsTaken(t *testing.T) {
 
 	s.waitFor("Choose 1, 2 or 3: ")
 	s.typeIn("1")
-	shown := s.waitFor("Type the recovery key back, to show it was copied correctly: ")
-	secret := regexp.MustCompile(`AGE-SECRET-KEY-1\n(?:    [0-9A-Z ]+\n)+`).FindString(shown)
-	s.typeIn(strings.ReplaceAll(secret, "\n", " "))
+	s.waitFor(keyStoredPrompt + ": ")
+	s.typeIn("")
 	s.waitFor(clearScreen + "2. The first admin")
 	s.typeIn("Grace Example", "grace", "correct horse battery", "correct horse battery")
 	link := regexp.MustCompile(`otpauth://\S+`).FindString(s.waitFor("Code from the app: "))
@@ -270,14 +272,14 @@ func TestASetupCutShortSavesNothing(t *testing.T) {
 	s := newScreen(t, db, key, dir)
 	s.waitFor("Choose 1, 2 or 3: ")
 	s.typeIn("1")
-	shown := s.waitFor("Type the recovery key back, to show it was copied correctly: ")
+	shown := s.waitFor(keyStoredPrompt + ": ")
 	secret := regexp.MustCompile(`AGE-SECRET-KEY-1\n(?:    [0-9A-Z ]+\n)+`).FindString(shown)
-	s.typeIn(strings.ReplaceAll(secret, "\n", " "), "Grace Example", "grace", "correct horse battery", "correct horse batterz")
+	s.typeIn("", "Grace Example", "grace", "correct horse battery", "correct horse batterz")
 	s.waitFor("That stopped: the two passwords differ. Nothing was saved; start again.")
 	// Setup starts again, with a new recovery key.
 	s.waitFor("Choose 1, 2 or 3: ")
 	s.typeIn("1")
-	again := s.waitFor("Type the recovery key back")
+	again := s.waitFor(keyStoredPrompt)
 	if strings.Contains(again, recovery.Normalize(secret)[16:28]) {
 		t.Error("setup started again with the same recovery key")
 	}

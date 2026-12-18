@@ -301,6 +301,10 @@ func (c *console) askHelper(ctx context.Context, req setupRequest) error {
 	return errors.New("the setup helper stopped before it finished")
 }
 
+// keyStoredPrompt asks the person setting the machine up to go on once the
+// recovery key is copied and stored; setup does not ask for it back.
+const keyStoredPrompt = "Press Enter once the recovery key is copied and stored"
+
 // setUp shows the recovery key once, makes the certificate, and creates the
 // first admin, which saves the recovery key and the certificate too: setup
 // is done only when all three are saved, so a setup cut short starts again
@@ -319,16 +323,13 @@ func (c *console) setUp(ctx context.Context) error {
 	for _, line := range strings.Split(recovery.Format(key.Secret()), "\n") {
 		c.t.show("    %s\n", line)
 	}
-	c.t.show("\n")
-	for {
-		typed, err := c.t.ask("Type the recovery key back, to show it was copied correctly")
-		if err != nil {
-			return err
-		}
-		if recovery.Normalize(typed) == key.Secret() {
-			break
-		}
-		c.t.show("That differs from the recovery key; check the copy and type it again.\n")
+	c.t.show("\n" +
+		"Copy this key now, exactly as shown, onto paper or into a password manager,\n" +
+		"and store it away from this machine. It is the only way back to Lanvoy's\n" +
+		"secrets and history: Lanvoy never shows it again, and keeps no copy it can\n" +
+		"read.\n\n")
+	if _, err := c.t.ask(keyStoredPrompt); err != nil {
+		return err
 	}
 	c.t.show(clearScreen)
 
