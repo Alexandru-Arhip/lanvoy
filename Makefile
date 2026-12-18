@@ -60,7 +60,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 .DEFAULT_GOAL := help
 
 .PHONY: help fmt lint test build package repository image installer check clean generate serve web-dev db-up db-down mail-up create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
-	boot-image lab-boot lab-install lab-cluster \
+	boot-image lab-boot lab-install lab-pc lab-cluster \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
 
@@ -169,6 +169,10 @@ lab-boot: $(BOOT_IMAGE) ## Start the boot image on lab-metal from a USB stick, w
 lab-install: $(BOOT_IMAGE) ## Install each system of the catalog on lab-metal over Redfish, and Debian from a USB stick, then wipe it; run make lab-up first
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 180m -v \
 		-run '^TestLab(LabMetalGetsEachSystem|AnInstallationThatDoesNotFinish|LabMetalGetsDebianFromAUSBStick|LabMetalIsWipedOverRedfish)' ./internal/machines/
+
+lab-pc: $(BOOT_IMAGE) ## Install Proxmox VE from USB sticks, twice, on lab-metal made like a PC without a management interface, keeping what its serial port and screen show in .dev/lab-pc; run make lab-up first
+	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 120m -v \
+		-run '^TestLabLabMetalAsAPCGetsProxmoxFromUSBSticks$$' ./internal/machines/
 
 lab-cluster: $(BOOT_IMAGE) ## Form a cluster of lab-m1, lab-m2 and lab-m3 over Redfish, run guests on it, remove a member and add it back, attach a backup server on lab-metal, back guests up and restore them; run make lab-up first
 	LANVOY_BOOT_IMAGE=$(abspath $(BOOT_IMAGE)) go test -tags '$(TAGS) lab install' -count=1 -timeout 120m -v \

@@ -105,10 +105,17 @@ func labMetalVirtualMedia(t *testing.T, offered bool) {
 	if err := os.WriteFile(conf, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.WithoutCancel(t.Context())
-	if out, err := exec.CommandContext(ctx, "docker", "restart", "lanvoy-lab-bmc-lab-metal").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(context.WithoutCancel(t.Context()), "docker", "restart", "lanvoy-lab-bmc-lab-metal").CombinedOutput(); err != nil {
 		t.Fatalf("restart lab-metal's interface: %v: %s", err, out)
 	}
+	labMetalInterfaceAnswers(t)
+}
+
+// labMetalInterfaceAnswers waits up to a minute until lab-metal's Redfish
+// interface answers, as it does once its container has started.
+func labMetalInterfaceAnswers(t *testing.T) {
+	t.Helper()
+	ctx := context.WithoutCancel(t.Context())
 	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // The lab's own interface, only asked whether it answers.
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
@@ -118,7 +125,7 @@ func labMetalVirtualMedia(t *testing.T, offered bool) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("lab-metal's interface did not answer within a minute of its restart")
+			t.Fatal("lab-metal's interface did not answer within a minute of its start")
 		}
 	}
 }
@@ -138,19 +145,43 @@ func labMetalBlank(t *testing.T, definition string) {
 	virsh(t, "destroy", "lanvoy-lab-metal")
 }
 
-// labInstallFixture is Lanvoy as it serves: the record, lab-metal's Redfish
-// interface connected, offering virtual media or not, the plan's lab
-// subnet, the catalog's images, the boot image make lab-install builds, and
-// the company's emergency key.
+// labInstallFixture is Lanvoy as labLanvoy has it, with lab-metal's Redfish
+// interface connected, offering virtual media or not, and the company's
+// emergency key.
 func labInstallFixture(t *testing.T, virtualMedia bool) (*Service, *changes.Engine, int64, Machine, *fakeAddresses) {
 	t.Helper()
 	if !virtualMedia {
 		labMetalVirtualMedia(t, false)
 		t.Cleanup(func() { labMetalVirtualMedia(t, true) })
 	}
+	svc, engine, grace, plan := labLanvoy(t)
+	labConnectInterface(t, svc, engine, grace, labMetalInterface)
+	mi, err := svc.interfaceAt(t.Context(), labMetalInterface, Redfish)
+	if err != nil || mi == nil {
+		t.Fatalf("the interface: %v", err)
+	}
+	if err := svc.readHardware(t.Context(), mi.MachineID); err != nil {
+		t.Fatal(err)
+	}
+	m, err := svc.Machine(t.Context(), mi.MachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Management.VirtualMedia == nil || *m.Management.VirtualMedia != virtualMedia {
+		t.Fatalf("lab-metal's interface offers virtual media: %v, not %v", m.Management.VirtualMedia, virtualMedia)
+	}
+	labEmergencyKey(t, engine, grace)
+	return svc, engine, grace, m, plan
+}
+
+// labLanvoy is Lanvoy as it serves, before it knows lab-metal: the record,
+// the plan's lab subnet, the catalog's images and the boot image the make
+// target builds.
+func labLanvoy(t *testing.T) (*Service, *changes.Engine, int64, *fakeAddresses) {
+	t.Helper()
 	image := os.Getenv("LANVOY_BOOT_IMAGE")
 	if image == "" {
-		t.Fatal("LANVOY_BOOT_IMAGE names no boot image; run make lab-install")
+		t.Fatal("LANVOY_BOOT_IMAGE names no boot image; run make lab-install or make lab-pc")
 	}
 	if state := domain(t, "domstate", "lanvoy-lab-metal"); state != "shut off" {
 		t.Fatalf("lab-metal is %s; make lab-up leaves it shut off", state)
@@ -190,22 +221,13 @@ func labInstallFixture(t *testing.T, virtualMedia bool) (*Service, *changes.Engi
 	labServe(t, svc)
 	svc.UseBootImage(image)
 	svc.UseImages(labImages{Store: catalog.New(db.Core, filepath.Join("..", "..", ".dev", "images"))})
+	return svc, engine, grace, plan
+}
 
-	labConnectInterface(t, svc, engine, grace, labMetalInterface)
-	mi, err := svc.interfaceAt(t.Context(), labMetalInterface, Redfish)
-	if err != nil || mi == nil {
-		t.Fatalf("the interface: %v", err)
-	}
-	if err := svc.readHardware(t.Context(), mi.MachineID); err != nil {
-		t.Fatal(err)
-	}
-	m, err := svc.Machine(t.Context(), mi.MachineID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m.Management.VirtualMedia == nil || *m.Management.VirtualMedia != virtualMedia {
-		t.Fatalf("lab-metal's interface offers virtual media: %v, not %v", m.Management.VirtualMedia, virtualMedia)
-	}
+// labEmergencyKey makes the lab's key the company's emergency key, which
+// each installation puts on the system it installs.
+func labEmergencyKey(t *testing.T, engine *changes.Engine, grace int64) {
+	t.Helper()
 	labKey, err := os.ReadFile(filepath.Join("..", "..", ".dev", "lab_ed25519"))
 	if err != nil {
 		t.Fatal(err)
@@ -218,7 +240,6 @@ func labInstallFixture(t *testing.T, virtualMedia bool) (*Service, *changes.Engi
 		return engine.Preview(t.Context(), grace, EmergencyKeysKind, EmergencyKeysParameters{
 			Keys: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))}})
 	})
-	return svc, engine, grace, m, plan
 }
 
 // labStep runs a change of kind on lab-metal, approved when it needs it,
