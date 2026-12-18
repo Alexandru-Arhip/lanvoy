@@ -13,9 +13,6 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/secrets"
 )
 
-// codeAttempts is how many codes create-admin accepts before giving up.
-const codeAttempts = 3
-
 func migrateCommand(ctx context.Context, getenv func(string) string, t *terminal) error {
 	url := getenv(migrationURLVariable)
 	if url == "" {
@@ -85,22 +82,22 @@ func askPassword(t *terminal, question string) (string, error) {
 }
 
 // confirmAuthenticator shows the secret an enrollment chose, and gives finish
-// codes from the app until one is right, codeAttempts at most.
+// codes from the app until one is right. A wrong code asks for another: the
+// secret, and in setup the recovery key, stay as they are, since the code
+// only shows that the app holds the secret.
 func confirmAuthenticator(t *terminal, e *access.Enrollment, finish func(code string) error) error {
 	t.show("\nAdd the account to an authenticator app by typing in this secret:\n\n    %s\n\n"+
 		"or by opening this link on the device that runs the app:\n\n    %s\n\n",
 		e.AuthenticatorText(), e.AuthenticatorURI())
-	for range codeAttempts {
+	for {
 		code, err := t.ask("Code from the app")
 		if err != nil {
 			return err
 		}
 		err = finish(code)
-		if errors.Is(err, access.ErrWrongCode) {
-			t.show("That code is wrong; check the app's clock and try again.\n")
-			continue
+		if !errors.Is(err, access.ErrWrongCode) {
+			return err
 		}
-		return err
+		t.show("That code is wrong; check the app's clock and try again.\n")
 	}
-	return errors.New("no code matched; nothing was saved")
 }
