@@ -57,6 +57,7 @@ func consoleCommand(ctx context.Context, getenv func(string) string, t *terminal
 		listen:   getenv(listenVariable),
 		stateDir: getenv(stateDirectoryVariable),
 		pause:    2 * time.Second,
+		clock:    machineClock,
 
 		restoreDir:  restoreDir,
 		setupSocket: setupSocket,
@@ -76,6 +77,7 @@ type console struct {
 	listen   string
 	stateDir string
 	pause    time.Duration // Between a round that failed and the next.
+	clock    clock         // The machine's, which codes from the app follow.
 
 	restoreDir  string // Where a backup to restore is downloaded.
 	setupSocket string // Where the setup helper listens.
@@ -348,7 +350,7 @@ func (c *console) setUp(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := confirmAuthenticator(c.t, admin, func(code string) error {
+	if err := confirmAuthenticator(c.t, admin, c.clock, func(code string) error {
 		return c.access.FinishSetup(ctx, admin, code, key, cert)
 	}); err != nil {
 		return err
@@ -449,7 +451,7 @@ func (c *console) restore(ctx context.Context, proof recovery.Proof) error {
 	if err != nil {
 		return err
 	}
-	if err := confirmAuthenticator(c.t, e, func(code string) error {
+	if err := confirmAuthenticator(c.t, e, c.clock, func(code string) error {
 		return c.access.FinishRecovery(ctx, proof, e, code)
 	}); err != nil {
 		return err
@@ -469,7 +471,7 @@ func (c *console) newAdmin(ctx context.Context, proof recovery.Proof) error {
 	if err != nil {
 		return err
 	}
-	if err := confirmAuthenticator(c.t, e, func(code string) error {
+	if err := confirmAuthenticator(c.t, e, c.clock, func(code string) error {
 		return c.access.FinishRecovery(ctx, proof, e, code)
 	}); err != nil {
 		return err

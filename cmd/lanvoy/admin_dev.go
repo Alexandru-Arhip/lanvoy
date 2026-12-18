@@ -36,7 +36,7 @@ func createAdmin(ctx context.Context, svc *access.Service, t *terminal) error {
 	if err != nil {
 		return err
 	}
-	if err := confirmAuthenticator(t, admin, func(code string) error {
+	if err := confirmAuthenticator(t, admin, machineClock, func(code string) error {
 		return svc.FinishFirstAdmin(ctx, admin, code)
 	}); err != nil {
 		return err

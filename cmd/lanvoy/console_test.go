@@ -32,6 +32,10 @@ type screen struct {
 	stop   func() // Stops the console as systemd does.
 }
 
+// consoleTime is what the console's clock reads in tests, set over the
+// network; the codes follow the real time.
+var consoleTime = time.Date(2026, 12, 18, 19, 42, 7, 0, time.UTC)
+
 // newScreen runs a console for a machine with dir as its state folder.
 func newScreen(t *testing.T, db *recordtest.DB, dataKey []byte, dir string) *screen {
 	t.Helper()
@@ -51,6 +55,7 @@ func newScreen(t *testing.T, db *recordtest.DB, dataKey []byte, dir string) *scr
 		dataKey:  dataKey,
 		listen:   ":443",
 		stateDir: dir,
+		clock:    func() (time.Time, bool) { return consoleTime, true },
 
 		restoreDir:  filepath.Join(dir, "restore"),
 		setupSocket: filepath.Join(dir, "setup.sock"),
@@ -184,11 +189,17 @@ func TestAWrongCodeAtSetupAsksForTheCodeAgain(t *testing.T) {
 	s.typeIn(strings.ReplaceAll(secret, "\n", " "))
 	s.waitFor(clearScreen + "2. The first admin")
 	s.typeIn("Grace Example", "grace", "correct horse battery", "correct horse battery")
-	link := regexp.MustCompile(`otpauth://\S+`).FindString(s.waitFor("Code from the app: "))
-	// More wrong codes than setup once took: each asks for the code again.
+	shown = s.waitFor("Code from the app: ")
+	link := regexp.MustCompile(`otpauth://\S+`).FindString(shown)
+	if !strings.Contains(shown, "Codes follow the time. This machine's clock reads 2026-12-18 19:42:07 UTC, set over the network.") {
+		t.Errorf("setup does not show the machine's clock:\n%s", shown)
+	}
+	// More wrong codes than setup once took: each asks for the code again,
+	// pointing at both clocks.
 	for range 4 {
 		s.typeIn(wrongCodeFromLink(t, link))
-		s.waitFor("That code is wrong")
+		s.waitFor("That code is wrong. The app's device and this machine must agree on the time; " +
+			"this machine's clock reads 2026-12-18 19:42:07 UTC, set over the network. Check both clocks, then try again.")
 		s.waitFor("Code from the app: ")
 	}
 	s.typeIn(totpCodeFromLink(t, link))
@@ -200,6 +211,19 @@ func TestAWrongCodeAtSetupAsksForTheCodeAgain(t *testing.T) {
 	}
 	if _, err := recovery.Check(t.Context(), db.Core, key, secret); err != nil {
 		t.Errorf("the recovery key shown first does not check: %v", err)
+	}
+}
+
+func TestTheClockSaysHowItWasSet(t *testing.T) {
+	t.Parallel()
+	local := time.FixedZone("EET", 2*60*60)
+	for want, overNetwork := range map[string]bool{
+		"2026-12-18 19:42:07 UTC, set over the network":     true,
+		"2026-12-18 19:42:07 UTC, not set over the network": false,
+	} {
+		if got := clockText(consoleTime.In(local), overNetwork); got != want {
+			t.Errorf("%q, not %q", got, want)
+		}
 	}
 }
 
