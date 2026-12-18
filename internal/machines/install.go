@@ -678,12 +678,30 @@ func (st *installStep) Do(ctx context.Context) error {
 // writes the installer over the stick, through the boot image running from
 // memory, which then restarts into it once; the installer restarts the
 // machine when done, and the stick, which no longer starts, leaves it to
-// its disk. The stick serves this installation alone, whatever happens.
+// its disk. The stick is used up once Lanvoy is about to write over it, and
+// then serves this installation alone, whatever happens; a run that fails
+// before leaves it waiting on the machine, with its address, for another.
 func (st *installStep) overStick(ctx context.Context, src string, keys installKeys, proxy string) error {
 	s, p, k := st.s, st.p, *st.p.stick
 	if s.media == nil {
 		return errors.New("this Lanvoy keeps no room for copies of images")
 	}
+	c, err := s.media.NewCopy(p.release.ID + ".iso")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.media.Remove(c) }()
+	if err := s.writeInstaller(ctx, src, c.File, st.answer(keys, proxy)); err != nil {
+		return err
+	}
+	tail, stop := s.holdConsole(ctx, p.m, fmt.Sprintf("the installation of %s as %s", p.release.Name, st.name))
+	defer stop()
+	image, stick, err := s.stickToWrite(ctx, k)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = image.Close() }()
+
 	if err := s.useStick(ctx, k, fmt.Sprintf("by the installation of %s as %s on %s", p.release.Name, st.name, p.m.HostName)); err != nil {
 		return err
 	}
@@ -699,21 +717,10 @@ func (st *installStep) overStick(ctx context.Context, src string, keys installKe
 			_ = s.addresses.TakeBack(context.WithoutCancel(ctx), p.person, p.n.Address.Addr(), p.m.ID)
 		}
 	}()
-
-	c, err := s.media.NewCopy(p.release.ID + ".iso")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = s.media.Remove(c) }()
-	if err := s.writeInstaller(ctx, src, c.File, st.answer(keys, proxy)); err != nil {
-		return err
-	}
-	tail, stop := s.holdConsole(ctx, p.m, fmt.Sprintf("the installation of %s as %s", p.release.Name, st.name))
-	defer stop()
 	if err := s.disksWritten(ctx, p.m.ID, p.disks()); err != nil {
 		return err
 	}
-	if err := s.writeOverStick(ctx, k, c.File); err != nil {
+	if err := writeOverStick(ctx, image, stick, c.File); err != nil {
 		return err
 	}
 	limit, cancel := context.WithTimeout(ctx, s.installTimeout)
@@ -734,21 +741,27 @@ func (st *installStep) overStick(ctx context.Context, src string, keys installKe
 	return nil
 }
 
-// writeOverStick writes the copy at path over the stick its boot image runs
-// from, and restarts the machine into it once.
-func (s *Service) writeOverStick(ctx context.Context, k Stick, path string) error {
+// stickToWrite reaches the boot image on a stick and returns it, with the
+// stick as it reads it, once it still runs from that stick.
+func (s *Service) stickToWrite(ctx context.Context, k Stick) (sshconn.Machine, boot.Medium, error) {
 	image, err := s.dialStick(ctx, k)
 	if err != nil {
-		return err
+		return nil, boot.Medium{}, err
 	}
-	defer func() { _ = image.Close() }()
 	read, err := boot.Read(ctx, image)
+	if err == nil && (read.Medium == nil || !read.Medium.Stick) {
+		err = fmt.Errorf("Lanvoy's boot image at %s no longer runs from a USB stick", k.Address) //nolint:staticcheck // Lanvoy is a name.
+	}
 	if err != nil {
-		return err
+		_ = image.Close()
+		return nil, boot.Medium{}, err
 	}
-	if read.Medium == nil || !read.Medium.Stick {
-		return fmt.Errorf("Lanvoy's boot image at %s no longer runs from a USB stick", k.Address) //nolint:staticcheck // Lanvoy is a name.
-	}
+	return image, *read.Medium, nil
+}
+
+// writeOverStick writes the copy at path over the stick the boot image runs
+// from, and restarts the machine into it once.
+func writeOverStick(ctx context.Context, image sshconn.Machine, stick boot.Medium, path string) error {
 	f, err := os.Open(path) //nolint:gosec // Lanvoy's own copy.
 	if err != nil {
 		return err
@@ -758,10 +771,10 @@ func (s *Service) writeOverStick(ctx context.Context, k Stick, path string) erro
 	if err != nil {
 		return err
 	}
-	if err := boot.WriteStick(ctx, image, *read.Medium, f, info.Size()); err != nil {
+	if err := boot.WriteStick(ctx, image, stick, f, info.Size()); err != nil {
 		return err
 	}
-	return boot.StartOnceFromStick(ctx, image, *read.Medium)
+	return boot.StartOnceFromStick(ctx, image, stick)
 }
 
 // waitStickGone waits until the boot image on a stick no longer answers, as
