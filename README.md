@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" width="112" alt="Lanvoy logo">
 </p>
 
-<h1 align="center">Lanvoy</h1>
+<h1 align="center">Lanvoy™</h1>
 
 <p align="center"><b>The envoy between your servers, clusters and networks.</b></p>
 
@@ -86,7 +86,7 @@ The first version operates bare metal, operating systems, virtual machines, the 
 
 ## Status
 
-The first version is built and tested end to end, in a lab of virtual servers, Proxmox VE clusters, Kubernetes, and bare metal reached over Redfish and IPMI. Its release is in preparation: the public package repository, the release images and the license. The [First version milestone](https://github.com/Alexandru-Arhip/lanvoy/milestone/1) tracks what remains.
+The first version is built and tested end to end, in a lab of virtual servers, Proxmox VE clusters, Kubernetes, and bare metal reached over Redfish and IPMI. Its release is in preparation: the public package repository and the release images. The [First version milestone](https://github.com/Alexandru-Arhip/lanvoy/milestone/1) tracks what remains.
 
 ## Requirements
 
@@ -122,4 +122,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-*To be decided.*
+Lanvoy is free software, licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). Anyone may use, study, change and share it. Whoever shares it, or offers a changed version to others over a network, passes it on under the same license, with its source.
+
+Copyright © 2026 Alexandru Arhip.
+
+Lanvoy™ and its logo are trademarks of Alexandru Arhip, which the license does not cover.

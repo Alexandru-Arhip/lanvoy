@@ -101,6 +101,10 @@ docs: add the README
 - **Subject:** imperative, at most 72 characters, no period.
 - **Body**, when needed: why the change was made, not what changed, wrapped at 72 characters.
 
+## Sign-off
+
+Lanvoy is licensed under the [GNU Affero General Public License, version 3 only](LICENSE), and so is every contribution. Each commit carries a `Signed-off-by` line with its author's name and email, which `git commit -s` adds, to certify the [Developer Certificate of Origin](https://developercertificate.org): that the author wrote the change, or otherwise has the right to submit it under that license.
+
 ## Pull requests
 
 - One topic per pull request, kept small.
