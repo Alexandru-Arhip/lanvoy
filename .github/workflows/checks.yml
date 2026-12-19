@@ -73,6 +73,8 @@ jobs:
       # The interface built into the binary, as make serve and releases build
       # it, and the Debian package around it, with Lanvoy's boot image.
       - run: make package
+      # The package carries the copyright file, Lanvoy's license closing it.
+      - run: dpkg-deb --fsys-tarfile bin/lanvoy_*_amd64.deb | tar -xO ./usr/share/doc/lanvoy/copyright | grep -q "GNU AFFERO GENERAL PUBLIC LICENSE"
       # The boot image, built again from nothing, gives the same bytes.
       - run: |
           built=$(cat bin/boot/lanvoy-boot.img.sha256)

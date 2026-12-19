@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # Builds Lanvoy's Debian package from a release build of Lanvoy, Lanvoy's boot
-# image and the files beside this script. See CONTRIBUTING.md.
+# image, the copyright file packaging/copyright writes and the files beside
+# this script. See CONTRIBUTING.md.
 #
-#   build.sh VERSION BINARY BOOT_IMAGE OUTPUT.deb
+#   build.sh VERSION BINARY BOOT_IMAGE COPYRIGHT OUTPUT.deb
 
 set -euo pipefail
 
-if [ $# -ne 4 ]; then
-	printf 'usage: %s VERSION BINARY BOOT_IMAGE OUTPUT.deb\n' "$0" >&2
+if [ $# -ne 5 ]; then
+	printf 'usage: %s VERSION BINARY BOOT_IMAGE COPYRIGHT OUTPUT.deb\n' "$0" >&2
 	exit 2
 fi
 version=$1
 binary=$2
 boot_image=$3
-output=$4
+copyright=$4
+output=$5
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 [ -x "$binary" ] || {
 	printf 'build.sh: %s is missing\n' "$binary" >&2
@@ -21,6 +23,10 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 }
 [ -f "$boot_image" ] || {
 	printf 'build.sh: %s is missing\n' "$boot_image" >&2
+	exit 1
+}
+[ -s "$copyright" ] || {
+	printf 'build.sh: %s is missing\n' "$copyright" >&2
 	exit 1
 }
 
@@ -47,6 +53,7 @@ for console in getty@tty1 serial-getty@ttyS0; do
 	install -D -m 0644 "$here/lanvoy-console.conf" "$root/usr/lib/systemd/system/$console.service.d/lanvoy-console.conf"
 done
 install -D -m 0644 "$here/lanvoy.sysusers" "$root/usr/lib/sysusers.d/lanvoy.conf"
+install -D -m 0644 "$copyright" "$root/usr/share/doc/lanvoy/copyright"
 
 install -d -m 0755 "$root/DEBIAN"
 sed "s/{{version}}/$version/" "$here/DEBIAN/control" >"$root/DEBIAN/control"
