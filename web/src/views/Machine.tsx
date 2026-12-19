@@ -10,6 +10,7 @@ import { HardwareParts } from "./HardwareParts";
 import { HistoryTable } from "./HistoryTable";
 import { MachineInstall } from "./MachineInstall";
 import { MachineWipe } from "./MachineWipe";
+import { MachineRemoval } from "./MachineRemoval";
 import { MachineBackupServer } from "./BackupServer";
 import { MachineCluster } from "./MachineCluster";
 import { MachineContainers } from "./MachineContainers";
@@ -108,9 +109,9 @@ export function Machine() {
       {!m.goneAt && <NoteBox thing={`machine:${String(m.id)}`} />}
       {m.goneAt && (
         <p role="status">
-          This machine left the model on {when(m.goneAt)}: it was wiped, and its
-          asset is spare or retired. Its history stays; connected again, it
-          comes back.
+          This machine left the model on {when(m.goneAt)}
+          {m.goneWhy && `: ${m.goneWhy}`}. Its history stays; started from a USB
+          stick or connected again, it comes back.
         </p>
       )}
       {m.answeredIdentity && (
@@ -329,6 +330,12 @@ export function Machine() {
           stick={m.waitingStick}
           wipedAt={m.wipedAt}
           wipedBy={m.wipedBy}
+        />
+      )}
+      {!m.osReached && !m.goneAt && !m.cluster && (
+        <MachineRemoval
+          machine={id}
+          viaInterface={m.managementInterface !== undefined}
         />
       )}
 

@@ -128,6 +128,16 @@ func (s *Server) PreviewAdopt(ctx context.Context, req PreviewAdoptRequestObject
 	return PreviewAdopt201JSONResponse{p}, nil
 }
 
+// PreviewRemoveMachine previews removing a machine from Lanvoy, an access
+// change, for the person who asks.
+func (s *Server) PreviewRemoveMachine(ctx context.Context, req PreviewRemoveMachineRequestObject) (PreviewRemoveMachineResponseObject, error) {
+	p, err := s.preview(ctx, machines.RemoveKind, machines.RemoveParameters{Machine: req.Machine, RequestedBy: session(ctx).PersonID})
+	if err != nil {
+		return nil, err
+	}
+	return PreviewRemoveMachine201JSONResponse{p}, nil
+}
+
 // PreviewTimeZone previews changing a machine's time zone, from the one it
 // has now.
 func (s *Server) PreviewTimeZone(ctx context.Context, req PreviewTimeZoneRequestObject) (PreviewTimeZoneResponseObject, error) {
@@ -196,7 +206,7 @@ func machine(m machines.Machine) Machine {
 		Docker:    docker(m.Docker),
 		Reachable: m.Reachable, MissedReads: m.MissedReads, ReadError: m.ReadError,
 		Maker: m.Maker, Model: m.Model, Virtualization: m.Virtualization, Physical: m.Physical(), SystemHardware: hardware(m.Hardware),
-		AnsweredIdentity: answeredIdentity(m.Answered), GoneAt: optionalTime(m.GoneAt), Cluster: machineCluster(m.Cluster),
+		AnsweredIdentity: answeredIdentity(m.Answered), GoneAt: optionalTime(m.GoneAt), GoneWhy: optionalText(m.GoneWhy), Cluster: machineCluster(m.Cluster),
 	}
 }
 

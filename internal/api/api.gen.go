@@ -3153,10 +3153,15 @@ type Machine struct {
 	// on a machine without Docker Engine, or until read.
 	Docker *MachineDocker `json:"docker,omitempty"`
 
-	// GoneAt When it left the model, wiped with its asset spare or retired; absent while it is in it.
-	GoneAt   *time.Time `json:"goneAt,omitempty"`
-	HostName string     `json:"hostName"`
-	Id       int64      `json:"id"`
+	// GoneAt When it left the model, wiped with its asset spare or retired, or removed; absent while it is in it.
+	GoneAt *time.Time `json:"goneAt,omitempty"`
+
+	// GoneWhy Why it left the model, as its history says; absent while it is in it.
+	//
+	// Example: removed from Lanvoy by change 42
+	GoneWhy  *string `json:"goneWhy,omitempty"`
+	HostName string  `json:"hostName"`
+	Id       int64   `json:"id"`
 
 	// Inspection What Lanvoy's boot image last read of a machine.
 	Inspection *Inspection `json:"inspection,omitempty"`
@@ -5398,6 +5403,9 @@ type ServerInterface interface {
 	// PreviewNetworkRemoval Preview removing bonds, bridges and VLAN interfaces Lanvoy set up
 	// (POST /machines/{machine}/network/remove)
 	PreviewNetworkRemoval(w http.ResponseWriter, r *http.Request, machine MachineID)
+	// PreviewRemoveMachine Preview removing a machine from Lanvoy, which stops managing it while it still exists
+	// (POST /machines/{machine}/remove)
+	PreviewRemoveMachine(w http.ResponseWriter, r *http.Request, machine MachineID)
 	// PreviewChangeGuest Preview giving a guest processors, memory and a larger disk
 	// (POST /machines/{machine}/resources)
 	PreviewChangeGuest(w http.ResponseWriter, r *http.Request, machine MachineID)
@@ -8366,6 +8374,32 @@ func (siw *ServerInterfaceWrapper) PreviewNetworkRemoval(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewRemoveMachine operation middleware
+func (siw *ServerInterfaceWrapper) PreviewRemoveMachine(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewRemoveMachine(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewChangeGuest operation middleware
 func (siw *ServerInterfaceWrapper) PreviewChangeGuest(w http.ResponseWriter, r *http.Request) {
 
@@ -10074,6 +10108,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/migrate", wrapper.PreviewMigrateGuest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/identity", wrapper.ConfirmIdentity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/adopt", wrapper.PreviewAdopt)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/remove", wrapper.PreviewRemoveMachine)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/backup-server", wrapper.GetBackupServer)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/machines/{machine}/backup-server", wrapper.PreviewConnectBackupServer)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machines/{machine}/backup-server/pools", wrapper.GetBackupServerPools)
@@ -16837,6 +16872,70 @@ func (response PreviewNetworkRemoval422JSONResponse) VisitPreviewNetworkRemovalR
 	return err
 }
 
+type PreviewRemoveMachineRequestObject struct {
+	Machine MachineID `json:"machine"`
+}
+
+type PreviewRemoveMachineResponseObject interface {
+	VisitPreviewRemoveMachineResponse(w http.ResponseWriter) error
+}
+
+type PreviewRemoveMachine201JSONResponse struct{ PreviewedJSONResponse }
+
+func (response PreviewRemoveMachine201JSONResponse) VisitPreviewRemoveMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreviewedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveMachine401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewRemoveMachine401JSONResponse) VisitPreviewRemoveMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveMachine404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewRemoveMachine404JSONResponse) VisitPreviewRemoveMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRemoveMachine422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response PreviewRemoveMachine422JSONResponse) VisitPreviewRemoveMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PreviewChangeGuestRequestObject struct {
 	Machine MachineID `json:"machine"`
 	Body    *PreviewChangeGuestJSONRequestBody
@@ -21856,6 +21955,9 @@ type StrictServerInterface interface {
 	// PreviewNetworkRemoval Preview removing bonds, bridges and VLAN interfaces Lanvoy set up
 	// (POST /machines/{machine}/network/remove)
 	PreviewNetworkRemoval(ctx context.Context, request PreviewNetworkRemovalRequestObject) (PreviewNetworkRemovalResponseObject, error)
+	// PreviewRemoveMachine Preview removing a machine from Lanvoy, which stops managing it while it still exists
+	// (POST /machines/{machine}/remove)
+	PreviewRemoveMachine(ctx context.Context, request PreviewRemoveMachineRequestObject) (PreviewRemoveMachineResponseObject, error)
 	// PreviewChangeGuest Preview giving a guest processors, memory and a larger disk
 	// (POST /machines/{machine}/resources)
 	PreviewChangeGuest(ctx context.Context, request PreviewChangeGuestRequestObject) (PreviewChangeGuestResponseObject, error)
@@ -25089,6 +25191,32 @@ func (sh *strictHandler) PreviewNetworkRemoval(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreviewNetworkRemovalResponseObject); ok {
 		if err := validResponse.VisitPreviewNetworkRemovalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewRemoveMachine operation middleware
+func (sh *strictHandler) PreviewRemoveMachine(w http.ResponseWriter, r *http.Request, machine MachineID) {
+	var request PreviewRemoveMachineRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewRemoveMachine(ctx, request.(PreviewRemoveMachineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRemoveMachine")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewRemoveMachineResponseObject); ok {
+		if err := validResponse.VisitPreviewRemoveMachineResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

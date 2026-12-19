@@ -67,10 +67,10 @@ Things enter the model in three ways:
 
 They leave in two ways, and their history stays in both:
 
-- **Removed:** Lanvoy stops managing a machine that still exists.
+- **Removed:** Lanvoy stops managing a machine that still exists. Removing is an access change, offered for a machine Lanvoy knows without an operating system, outside clusters: one a USB stick brought in, or known through its management interface alone. Lanvoy stops reading the interface and forgets its credentials there, leaving its own account on it; the scopes on the machine go, the plan takes its addresses back, and its asset stays in the inventory, no longer linked to it. Removing a machine with an operating system is [#215](https://github.com/Alexandru-Arhip/lanvoy/issues/215).
 - **Gone:** a virtual machine is deleted, or a physical machine is wiped and its asset marked as spare or retired; the asset stays in the inventory, no longer linked to it. Until it is marked, a wiped machine stays, known through its management interface, without a system. A machine with a system stays, whatever its asset's state. Connected again later, a physical machine is the same machine by its system UUID: it comes back with its history, and its asset links again by serial number.
 
-Something that disappears outside Lanvoy is recorded as an outside change.
+Started from a USB stick or connected again, a removed machine comes back the same way. Something that disappears outside Lanvoy is recorded as an outside change.
 
 ## Observed, adopted and built
 

@@ -242,6 +242,7 @@ func (s *Service) Kinds() map[string]changes.Kind {
 		DestroyPoolKind:       s.destroyPoolAction,
 		EmergencyKeysKind:     s.emergencyKeysAction,
 		AdoptKind:             s.adoptAction,
+		RemoveKind:            s.removeAction,
 		TimeZoneKind:          s.timeZoneAction,
 
 		CreateLocalUserKind: s.createLocalUserAction,
@@ -419,8 +420,10 @@ type Machine struct {
 	// account once that no longer matched, until an engineer confirms it
 	// is the same machine; nil without one.
 	Answered *AnsweredIdentity
-	// GoneAt is when it left the model; zero while it is in it.
-	GoneAt time.Time
+	// GoneAt is when it left the model, and GoneWhy why, as its history
+	// says; zero and empty while it is in it.
+	GoneAt  time.Time
+	GoneWhy string
 
 	// Cluster is how it belongs to a cluster, as a member or a guest; nil
 	// for neither.
@@ -485,19 +488,20 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 	var local []string
 	var readAt, startedAt, wipedAt, goneAt *time.Time
 	var answeredUUID *string
-	var answeredSerial string
+	var answeredSerial, goneWhy string
 	err := s.db.QueryRow(ctx, `
 		SELECT id, coalesce(system_uuid::text, ''), serial_number, address, state, connected_at, read_at,
 		       host_name, distribution, version, kernel, started_at, time_zone, boot_id, products, local_users, settings, packages, updates, network,
 		       reachable, missed_reads, read_error, approval_for_every_change, wiped_at, coalesce(wiped_by, 0),
 		       ARRAY(SELECT username FROM live.local_users u WHERE u.machine_id = live.machines.id),
 		       EXISTS (SELECT FROM live.machine_access a WHERE a.machine_id = live.machines.id),
-		       maker, model, virtualization, hardware, answered_uuid::text, answered_serial, gone_at, services, docker
+		       maker, model, virtualization, hardware, answered_uuid::text, answered_serial, gone_at, services, docker,
+		       coalesce((SELECT reason FROM history.machine_departures d WHERE d.machine_id = live.machines.id ORDER BY d.id DESC LIMIT 1), '')
 		FROM live.machines WHERE `+where, arg).Scan(
 		&m.ID, &m.SystemUUID, &m.SerialNumber, &m.Address, &m.State, &m.ConnectedAt, &readAt,
 		&m.HostName, &m.Distribution, &m.Version, &m.Kernel, &startedAt, &m.TimeZone, &m.BootID, &m.Products, &m.Users, &m.Settings, &m.Packages, &m.Updates, &m.Network,
 		&m.Reachable, &m.MissedReads, &m.ReadError, &m.ApprovalForEveryChange, &wipedAt, &m.WipedBy, &local, &m.OSReached,
-		&m.Maker, &m.Model, &m.Virtualization, &m.Hardware, &answeredUUID, &answeredSerial, &goneAt, &m.Services, &m.Docker)
+		&m.Maker, &m.Model, &m.Virtualization, &m.Hardware, &answeredUUID, &answeredSerial, &goneAt, &m.Services, &m.Docker, &goneWhy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Machine{}, ErrNoMachine
 	}
@@ -514,7 +518,7 @@ func (s *Service) machineWhere(ctx context.Context, where string, arg any) (Mach
 		m.WipedAt = *wipedAt
 	}
 	if goneAt != nil {
-		m.GoneAt = *goneAt
+		m.GoneAt, m.GoneWhy = *goneAt, goneWhy
 	}
 	for i := range m.Users {
 		m.Users[i].Local = slices.Contains(local, m.Users[i].Name)
