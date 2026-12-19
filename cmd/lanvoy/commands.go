@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -82,15 +83,32 @@ func askPassword(t *terminal, question string) (string, error) {
 	return password, nil
 }
 
+// clock reads the machine's time, and whether it was set over the network.
+type clock func() (now time.Time, overNetwork bool)
+
+// machineClock is the machine's own clock.
+func machineClock() (time.Time, bool) { return time.Now(), timeFromNetwork() }
+
+// clockText writes what a clock reads, in UTC, and how it was set.
+func clockText(now time.Time, overNetwork bool) string {
+	how := "set over the network"
+	if !overNetwork {
+		how = "not set over the network"
+	}
+	return now.UTC().Format("2006-01-02 15:04:05 UTC") + ", " + how
+}
+
 // confirmAuthenticator shows the secret an enrollment chose, and gives finish
 // codes from the app until one is right, without the spaces apps show in
 // them, as in "123 456". A wrong code asks for another: the secret, and in
 // setup the recovery key, stay as they are, since the code only shows that
-// the app holds the secret.
-func confirmAuthenticator(t *terminal, e *access.Enrollment, finish func(code string) error) error {
+// the app holds the secret. Since a code follows the time, the machine's
+// clock shows before the first code and with each wrong one.
+func confirmAuthenticator(t *terminal, e *access.Enrollment, clk clock, finish func(code string) error) error {
 	t.show("\nAdd the account to an authenticator app by typing in this secret:\n\n    %s\n\n"+
 		"or by opening this link on the device that runs the app:\n\n    %s\n\n",
 		e.AuthenticatorText(), e.AuthenticatorURI())
+	t.show("Codes follow the time. This machine's clock reads %s.\n\n", clockText(clk()))
 	for {
 		code, err := t.ask("Code from the app")
 		if err != nil {
@@ -100,6 +118,7 @@ func confirmAuthenticator(t *terminal, e *access.Enrollment, finish func(code st
 		if !errors.Is(err, access.ErrWrongCode) {
 			return err
 		}
-		t.show("That code is wrong; check the app's clock and try again.\n")
+		t.show("That code is wrong. The app's device and this machine must agree on the time; this machine's clock reads %s. "+
+			"Check both clocks, then try again.\n", clockText(clk()))
 	}
 }
