@@ -2431,7 +2431,7 @@ export interface paths {
         put?: never;
         /**
          * Download one of a release's images ahead of time, and check it
-         * @description The download runs in the background, one at a time; the catalog shows its progress.
+         * @description The download runs in the background, one at a time, and the catalog shows how far it has come.
          */
         post: operations["downloadImage"];
         delete?: never;
@@ -4760,8 +4760,18 @@ export interface components {
             until: string;
             /** @description Its support has not ended. */
             offered: boolean;
-            /** @description Its image on the Lanvoy machine: not downloaded, downloading, checked or refused. */
+            /** @description Its image on the Lanvoy machine: not downloaded, waiting while another downloads, downloading, checking, checked or refused. */
             state: string;
+            /**
+             * Format: int64
+             * @description How much of the image has come so far, in bytes, while it downloads.
+             */
+            received?: number;
+            /**
+             * Format: int64
+             * @description The image's size, in bytes, while it downloads; absent until its publisher says it.
+             */
+            total?: number;
             file: string;
             /** Format: int64 */
             size: number;
@@ -4780,8 +4790,18 @@ export interface components {
         CatalogImage: {
             /** @example debian-13-cloud */
             id: string;
-            /** @description Its copy on the Lanvoy machine: not downloaded, downloading, checked or refused. */
+            /** @description Its copy on the Lanvoy machine: not downloaded, waiting while another downloads, downloading, checking, checked or refused. */
             state: string;
+            /**
+             * Format: int64
+             * @description How much of it has come so far, in bytes, while it downloads.
+             */
+            received?: number;
+            /**
+             * Format: int64
+             * @description Its size, in bytes, while it downloads; absent until its publisher says it.
+             */
+            total?: number;
             file: string;
             /** Format: int64 */
             size: number;

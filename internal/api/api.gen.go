@@ -1996,10 +1996,16 @@ type CatalogImage struct {
 
 	// Reason Why it was refused.
 	Reason string `json:"reason"`
-	Size   int64  `json:"size"`
 
-	// State Its copy on the Lanvoy machine: not downloaded, downloading, checked or refused.
+	// Received How much of it has come so far, in bytes, while it downloads.
+	Received *int64 `json:"received,omitempty"`
+	Size     int64  `json:"size"`
+
+	// State Its copy on the Lanvoy machine: not downloaded, waiting while another downloads, downloading, checking, checked or refused.
 	State string `json:"state"`
+
+	// Total Its size, in bytes, while it downloads; absent until its publisher says it.
+	Total *int64 `json:"total,omitempty"`
 }
 
 // CatalogListing defines model for CatalogListing.
@@ -2027,11 +2033,17 @@ type CatalogRelease struct {
 
 	// Reason Why the image was refused.
 	Reason string `json:"reason"`
-	Size   int64  `json:"size"`
 
-	// State Its image on the Lanvoy machine: not downloaded, downloading, checked or refused.
+	// Received How much of the image has come so far, in bytes, while it downloads.
+	Received *int64 `json:"received,omitempty"`
+	Size     int64  `json:"size"`
+
+	// State Its image on the Lanvoy machine: not downloaded, waiting while another downloads, downloading, checking, checked or refused.
 	State    string        `json:"state"`
 	Template *CatalogImage `json:"template,omitempty"`
+
+	// Total The image's size, in bytes, while it downloads; absent until its publisher says it.
+	Total *int64 `json:"total,omitempty"`
 
 	// Until When its publisher's support ends.
 	Until openapi_types.Date `json:"until"`

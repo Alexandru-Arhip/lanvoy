@@ -15,8 +15,10 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +38,9 @@ type publisher struct {
 	key      *openpgp.Entity
 	requests int
 	asked    []string // The paths requested.
+	// held keeps a file's second half back until its channel closes, by
+	// path.
+	held map[string]chan struct{}
 }
 
 func newPublisher(t *testing.T) (*publisher, *httptest.Server) {
@@ -52,9 +57,19 @@ func newPublisher(t *testing.T) (*publisher, *httptest.Server) {
 
 func (p *publisher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.requests++
 	p.asked = append(p.asked, r.URL.Path)
+	if half, ok := p.held[r.URL.Path]; ok {
+		data := p.files[r.URL.Path]
+		p.mu.Unlock()
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		_, _ = w.Write(data[:len(data)/2])
+		w.(http.Flusher).Flush()
+		<-half
+		_, _ = w.Write(data[len(data)/2:])
+		return
+	}
+	defer p.mu.Unlock()
 	if strings.HasSuffix(r.URL.Path, "/") {
 		var names []string
 		for path := range p.files {
@@ -354,6 +369,78 @@ func TestADownloadTheDiskHasNoRoomForIsRefused(t *testing.T) {
 	}
 	if img := f.image(t, "debian-13"); img.State != NotDownloaded {
 		t.Errorf("the image is %+v", img)
+	}
+}
+
+// waitFor waits until the image named id is what ok wants, as want says.
+func (f *fixture) waitFor(t *testing.T, id, want string, ok func(Image) bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for img := f.image(t, id); !ok(img); img = f.image(t, id) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the image of %s is %+v, want it %s", id, img, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestTheCatalogShowsHowFarADownloadHasComeAndWhatWaitsForIt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := t.Context()
+	const name = "debian-13.8.0-amd64-netinst.iso"
+	iso := bytes.Repeat([]byte("Debian 13.8 "), 1<<13)
+	f.pub.debian(t, map[string][]byte{name: iso})
+	f.pub.proxmox(t, "proxmox-ve_9.1-1.iso", []byte("Proxmox VE 9.1"))
+	half := make(chan struct{})
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(half) }) })
+	f.pub.mu.Lock()
+	f.pub.held = map[string]chan struct{}{"/debian/" + name: half}
+	f.pub.mu.Unlock()
+	// Each reading of the clock is a second later, so the download tells
+	// the catalog of every write.
+	var ticks atomic.Int64
+	f.store.now = func() time.Time { return f.now.Add(time.Duration(ticks.Add(1)) * time.Second) }
+	var mu sync.Mutex
+	var told int64 // The most the catalog was told had come.
+	f.store.OnChange(func() {
+		for _, img := range f.store.Images() {
+			if img.ID == "debian-13" && img.State == Downloading {
+				mu.Lock()
+				told = max(told, img.Received)
+				mu.Unlock()
+			}
+		}
+	})
+
+	errs := make(chan error, 3)
+	go func() { errs <- f.store.Download(ctx, "debian-13") }()
+	f.waitFor(t, "debian-13", "downloading, half of it in", func(img Image) bool {
+		return img.State == Downloading && img.Received == int64(len(iso)/2)
+	})
+	if img := f.image(t, "debian-13"); img.Total != int64(len(iso)) {
+		t.Errorf("the download's total is %d, want the image's size, %d", img.Total, len(iso))
+	}
+	// Another image waits for it, as does the same one asked for again.
+	go func() { errs <- f.store.Download(ctx, "proxmox-ve-9") }()
+	f.waitFor(t, "proxmox-ve-9", "waiting", func(img Image) bool { return img.State == Waiting })
+	go func() { errs <- f.store.Download(ctx, "debian-13") }()
+	release.Do(func() { close(half) })
+	for range 3 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	for _, id := range []string{"debian-13", "proxmox-ve-9"} {
+		if img := f.image(t, id); img.State != Checked || img.Received != 0 || img.Total != 0 {
+			t.Errorf("once downloaded, the image of %s is %+v, want it checked", id, img)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if told == 0 {
+		t.Error("the catalog was never told how much of the image had come")
 	}
 }
 

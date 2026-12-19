@@ -29,13 +29,19 @@ import (
 	"github.com/Alexandru-Arhip/lanvoy/internal/flags"
 )
 
-// The states of a release's image on the Lanvoy machine.
+// The states of a release's image on the Lanvoy machine. A download is
+// waiting while another runs, then downloading, then checking.
 const (
 	NotDownloaded = "not downloaded"
+	Waiting       = "waiting"
 	Downloading   = "downloading"
+	Checking      = "checking"
 	Checked       = "checked"
 	Refused       = "refused"
 )
+
+// tellEvery is how often, at most, a download tells how far it has come.
+const tellEvery = time.Second
 
 // PruneEvery is how often Lanvoy removes the images of versions it no longer
 // offers.
@@ -61,15 +67,26 @@ type Store struct {
 	// download is held while one image downloads: one at a time.
 	download sync.Mutex
 	mu       sync.Mutex
-	busy     map[string]bool   // Images that download, by ID.
-	refused  map[string]string // Why an image was refused, by ID.
+	busy     map[string]*progress // Images asked for, by ID.
+	refused  map[string]string    // Why an image was refused, by ID.
+}
+
+// progress is where an image's download stands.
+type progress struct {
+	state string // Waiting, Downloading or Checking.
+	// received is how much of the image has come; total, its size, 0 while
+	// its publisher has not said.
+	received, total int64
+	// asks counts the downloads of the image asked for and not ended, as
+	// when an installation needs the image an engineer downloads.
+	asks int
 }
 
 // New returns a Store keeping its images in dir and its proxy in db.
 func New(db *pgxpool.Pool, dir string) *Store {
 	return &Store{
 		dir: dir, db: db, releases: Releases, keys: shippedKey, now: time.Now, free: diskFree,
-		busy: map[string]bool{}, refused: map[string]string{},
+		busy: map[string]*progress{}, refused: map[string]string{},
 	}
 }
 
@@ -102,6 +119,10 @@ type Image struct {
 	CheckedAt time.Time
 	// Reason says why it was refused.
 	Reason string
+	// Received and Total tell how far a download has come, while State is
+	// Downloading: the bytes in, and the image's size, 0 while its
+	// publisher has not said.
+	Received, Total int64
 }
 
 func refusalFlag(id string) string { return "catalog image:" + id }
@@ -163,8 +184,11 @@ func (s *Store) Images() []Image {
 		if reason, ok := s.refused[e.id]; ok {
 			img.State, img.Reason = Refused, reason
 		}
-		if s.busy[e.id] {
-			img.State = Downloading
+		if p, ok := s.busy[e.id]; ok {
+			img.State = p.state
+			if p.state == Downloading {
+				img.Received, img.Total = p.received, p.total
+			}
 		}
 		images[k] = img
 	}
@@ -532,18 +556,11 @@ func (s *Store) Download(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	p := s.ask(e.id)
 	s.download.Lock()
 	defer s.download.Unlock()
-	s.mu.Lock()
-	s.busy[e.id] = true
-	s.mu.Unlock()
-	s.notify()
-	defer func() {
-		s.mu.Lock()
-		delete(s.busy, e.id)
-		s.mu.Unlock()
-		s.notify()
-	}()
+	defer s.done(e.id, p)
+	s.stage(p, Downloading, 0)
 	c, err := s.client(ctx)
 	if err != nil {
 		return err
@@ -556,9 +573,13 @@ func (s *Store) Download(ctx context.Context, id string) error {
 	// A cloud image keeps its name from one build to the next, so the
 	// checksum tells a new one.
 	if name, _, ok := s.held(e); ok && name == l.name {
-		if kept, err := s.kept(e, name); err == nil && kept.checksum == l.checksum && s.check(e, filepath.Join(e.id, name), kept) == nil {
-			s.clear(e)
-			return nil
+		if kept, err := s.kept(e, name); err == nil && kept.checksum == l.checksum {
+			s.stage(p, Checking, 0)
+			if s.check(e, filepath.Join(e.id, name), kept) == nil {
+				s.clear(e)
+				return nil
+			}
+			s.stage(p, Downloading, 0)
 		}
 	}
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -566,9 +587,10 @@ func (s *Store) Download(ctx context.Context, id string) error {
 	}
 	part := filepath.Join(folder, "."+l.name+".part")
 	defer func() { _ = os.Remove(part) }()
-	if err := s.fetch(ctx, c, e.src.Directory+l.place, filepath.Join(e.id, "."+l.name+".part")); err != nil {
+	if err := s.fetch(ctx, c, e.src.Directory+l.place, filepath.Join(e.id, "."+l.name+".part"), p); err != nil {
 		return err
 	}
+	s.stage(p, Checking, 0)
 	if err := s.check(e, filepath.Join(e.id, "."+l.name+".part"), l); err != nil {
 		return s.refuse(e, err.Error())
 	}
@@ -608,9 +630,65 @@ func (s *Store) Download(ctx context.Context, id string) error {
 	return nil
 }
 
+// ask has the catalog show that the image named id is asked for, waiting
+// while another downloads, and returns where its download stands.
+func (s *Store) ask(id string) *progress {
+	s.mu.Lock()
+	p := s.busy[id]
+	if p == nil {
+		p = &progress{state: Waiting}
+		s.busy[id] = p
+	}
+	p.asks++
+	s.mu.Unlock()
+	s.notify()
+	return p
+}
+
+// done ends one download of the image named id, asked for as p: the image
+// waits again while another download of it is asked for.
+func (s *Store) done(id string, p *progress) {
+	s.mu.Lock()
+	if p.asks--; p.asks == 0 {
+		delete(s.busy, id)
+	} else {
+		p.state, p.received, p.total = Waiting, 0, 0
+	}
+	s.mu.Unlock()
+	s.notify()
+}
+
+// stage has a download, p, reach state, with total the image's size where
+// its publisher says it.
+func (s *Store) stage(p *progress, state string, total int64) {
+	s.mu.Lock()
+	p.state, p.received, p.total = state, 0, max(total, 0)
+	s.mu.Unlock()
+	s.notify()
+}
+
+// counter tells a download how much of its image has come, and has the
+// catalog show it at most every tellEvery.
+type counter struct {
+	s    *Store
+	p    *progress
+	told time.Time
+}
+
+func (c *counter) Write(b []byte) (int, error) {
+	c.s.mu.Lock()
+	c.p.received += int64(len(b))
+	c.s.mu.Unlock()
+	if now := c.s.now(); now.Sub(c.told) >= tellEvery {
+		c.told = now
+		c.s.notify()
+	}
+	return len(b), nil
+}
+
 // fetch downloads a publisher's image into file, within the store's folder,
-// refusing it when the disk lacks room.
-func (s *Store) fetch(ctx context.Context, c *http.Client, address, file string) error {
+// refusing it when the disk lacks room, and tells p how much has come.
+func (s *Store) fetch(ctx context.Context, c *http.Client, address, file string, p *progress) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return err
@@ -636,7 +714,8 @@ func (s *Store) fetch(ctx context.Context, c *http.Client, address, file string)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
+	s.stage(p, Downloading, resp.ContentLength)
+	if _, err := io.Copy(io.MultiWriter(f, &counter{s: s, p: p, told: s.now()}), resp.Body); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("download %s: %w", address, err)
 	}

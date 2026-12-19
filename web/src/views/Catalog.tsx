@@ -10,6 +10,57 @@ function size(bytes: number): string {
     : `${String(Math.round(bytes / 1024 ** 2))} MiB`;
 }
 
+/** An image of the catalog, as the Lanvoy machine holds it. */
+interface Held {
+  state: string;
+  file: string;
+  size: number;
+  reason: string;
+  received?: number;
+  total?: number;
+}
+
+/** Whether an image's download is asked for and not ended. */
+function asked(image: Held): boolean {
+  return ["waiting", "downloading", "checking"].includes(image.state);
+}
+
+/**
+ * Where an image stands on the Lanvoy machine; while it downloads, how far
+ * it has come, which the core tells at most once a second.
+ */
+function ImageState({ image }: { image: Held }) {
+  switch (image.state) {
+    case "checked":
+      return `checked: ${image.file}, ${size(image.size)}`;
+    case "refused":
+      return `refused: ${image.reason}`;
+    case "waiting":
+      return "waiting for another download to end";
+    case "downloading": {
+      const received = image.received ?? 0;
+      if (!image.total) {
+        return received > 0
+          ? `downloading: ${size(received)} so far`
+          : "downloading";
+      }
+      const percent = Math.floor((received * 100) / image.total);
+      return (
+        <>
+          {`downloading: ${size(received)} of ${size(image.total)}, ${String(percent)}%`}
+          <progress
+            className="download"
+            max={image.total}
+            value={received}
+            aria-label="Downloaded"
+          />
+        </>
+      );
+    }
+  }
+  return image.state;
+}
+
 /**
  * The catalog: the versions Lanvoy offers, until their publishers' support
  * ends, and their installation images on the Lanvoy machine.
@@ -74,12 +125,10 @@ export function Catalog() {
                   {!r.offered && ", no longer offered"}
                 </td>
                 <td>
-                  {r.state}
-                  {r.state === "checked" && `: ${r.file}, ${size(r.size)}`}
-                  {r.state === "refused" && `: ${r.reason}`}
+                  <ImageState image={r} />
                 </td>
                 <td>
-                  {r.offered && r.state !== "downloading" && (
+                  {r.offered && !asked(r) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -97,13 +146,10 @@ export function Catalog() {
                     <td>{label}</td>
                     <td />
                     <td>
-                      {image.state}
-                      {image.state === "checked" &&
-                        `: ${image.file}, ${size(image.size)}`}
-                      {image.state === "refused" && `: ${image.reason}`}
+                      <ImageState image={image} />
                     </td>
                     <td>
-                      {r.offered && image.state !== "downloading" && (
+                      {r.offered && !asked(image) && (
                         <button
                           type="button"
                           onClick={() => {
