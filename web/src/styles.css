@@ -159,6 +159,13 @@ input[type="checkbox"],
 input[type="radio"] {
   accent-color: var(--accent);
 }
+progress.download {
+  display: block;
+  width: 100%;
+  max-width: 240px;
+  margin-top: 4px;
+  accent-color: var(--accent);
+}
 label:has(> input[type="checkbox"]),
 label:has(> input[type="radio"]) {
   display: flex;

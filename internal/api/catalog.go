@@ -29,11 +29,13 @@ func (s *Server) GetCatalog(ctx context.Context, _ GetCatalogRequestObject) (Get
 			t := img.CheckedAt
 			checked = &t
 		}
+		received, total := downloaded(img)
 		if img.Kind == catalog.Installer {
 			at[img.Release.ID] = len(out.Releases)
 			out.Releases = append(out.Releases, CatalogRelease{
 				Id: img.Release.ID, Name: img.Release.Name, Until: openapi_types.Date{Time: img.Release.Until},
 				Offered: img.Release.Offered(now), State: img.State, File: img.File, Size: img.Size, Reason: img.Reason, CheckedAt: checked,
+				Received: received, Total: total,
 			})
 			continue
 		}
@@ -41,7 +43,8 @@ func (s *Server) GetCatalog(ctx context.Context, _ GetCatalogRequestObject) (Get
 		if !ok {
 			continue
 		}
-		guest := &CatalogImage{Id: img.ID, State: img.State, File: img.File, Size: img.Size, Reason: img.Reason, CheckedAt: checked}
+		guest := &CatalogImage{Id: img.ID, State: img.State, File: img.File, Size: img.Size, Reason: img.Reason, CheckedAt: checked,
+			Received: received, Total: total}
 		if img.Kind == catalog.Cloud {
 			out.Releases[k].Cloud = guest
 		} else {
@@ -49,6 +52,20 @@ func (s *Server) GetCatalog(ctx context.Context, _ GetCatalogRequestObject) (Get
 		}
 	}
 	return out, nil
+}
+
+// downloaded tells how far an image's download has come, while it
+// downloads: the bytes in, and its size once its publisher says it.
+func downloaded(img catalog.Image) (received, total *int64) {
+	if img.State != catalog.Downloading {
+		return nil, nil
+	}
+	r := img.Received
+	if img.Total > 0 {
+		t := img.Total
+		total = &t
+	}
+	return &r, total
 }
 
 // DownloadImage downloads one of a release's images ahead of time, in the

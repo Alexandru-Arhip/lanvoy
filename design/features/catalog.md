@@ -34,7 +34,7 @@ The catalog follows a rule, not a list of version numbers. A version is offered 
 
 ## Actions
 
-The catalog has no actions of its own: installing and creating choose from it. Lanvoy downloads an image the first time it is needed, or ahead of time when an engineer asks on the Catalog page, which shows each version, the end of its support and each of its images: not downloaded, downloading, checked or refused. One download runs at a time; downloading changes no machine, so it is no change. Every day, Lanvoy removes the images of versions it no longer offers.
+The catalog has no actions of its own: installing and creating choose from it. Lanvoy downloads an image the first time it is needed, or ahead of time when an engineer asks on the Catalog page, which shows each version, the end of its support and each of its images: not downloaded, waiting while another downloads, downloading, with how much of it has come, checking, checked or refused. One download runs at a time; downloading changes no machine, so it is no change. Every day, Lanvoy removes the images of versions it no longer offers.
 
 ## What it needs
 

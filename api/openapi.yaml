@@ -2596,7 +2596,7 @@ paths:
     post:
       operationId: downloadImage
       summary: Download one of a release's images ahead of time, and check it
-      description: The download runs in the background, one at a time; the catalog shows its progress.
+      description: The download runs in the background, one at a time, and the catalog shows how far it has come.
       responses:
         "202":
           description: Downloading.
@@ -6292,8 +6292,16 @@ components:
           description: Its support has not ended.
           type: boolean
         state:
-          description: "Its image on the Lanvoy machine: not downloaded, downloading, checked or refused."
+          description: "Its image on the Lanvoy machine: not downloaded, waiting while another downloads, downloading, checking, checked or refused."
           type: string
+        received:
+          description: How much of the image has come so far, in bytes, while it downloads.
+          type: integer
+          format: int64
+        total:
+          description: The image's size, in bytes, while it downloads; absent until its publisher says it.
+          type: integer
+          format: int64
         file:
           type: string
         size:
@@ -6320,8 +6328,16 @@ components:
           type: string
           example: debian-13-cloud
         state:
-          description: "Its copy on the Lanvoy machine: not downloaded, downloading, checked or refused."
+          description: "Its copy on the Lanvoy machine: not downloaded, waiting while another downloads, downloading, checking, checked or refused."
           type: string
+        received:
+          description: How much of it has come so far, in bytes, while it downloads.
+          type: integer
+          format: int64
+        total:
+          description: Its size, in bytes, while it downloads; absent until its publisher says it.
+          type: integer
+          format: int64
         file:
           type: string
         size:

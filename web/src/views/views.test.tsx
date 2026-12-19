@@ -3798,6 +3798,59 @@ describe("the catalog", () => {
     });
   });
 
+  test("a download shows how far it has come, and what waits behind it", async () => {
+    const downloading = {
+      ...catalog,
+      releases: [
+        release("debian-13", "Debian 13", {
+          state: "downloading",
+          received: 432013312,
+          total: 1717986918,
+          cloud: {
+            id: "debian-13-cloud",
+            state: "waiting",
+            file: "",
+            size: 0,
+            reason: "",
+          },
+          template: {
+            id: "debian-13-template",
+            state: "checking",
+            file: "",
+            size: 0,
+            reason: "",
+          },
+        }),
+        release("proxmox-ve-9", "Proxmox VE 9", {
+          state: "downloading",
+          received: 104857600,
+        }),
+      ],
+    };
+    renderApp("/catalog", [
+      session,
+      { method: "GET", path: "/catalog", status: 200, body: downloading },
+    ]);
+    const debian = await screen.findByTestId("release-debian-13");
+    expect(debian.textContent).toBe(
+      "Debian 132028-08-09downloading: 412 MiB of 1.6 GiB, 25%",
+    );
+    const bar = within(debian).getByRole("progressbar", { name: "Downloaded" });
+    expect(bar.getAttribute("value")).toBe("432013312");
+    expect(bar.getAttribute("max")).toBe("1717986918");
+    expect(screen.getByTestId("image-debian-13-cloud").textContent).toBe(
+      "Debian 13 cloud imagewaiting for another download to end",
+    );
+    expect(screen.getByTestId("image-debian-13-template").textContent).toBe(
+      "Debian 13 templatechecking",
+    );
+    // Its publisher has not said how large it is.
+    expect(screen.getByTestId("release-proxmox-ve-9").textContent).toBe(
+      "Proxmox VE 92028-08-09downloading: 100 MiB so far",
+    );
+    expect(screen.queryByRole("button", { name: /^Download / })).toBeNull();
+  });
+
   test("an admin previews the company's proxy", async () => {
     const requests = renderApp("/catalog", [
       session,
