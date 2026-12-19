@@ -123,12 +123,12 @@ func (c *Console) SetUp(a *Admin) (string, string) {
 	c.t.Helper()
 	c.WaitForWithin("Choose 1, 2 or 3: ", 3*time.Minute)
 	c.TypeIn("1")
-	shown := c.WaitFor("Type the recovery key back, to show it was copied correctly: ")
+	shown := c.WaitFor("Press Enter once the recovery key is copied and stored: ")
 	key := recovery.Normalize(recoveryKeyShown.FindString(shown))
 	if key == "" {
 		c.t.Fatalf("the console showed no recovery key:\n%s", hideKeys(shown))
 	}
-	c.TypeIn(key)
+	c.TypeIn("")
 	c.WaitFor("2. The first admin")
 	c.TypeIn("Grace Example", a.Username, a.Password, a.Password)
 	a.Enroll(c)
