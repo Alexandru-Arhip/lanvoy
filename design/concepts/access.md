@@ -34,7 +34,7 @@ A scope is a cluster or a machine, at one of three levels, read downward along *
 
 Admins manage accounts and scopes for the whole company: they create and disable accounts, choose each person's role and give out scopes. Their approval of changes stays within their own scopes.
 
-- An access change, such as making someone an admin, giving or removing a scope, marking a machine so every change needs approval, or connecting a new machine or cluster, needs another admin's approval, or the admin's own with a reason and their second factor, as for a risky change.
+- An access change, such as making someone an admin, giving or removing a scope, marking a machine so every change needs approval, connecting a new machine or cluster, or removing a machine, needs another admin's approval, or the admin's own with a reason and their second factor, as for a risky change.
 - The last admin cannot be disabled or made an engineer.
 - The first admin is created when the Lanvoy machine is set up.
 - A new person sets their own password and second factor from a setup code an admin gives them. The code works once, for 72 hours, and never enters the history; the account cannot sign in until it is set up.

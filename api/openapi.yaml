@@ -1281,6 +1281,30 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/Unprocessable"
+  /machines/{machine}/remove:
+    parameters:
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      operationId: previewRemoveMachine
+      summary: Preview removing a machine from Lanvoy, which stops managing it while it still exists
+      description: |
+        An access change. Lanvoy removes only a machine it knows without an
+        operating system, read from a USB stick or known through its
+        management interface, outside clusters: it stops reading the
+        interface and forgets its credentials there, leaving its own account
+        on it; the scopes on the machine go, and the plan takes its
+        addresses back. Its history stays, and its asset stays in the
+        inventory, unlinked. Started from a USB stick or connected again, it
+        comes back.
+      responses:
+        "201":
+          $ref: "#/components/responses/Previewed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
   /machines/{machine}/backup-server:
     parameters:
       - $ref: "#/components/parameters/MachineID"
@@ -6550,9 +6574,13 @@ components:
         answeredIdentity:
           $ref: "#/components/schemas/AnsweredIdentity"
         goneAt:
-          description: When it left the model, wiped with its asset spare or retired; absent while it is in it.
+          description: When it left the model, wiped with its asset spare or retired, or removed; absent while it is in it.
           type: string
           format: date-time
+        goneWhy:
+          description: Why it left the model, as its history says; absent while it is in it.
+          type: string
+          example: removed from Lanvoy by change 42
         cluster:
           $ref: "#/components/schemas/MachineCluster"
     MachineServices:

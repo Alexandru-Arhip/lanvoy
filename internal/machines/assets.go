@@ -170,7 +170,7 @@ func (s *Service) LeaveIfDone(ctx context.Context, id, person int64) error {
 	if s.assets == nil {
 		return nil
 	}
-	left := false
+	departed := false
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var name string
 		var wipedAt, goneAt *time.Time
@@ -192,29 +192,45 @@ func (s *Service) LeaveIfDone(ctx context.Context, id, person int64) error {
 		if err := tx.QueryRow(ctx, "SELECT name FROM facts.assets WHERE machine_id = $1", id).Scan(&asset); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE live.machines SET gone_at = $2 WHERE id = $1", id, s.now()); err != nil {
+		departed = true
+		return s.leave(ctx, tx, id, person, fmt.Sprintf("wiped on %s, with its asset %s %s", wipedAt.UTC().Format(time.DateOnly), asset, state))
+	})
+	if err != nil || !departed {
+		return err
+	}
+	s.left(ctx, id)
+	return nil
+}
+
+// leave has a machine leave the model, in tx, by person's doing, for
+// reason: Lanvoy stops reading its interface and forgets the interface's
+// credentials; its scopes go; its asset stays, unlinked. Its history keeps
+// it, with why it left.
+func (s *Service) leave(ctx context.Context, tx pgx.Tx, id, person int64, reason string) error {
+	if _, err := tx.Exec(ctx, "UPDATE live.machines SET gone_at = $2 WHERE id = $1", id, s.now()); err != nil {
+		return err
+	}
+	for _, table := range []string{"live.machine_interfaces", "accounts.scopes"} {
+		if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE machine_id = $1", id); err != nil {
 			return err
 		}
-		for _, table := range []string{"live.machine_interfaces", "accounts.scopes"} {
-			if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE machine_id = $1", id); err != nil {
-				return err
-			}
-		}
+	}
+	if s.assets != nil {
 		if err := s.assets.ReleaseMachine(ctx, tx, id, person); err != nil {
 			return err
 		}
-		var by *int64
-		if person != 0 {
-			by = &person
-		}
-		left = true
-		_, err = tx.Exec(ctx, "INSERT INTO history.machine_departures (machine_id, person_id, reason) VALUES ($1, $2, $3)",
-			id, by, fmt.Sprintf("wiped on %s, with its asset %s %s", wipedAt.UTC().Format(time.DateOnly), asset, state))
-		return err
-	})
-	if err != nil || !left {
-		return err
 	}
+	var by *int64
+	if person != 0 {
+		by = &person
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO history.machine_departures (machine_id, person_id, reason) VALUES ($1, $2, $3)", id, by, reason)
+	return err
+}
+
+// left forgets what Lanvoy kept of a machine once it left the model: its
+// sensors, and the flags its interface raised.
+func (s *Service) left(ctx context.Context, id int64) {
 	s.sensorDefinitions.Delete(id)
 	if s.flags != nil {
 		for _, subject := range []string{hardwareFlag(id), certificateFlag(id), identityFlag(id)} {
@@ -222,5 +238,4 @@ func (s *Service) LeaveIfDone(ctx context.Context, id, person int64) error {
 		}
 	}
 	s.notify(id)
-	return nil
 }

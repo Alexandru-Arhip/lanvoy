@@ -1222,6 +1222,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/machines/{machine}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview removing a machine from Lanvoy, which stops managing it while it still exists
+         * @description An access change. Lanvoy removes only a machine it knows without an
+         *     operating system, read from a USB stick or known through its
+         *     management interface, outside clusters: it stops reading the
+         *     interface and forgets its credentials there, leaving its own account
+         *     on it; the scopes on the machine go, and the plan takes its
+         *     addresses back. Its history stays, and its asset stays in the
+         *     inventory, unlinked. Started from a USB stick or connected again, it
+         *     comes back.
+         */
+        post: operations["previewRemoveMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/machines/{machine}/backup-server": {
         parameters: {
             query?: never;
@@ -4924,9 +4953,14 @@ export interface components {
             answeredIdentity?: components["schemas"]["AnsweredIdentity"];
             /**
              * Format: date-time
-             * @description When it left the model, wiped with its asset spare or retired; absent while it is in it.
+             * @description When it left the model, wiped with its asset spare or retired, or removed; absent while it is in it.
              */
             goneAt?: string;
+            /**
+             * @description Why it left the model, as its history says; absent while it is in it.
+             * @example removed from Lanvoy by change 42
+             */
+            goneWhy?: string;
             cluster?: components["schemas"]["MachineCluster"];
         };
         /**
@@ -7535,6 +7569,23 @@ export interface operations {
         };
     };
     previewAdopt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine: components["parameters"]["MachineID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["Previewed"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    previewRemoveMachine: {
         parameters: {
             query?: never;
             header?: never;

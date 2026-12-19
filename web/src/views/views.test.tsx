@@ -600,6 +600,84 @@ describe("a machine", () => {
     });
   });
 
+  test("a machine without a system is removed from Lanvoy through an access change", async () => {
+    const requests = renderApp("/machines/5", [
+      session,
+      { method: "GET", path: "/machines/5", status: 200, body: metal },
+      { method: "GET", path: "/history", status: 200, body: [] },
+      {
+        method: "POST",
+        path: "/machines/5/remove",
+        status: 201,
+        body: { change: 12 },
+      },
+      { method: "GET", path: "/changes/12", status: 200, body: report },
+    ]);
+    const removal = await screen.findByTestId("removal");
+    expect(removal.textContent).toContain(
+      "Lanvoy stops reading its management interface and forgets its credentials there, leaving its own account on it.",
+    );
+    fireEvent.click(
+      within(removal).getByRole("button", {
+        name: "Preview removing it from Lanvoy",
+      }),
+    );
+    await waitFor(() => {
+      expect(requests).toContainEqual({
+        method: "POST",
+        path: "/api/v1/machines/5/remove",
+      });
+    });
+    cleanup();
+
+    // A machine read from a USB stick has no interface to stop reading.
+    const read = { ...metal, managementInterface: undefined };
+    renderApp("/machines/5", [
+      session,
+      { method: "GET", path: "/machines/5", status: 200, body: read },
+      { method: "GET", path: "/history", status: 200, body: [] },
+    ]);
+    const fromStick = await screen.findByTestId("removal");
+    expect(fromStick.textContent).not.toContain("management interface");
+    cleanup();
+
+    // Gone, it says why, and offers no removal.
+    renderApp("/machines/5", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/5",
+        status: 200,
+        body: {
+          ...read,
+          goneAt: "2026-12-19T10:00:00Z",
+          goneWhy: "removed from Lanvoy by change 12",
+        },
+      },
+      { method: "GET", path: "/history", status: 200, body: [] },
+    ]);
+    const left = await screen.findByText(/left the model on/);
+    expect(left.textContent).toContain(
+      ": removed from Lanvoy by change 12. Its history stays; started from a USB stick or connected again, it comes back.",
+    );
+    expect(screen.queryByTestId("removal")).toBeNull();
+  });
+
+  test("a machine whose system Lanvoy reaches is not offered removal", async () => {
+    renderApp("/machines/5", [
+      session,
+      {
+        method: "GET",
+        path: "/machines/5",
+        status: 200,
+        body: { ...metal, osReached: true, address: "10.0.10.31" },
+      },
+      { method: "GET", path: "/history", status: 200, body: [] },
+    ]);
+    await screen.findByRole("heading", { name: "B51QN12" });
+    expect(screen.queryByTestId("removal")).toBeNull();
+  });
+
   describe("inspecting and installing", () => {
     const disk = (
       name: string,
