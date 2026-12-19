@@ -81,7 +81,8 @@ build: web-build ## Build the interface and bin/lanvoy with it built in
 
 package: web-build $(BOOT_IMAGE) ## Build a release of Lanvoy and its Debian package, with the boot image, as bin/lanvoy_VERSION_amd64.deb
 	go build -trimpath -tags webui -ldflags "-X main.version=$(VERSION)" -o $(RELEASE) ./cmd/lanvoy
-	packaging/build.sh '$(DEB_VERSION)' $(RELEASE) $(BOOT_IMAGE) $(PACKAGE)
+	go run ./packaging/copyright $(SNAPSHOT) >bin/copyright
+	packaging/build.sh '$(DEB_VERSION)' $(RELEASE) $(BOOT_IMAGE) bin/copyright $(PACKAGE)
 
 repository: package $(REPOSITORY_GNUPG) ## Build Lanvoy's package repository, in bin/repository, signed with the development key
 	docker build --quiet --tag $(IMAGE_TOOLS) --file image/Containerfile image
