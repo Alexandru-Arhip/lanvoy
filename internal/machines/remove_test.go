@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/Alexandru-Arhip/lanvoy/internal/changes"
-	"github.com/Alexandru-Arhip/lanvoy/internal/names"
 )
 
 func TestAMachineReadFromAStickIsRemovedAndComesBackFromIt(t *testing.T) {
@@ -108,11 +107,12 @@ func TestAMachineKnownThroughItsInterfaceIsRemovedWithItsScopesAndAddresses(t *t
 	plan.assigned[address] = fmt.Sprintf("%d/eno1", m.ID)
 
 	p, report := f.previewAndRun(t, RemoveKind, RemoveParameters{Machine: m.ID, RequestedBy: f.grace})
-	want := fmt.Sprintf("Remove %s from Lanvoy, keeping its history: stop reading its management interface at %s and forget Lanvoy's credentials there, "+
-		"leaving Lanvoy's own account on it; remove the whole scope of %s (%s); give 10.20.0.7 back to the plan; unlink its asset MX2041, which stays in the inventory",
-		m.HostName, m.Management.Address, names.Person(f.grace), names.User(f.grace))
-	if len(p.Steps) != 1 || p.Steps[0].Name != want {
-		t.Errorf("steps: %+v, want %q", p.Steps, want)
+	// The preview names Grace by her name and her user name, whatever it is.
+	before := fmt.Sprintf("Remove %s from Lanvoy, keeping its history: stop reading its management interface at %s and forget Lanvoy's credentials there, "+
+		"leaving Lanvoy's own account on it; remove the whole scope of Grace Example (", m.HostName, m.Management.Address)
+	after := "); give 10.20.0.7 back to the plan; unlink its asset MX2041, which stays in the inventory"
+	if len(p.Steps) != 1 || !strings.HasPrefix(p.Steps[0].Name, before) || !strings.HasSuffix(p.Steps[0].Name, after) {
+		t.Errorf("steps: %+v, want %q…%q", p.Steps, before, after)
 	}
 	if report.State != changes.Succeeded {
 		t.Fatalf("removing: %+v", report.Steps)

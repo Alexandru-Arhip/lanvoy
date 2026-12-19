@@ -103,7 +103,7 @@ func (s *Service) removable(ctx context.Context, m Machine) error {
 		return err
 	}
 	if running != nil {
-		return fmt.Errorf("a wipe may still run on %s; retry it until it ends", m.HostName)
+		return fmt.Errorf("a wipe may still run on %s; retry the wipe until it ends", m.HostName)
 	}
 	return nil
 }
