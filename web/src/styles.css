@@ -261,6 +261,12 @@ details > summary {
   background: var(--attn-soft);
   color: var(--attn);
 }
+/* Demo mode's mark, so no one takes sample data for a real installation. */
+.pill.sample {
+  border: 1px dashed var(--line-strong);
+  background: var(--sunken);
+  color: var(--text-2);
+}
 .top .right {
   margin-left: auto;
   display: flex;

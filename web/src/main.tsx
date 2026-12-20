@@ -22,10 +22,23 @@ if (root === null) {
   throw new Error("The page has no element with the id root.");
 }
 
-createRoot(root).render(
-  <StrictMode>
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
-  </StrictMode>,
-);
+const render = () => {
+  createRoot(root).render(
+    <StrictMode>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+};
+
+// make web-demo answers the API in the browser from sample data; a build for
+// release has no demo mode, so it leaves the sample out.
+if (import.meta.env.MODE === "demo") {
+  void import("./demo").then(({ install }) => {
+    install();
+    render();
+  });
+} else {
+  render();
+}
