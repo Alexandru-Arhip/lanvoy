@@ -29,8 +29,10 @@ RELEASE     := bin/release/lanvoy
 IMAGE_TOOLS := lanvoy-image-tools
 
 # The Debian snapshot the repository and the boot image are built from; move
-# it on purpose.
-SNAPSHOT := 20261125T000000Z
+# it on purpose. make debian-fixes compares it with NEW_SNAPSHOT, today's by
+# default.
+SNAPSHOT     := 20261125T000000Z
+NEW_SNAPSHOT ?= $(shell date -u +%Y%m%dT000000Z)
 
 # Lanvoy's boot image, which the package carries, and what it is built from;
 # it is built again when one of them changes.
@@ -67,7 +69,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 .DEFAULT_GOAL := help
 
 .PHONY: help fmt lint test build package repository image installer check clean generate serve web-dev db-up db-down mail-up create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
-	boot-image release release-key lab-boot lab-install lab-pc lab-cluster \
+	boot-image release release-key debian-fixes lab-boot lab-install lab-pc lab-cluster \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
 
@@ -138,6 +140,10 @@ release-key: ## Make Lanvoy's release key in RELEASE_KEY_DIR, a new folder kept 
 	mkdir -p '$(RELEASE_KEY_DIR)'
 	docker run --rm --volume '$(abspath $(RELEASE_KEY_DIR)):/key' --volume "$(CURDIR):/src" --workdir /src $(IMAGE_TOOLS) sh -c \
 		'repository/release-key.sh /key /src/$(RELEASE_KEYRING); status=$$?; chown -R $(shell id -u):$(shell id -g) /key /src/$(RELEASE_KEYRING); exit $$status'
+
+debian-fixes: ## List what Debian changed in the packages Lanvoy builds in, from SNAPSHOT to NEW_SNAPSHOT, by default today's
+	docker run --rm --volume "$(CURDIR):/src:ro" --workdir /src "$$(sed -n 's/^FROM //p' image/Containerfile)" \
+		repository/fixes.sh $(SNAPSHOT) $(NEW_SNAPSHOT)
 
 check: go-check web-check shell-lint ## Do what GitHub Actions verifies on each pull request
 
@@ -221,7 +227,7 @@ lab-image: installer ## Install the image in the lab from the installer, set it 
 shell-lint:
 	$(TOOLS) shfmt -d lab packaging image repository boot internal/machines/netconf.sh
 	docker run --rm --volume "$(CURDIR):/mnt:ro" --workdir /mnt $(SHELLCHECK) \
-		lab/lab.sh lab/proxmox.sh lab/proxmox-network.sh lab/ipmi/chassis.sh lab/ipmi/start.sh internal/machines/netconf.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh repository/sign.sh repository/release-key.sh \
+		lab/lab.sh lab/proxmox.sh lab/proxmox-network.sh lab/ipmi/chassis.sh lab/ipmi/start.sh internal/machines/netconf.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh repository/sign.sh repository/release-key.sh repository/fixes.sh \
 		boot/build.sh boot/mkosi.extra/usr/lib/lanvoy-boot/keys boot/mkosi.extra/usr/lib/lanvoy-boot/network boot/mkosi.extra/usr/lib/lanvoy-boot/announce packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
 
 # A signing key for development builds of the repository, made in the tools'
