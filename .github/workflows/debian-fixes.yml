@@ -1,0 +1,90 @@
+name: Debian fixes
+
+# Each day, what Debian changed in the packages Lanvoy builds in, from the
+# snapshot main builds from to today's: when it changed any, usually with a
+# fix, a pull request moves SNAPSHOT to today, and stays up to date until it
+# is merged. GitHub holds the checks of a pull request a workflow opens until
+# a maintainer approves them. See CONTRIBUTING.md.
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  fixes:
+    name: Debian fixes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # The branch and its pull request.
+      contents: write
+      pull-requests: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      BRANCH: debian-fixes
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Compare the snapshots
+        run: |
+          from=$(sed -n 's/^SNAPSHOT *:= *//p' Makefile)
+          to=$(date -u +%Y%m%dT000000Z)
+          printf 'FROM=%s\nTO=%s\n' "$from" "$to" >>"$GITHUB_ENV"
+          make -s debian-fixes NEW_SNAPSHOT="$to" | tee "$RUNNER_TEMP/changes"
+      - name: Propose the new snapshot
+        run: |
+          pr=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ ! -s "$RUNNER_TEMP/changes" ]; then
+            echo "Debian changed none of the packages Lanvoy builds in from $FROM to $TO."
+            if [ -n "$pr" ]; then
+              gh pr close "$pr" --delete-branch --comment "Debian changed none of the packages Lanvoy builds in from $FROM, which main builds from now, to $TO."
+            fi
+            exit 0
+          fi
+
+          table=$(awk 'BEGIN {print "| Source | From | To | Packages |"; print "| --- | --- | --- | --- |"}
+            {gsub(/,/, ", ", $4); printf "| %s | %s | %s | %s |\n", $1, $2, $3, $4}' "$RUNNER_TEMP/changes")
+          if [ -n "$pr" ] && [ "$(gh pr view "$pr" --json body --jq .body | tr -d '\r' | grep '^| ' || true)" = "$table" ]; then
+            echo "Pull request #$pr proposes these changes already."
+            exit 0
+          fi
+
+          title="build: move the Debian snapshot to ${TO:0:4}-${TO:4:2}-${TO:6:2}"
+          latest=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)
+          if [ -n "$latest" ]; then
+            IFS=. read -r major minor patch <<<"${latest#v}"
+            release="Once this is merged, tagging main \`v$major.$minor.$((patch + 1))\` releases them as a fix of Lanvoy, which machines install within their update window."
+          else
+            release="Lanvoy has no release yet; its first one will carry them."
+          fi
+          # shellcheck disable=SC2016 # Markdown's backticks
+          {
+            printf '## What\n\nMoves `SNAPSHOT` from %s to %s. Since then, Debian has changed these packages Lanvoy builds in, which its repository, its machine image and its boot image hold:\n\n%s\n\n' "$FROM" "$TO" "$table"
+            printf '## Why\n\n%s %s\n\n' "Debian's fixes reach Lanvoy machines only in a release of Lanvoy." "$release"
+            printf '## How it was checked\n\nThe Debian fixes workflow compared the two snapshots with `make debian-fixes`. GitHub holds the checks of a pull request a workflow opens until a maintainer approves them: **Approve workflows to run**, on this pull request, starts the Checks and Image workflows.\n'
+          } >"$RUNNER_TEMP/body.md"
+
+          git switch -q -c "$BRANCH"
+          sed -i -E "s/^(SNAPSHOT *:= *).*/\1$TO/" Makefile
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -a -m "$title"
+          # The token, for this push alone, as actions/checkout passes it.
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)" \
+            push -q --force origin "$BRANCH"
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
