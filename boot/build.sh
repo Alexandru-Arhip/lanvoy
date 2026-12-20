@@ -36,10 +36,11 @@ export SOURCE_DATE_EPOCH=$epoch TZ=UTC LC_ALL=C.UTF-8
 stamp=$(date -u -d "@$epoch" +%Y%m%d%H%M%S00)
 
 # Debian's packages, from the snapshot alone; a snapshot's index is past its
-# validity on purpose.
+# validity on purpose. mkosi adds Debian's own mirror, whose packages are
+# newer, unless the sandbox holds sources by this name.
 sources=$work/sandbox/etc/apt/sources.list.d
 mkdir -p "$sources"
-cat >"$sources/debian.sources" <<SOURCES
+cat >"$sources/mkosi.sources" <<SOURCES
 Types: deb
 URIs: https://snapshot.debian.org/archive/debian/$snapshot/
 Suites: trixie trixie-updates
@@ -137,12 +138,23 @@ marker=LANVOY-BOOT-SETTINGS-1
 } >"$work/settings/etc/lanvoy-boot/settings"
 pack "$work/settings" >"$work/settings.cpio"
 
-# Debian's signed shim, which the firmware trusts through Microsoft's key,
-# and signed systemd-boot, which shim loads by the name it looks for.
+# The snapshot's index, as mkosi read it.
 apt=(-o "Dir::Etc::SourceList=/dev/null" -o "Dir::Etc::SourceParts=$sources" -o "Dir::State::Lists=$work/apt/lists"
 	-o "Dir::Cache=$work/apt/cache" -o "Debug::NoLocking=1")
 mkdir -p "$work/apt/lists/partial" "$work/apt/cache/archives/partial" "$work/debs"
 apt-get "${apt[@]}" -qq update
+
+# Every package in the system, at its version, is one the snapshot holds.
+python3 -c 'import json, sys
+for package in json.load(open(sys.argv[1]))["packages"]:
+    print(package["name"] + "=" + package["version"])' "$work/mkosi/lanvoy-boot.manifest" >"$work/packages"
+if ! missing=$(xargs apt-get "${apt[@]}" -qq --print-uris download <"$work/packages" 2>&1 >/dev/null); then
+	printf 'build.sh: the system holds packages the snapshot lacks:\n%s\n' "$missing" >&2
+	exit 1
+fi
+
+# Debian's signed shim, which the firmware trusts through Microsoft's key,
+# and signed systemd-boot, which shim loads by the name it looks for.
 (cd "$work/debs" && apt-get "${apt[@]}" -qq download shim-signed shim-helpers-amd64-signed systemd-boot-efi-amd64-signed)
 for deb in "$work/debs"/*.deb; do
 	dpkg-deb -x "$deb" "$work/signed"
