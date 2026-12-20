@@ -53,6 +53,8 @@ A session ends after 30 minutes without activity, and after 12 hours in any case
 ## Updates and backups
 
 - Updates come from Lanvoy's own package repository, signed, for the system and Lanvoy together. The system refuses any package without a valid signature.
+- The repository holds the newest version of each package alone, about 360 MB, so it does not grow with releases. GitHub Pages serves it at Lanvoy's own domain, which survives a move of the repository or of its host. A machine's check costs a few kilobytes; an update downloads Lanvoy's package, about 120 MB, with the boot image inside, and the system packages that changed.
+- A release is built from a tag, then waits for the owner's approval before its key signs it, on a runner that builds nothing; the release key's primary half stays offline, and the release environment holds only a subkey that signs.
 - Fixes, which keep Lanvoy's major and minor version and carry the system's security updates, install in the window the admins choose, skipping it while a change runs. Feature updates wait for an admin.
 - Database migrations only move forward. A failed update is undone by returning to a snapshot of the whole machine, its boot partition included, taken just before it, not by reverse migrations, which could drop history. The backup taken before it remains for losing the machine itself.
 - A backup holds the database and Lanvoy's settings, encrypted with the public half of the recovery key. The Lanvoy machine can write backups but cannot read them; only the recovery key, kept offline, can.
@@ -60,7 +62,7 @@ A session ends after 30 minutes without activity, and after 12 hours in any case
 
 ## Installing
 
-- In a virtual machine, the Lanvoy machine image is imported as it is, raw or qcow2.
+- In a virtual machine, the Lanvoy machine image is imported as it is: a release holds it as qcow2, compressed within the format, about 580 MB; `make image` also writes it raw, 2.2 GB.
 - On hardware, Lanvoy's installer writes it onto a disk: an ISO made from Lanvoy's boot image, which starts as a CD or from a USB stick, with the image compressed beside its boot partition. The ISO goes onto a stick whole, with an image writer; a stick that holds it as a file, as Ventoy's do, is not read, and the installer says how to write the stick instead.
   - It checks the machine first. Without a TPM 2.0 it writes nothing; what falls short of production it says, and goes on, since an evaluation runs on less.
   - It lists the disks it can write onto, never its own medium, each with its size, model, kind, and whether it holds partitions.

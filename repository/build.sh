@@ -79,14 +79,19 @@ apt snapshot create lanvoy from repo lanvoy >/dev/null
 apt publish drop -force-drop trixie filesystem:lanvoy: >/dev/null 2>&1 || true
 apt snapshot drop -force merged >/dev/null 2>&1 || true
 apt snapshot merge -latest merged "${mirrors[@]}" lanvoy >/dev/null
+# The filter again, over the newest versions alone: a package that a fix
+# renamed, such as the kernel of an older point release, which its
+# replacement no longer depends on, stays out.
+apt snapshot drop -force final >/dev/null 2>&1 || true
+apt snapshot filter -with-deps merged final "$filter" >/dev/null
 # Every package's dependencies are in the repository.
-if missing=$(apt snapshot verify merged | sed -n '/^Missing dependencies/,$p' | grep .); then
+if missing=$(apt snapshot verify final | sed -n '/^Missing dependencies/,$p' | grep .); then
 	printf 'build.sh: the repository lacks dependencies; add them to repository/packages:\n%s\n' "$missing" >&2
 	exit 1
 fi
 apt publish snapshot -distribution=trixie -component=main -origin=Lanvoy -label=Lanvoy \
-	-gpg-key="$key" merged filesystem:lanvoy: >/dev/null
+	-gpg-key="$key" final filesystem:lanvoy: >/dev/null
 
 gpg --batch --export "$key" >"$output/lanvoy-archive-keyring.pgp"
 printf 'Published %s packages to %s, signed with %s\n' \
-	"$(apt snapshot show merged | awk -F': ' '/^Number of packages/ {print $2}')" "$output" "$key"
+	"$(apt snapshot show final | awk -F': ' '/^Number of packages/ {print $2}')" "$output" "$key"

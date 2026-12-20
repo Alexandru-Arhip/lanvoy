@@ -37,12 +37,19 @@ SNAPSHOT := 20261125T000000Z
 BOOT_IMAGE   := bin/boot/lanvoy-boot.img
 BOOT_SOURCES := $(shell find boot -type f) image/Containerfile bin/snapshot-$(SNAPSHOT)
 
-# Where machines made from the image find Lanvoy's repository: the lab's,
-# until the public one is chosen (#74).
-REPOSITORY_URL ?= http://192.168.150.1:8080/
+# Where machines made from the image find Lanvoy's repository: the lab's, in
+# development; release images list the public one, which GitHub Pages serves.
+REPOSITORY_URL        ?= http://192.168.150.1:8080/
+PUBLIC_REPOSITORY_URL :=
 
 # The key that signs development builds of the repository, outside git.
 REPOSITORY_GNUPG := .dev/repository-gnupg
+
+# The key images trust: by default the one that signed the repository; release
+# images trust the public half of Lanvoy's release key, which make release-key
+# makes and git keeps.
+TRUSTED_KEYRING :=
+RELEASE_KEYRING := repository/lanvoy-archive-keyring.pgp
 
 # Runs a command in the tools' container, with the files it writes given back
 # to the developer.
@@ -60,7 +67,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 .DEFAULT_GOAL := help
 
 .PHONY: help fmt lint test build package repository image installer check clean generate serve web-dev db-up db-down mail-up create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
-	boot-image lab-boot lab-install lab-pc lab-cluster \
+	boot-image release release-key lab-boot lab-install lab-pc lab-cluster \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
 
@@ -102,11 +109,35 @@ bin/snapshot-%:
 	touch $@
 
 image: repository ## Build the Lanvoy machine image from the repository, as bin/image/lanvoy.raw and lanvoy.qcow2
-	$(call in_tools,image/build.sh $(REPOSITORY_URL),/src/bin/image /src/bin/image-trees /src/bin/image-cache)
+	$(call in_tools,image/build.sh $(REPOSITORY_URL) $(if $(TRUSTED_KEYRING),/src/$(TRUSTED_KEYRING)),/src/bin/image /src/bin/image-trees /src/bin/image-cache)
 
 installer: image ## Build the installer, which writes the Lanvoy machine image onto a disk, as bin/installer/lanvoy-installer.iso
 	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o bin/installer/lanvoy-installer ./cmd/lanvoy-installer
 	$(call in_tools,boot/build.sh $(SNAPSHOT) /src/bin/installer /src/bin/boot-cache /src/bin/installer/lanvoy-installer /src/bin/image/lanvoy.raw $(VERSION),/src/bin/installer /src/bin/boot-cache)
+
+release: ## Build the release that HEAD's tag vMAJOR.MINOR.PATCH names, unsigned, in bin/publish: the repository, the installer, the image and their checksums
+	@printf '%s\n' '$(VERSION)' | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || \
+		{ echo 'make release: HEAD must be a clean checkout of a tag vMAJOR.MINOR.PATCH, not $(VERSION)' >&2; exit 1; }
+	@case '$(PUBLIC_REPOSITORY_URL)' in https://*/) ;; *) echo 'make release: PUBLIC_REPOSITORY_URL must be an https:// address ending in /' >&2; exit 1;; esac
+	@[ -f $(RELEASE_KEYRING) ] || { echo 'make release: $(RELEASE_KEYRING) is missing; make release-key makes it' >&2; exit 1; }
+	$(MAKE) installer DEB_VERSION=$(VERSION:v%=%) REPOSITORY_URL=$(PUBLIC_REPOSITORY_URL) TRUSTED_KEYRING=$(RELEASE_KEYRING)
+	rm -rf bin/publish
+	mkdir -p bin/publish/files
+	cp -R bin/repository bin/publish/repository
+	cp bin/installer/lanvoy-installer.iso bin/publish/files/lanvoy-installer-$(VERSION:v%=%).iso
+	@# Compressed within qcow2, which hypervisors import as it is: about half
+	@# the size.
+	$(call in_tools,qemu-img convert -c -O qcow2 /src/bin/image/lanvoy.qcow2 /src/bin/publish/files/lanvoy-$(VERSION:v%=%).qcow2,/src/bin/publish)
+	cd bin/publish/files && sha256sum -- * >SHA256SUMS
+
+release-key: ## Make Lanvoy's release key in RELEASE_KEY_DIR, a new folder kept offline, and its public half in repository/
+	@[ -n '$(RELEASE_KEY_DIR)' ] || { echo 'make release-key: name a new folder on a medium kept offline: RELEASE_KEY_DIR=...' >&2; exit 1; }
+	@[ ! -e '$(RELEASE_KEY_DIR)' ] || { echo 'make release-key: $(RELEASE_KEY_DIR) exists already' >&2; exit 1; }
+	@[ ! -e $(RELEASE_KEYRING) ] || { echo 'make release-key: $(RELEASE_KEYRING) exists already: Lanvoy has its release key' >&2; exit 1; }
+	docker build --quiet --tag $(IMAGE_TOOLS) --file image/Containerfile image
+	mkdir -p '$(RELEASE_KEY_DIR)'
+	docker run --rm --volume '$(abspath $(RELEASE_KEY_DIR)):/key' --volume "$(CURDIR):/src" --workdir /src $(IMAGE_TOOLS) sh -c \
+		'repository/release-key.sh /key /src/$(RELEASE_KEYRING); status=$$?; chown -R $(shell id -u):$(shell id -g) /key /src/$(RELEASE_KEYRING); exit $$status'
 
 check: go-check web-check shell-lint ## Do what GitHub Actions verifies on each pull request
 
@@ -190,7 +221,7 @@ lab-image: installer ## Install the image in the lab from the installer, set it 
 shell-lint:
 	$(TOOLS) shfmt -d lab packaging image repository boot internal/machines/netconf.sh
 	docker run --rm --volume "$(CURDIR):/mnt:ro" --workdir /mnt $(SHELLCHECK) \
-		lab/lab.sh lab/proxmox.sh lab/proxmox-network.sh lab/ipmi/chassis.sh lab/ipmi/start.sh internal/machines/netconf.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh \
+		lab/lab.sh lab/proxmox.sh lab/proxmox-network.sh lab/ipmi/chassis.sh lab/ipmi/start.sh internal/machines/netconf.sh image/build.sh image/mkosi.postinst.chroot repository/build.sh repository/sign.sh repository/release-key.sh \
 		boot/build.sh boot/mkosi.extra/usr/lib/lanvoy-boot/keys boot/mkosi.extra/usr/lib/lanvoy-boot/network boot/mkosi.extra/usr/lib/lanvoy-boot/announce packaging/build.sh packaging/prepare packaging/DEBIAN/preinst packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm
 
 # A signing key for development builds of the repository, made in the tools'
