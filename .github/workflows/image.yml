@@ -51,3 +51,20 @@ jobs:
       # image built from it, and the installer that carries the image, as on
       # a developer's computer; booting them needs KVM, so the lab tests that.
       - run: make installer
+      # The repository and a file signed as the release workflow signs them,
+      # with a release key made for this run; a key release images do not
+      # trust is refused.
+      - name: Sign as a release
+        run: |
+          dir=$(mktemp -d)
+          mkdir "$dir/key"
+          repository/release-key.sh "$dir/key" "$dir/trusted.pgp"
+          export GNUPGHOME=$dir/runner
+          mkdir -m 0700 "$GNUPGHOME"
+          gpg --batch --quiet --import "$dir/key/lanvoy-release-signing-subkey.asc"
+          sha256sum bin/installer/lanvoy-installer.iso >"$dir/SHA256SUMS"
+          repository/sign.sh bin/repository "$GNUPGHOME" "$dir/trusted.pgp" "$dir/SHA256SUMS"
+          if repository/sign.sh bin/repository .dev/repository-gnupg "$dir/trusted.pgp"; then
+            echo "sign.sh signed with a key release images do not trust" >&2
+            exit 1
+          fi
