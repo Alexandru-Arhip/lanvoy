@@ -31,7 +31,7 @@ IMAGE_TOOLS := lanvoy-image-tools
 # The Debian snapshot the repository and the boot image are built from; move
 # it on purpose. make debian-fixes compares it with NEW_SNAPSHOT, today's by
 # default.
-SNAPSHOT     := 20261125T000000Z
+SNAPSHOT     := 20261220T000000Z
 NEW_SNAPSHOT ?= $(shell date -u +%Y%m%dT000000Z)
 
 # Lanvoy's boot image, which the package carries, and what it is built from;
