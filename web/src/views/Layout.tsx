@@ -81,6 +81,14 @@ export function Layout() {
           <img className="mark" src={logo} alt="" width={22} height={22} />
           Lanvoy
         </Link>
+        {import.meta.env.MODE === "demo" && (
+          <span
+            className="pill sample"
+            title="The browser answers the API from sample data: nothing here is real."
+          >
+            Sample data
+          </span>
+        )}
         <div className="counts">
           {actNow > 0 && (
             <Link to="/flags" search={{ level: "now" }} className="pill now">

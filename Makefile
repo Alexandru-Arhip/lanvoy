@@ -68,7 +68,7 @@ SHELLCHECK := koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test build package repository image installer check clean generate serve web-dev db-up db-down mail-up create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
+.PHONY: help fmt lint test build package repository image installer check clean generate serve web-dev web-demo db-up db-down mail-up create-admin lab-up lab-pve-base lab-down lab-test lab-e2e lab-image \
 	boot-image release release-key debian-fixes lab-boot lab-install lab-pc lab-cluster \
 	go-check go-lint go-test go-build shell-lint \
 	web-check web-lint web-test web-build
@@ -161,6 +161,9 @@ serve: db-up web-build ## Run Lanvoy on https://127.0.0.1:8443 with the developm
 
 web-dev: web/node_modules ## Run the interface from source on https://localhost:5173, beside make serve
 	$(NPM) run dev
+
+web-demo: web/node_modules ## Run the interface from source on localhost:5173 with sample data, without make serve
+	$(NPM) run demo
 
 db-up: $(DEV_KEY_FILE) ## Start PostgreSQL, with a migrated development database
 	docker compose up --detach --wait
