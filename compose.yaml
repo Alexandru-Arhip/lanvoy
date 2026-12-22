@@ -29,7 +29,7 @@ services:
   # make gives it, from the account lanvoy, keeps them in memory, and shows
   # them through its API on port 8025.
   mailpit:
-    image: axllent/mailpit:v1.34.1
+    image: axllent/mailpit:v1.35.1
     profiles: [lab]
     environment:
       MP_SMTP_TLS_CERT: /certificate/cert.pem
